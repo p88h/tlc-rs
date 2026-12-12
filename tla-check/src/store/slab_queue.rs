@@ -1,13 +1,16 @@
+// obsidian-vault/01-Architecture/FRONTIER-STORE.md
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 use tla_eval::state::StateMut;
 
 use super::schema_cache::{recycle_slab_buf, take_slab_buf};
-use super::slab_spill::{
-    DiskSlabMeta, EncodedSlab, RamSlabBudget, SpillFile, DISK_STD_SLOT_BYTES, SLAB_TARGET_BYTES,
+use super::spill_port::{
+    DiskSlabHandle, EncodedSlab, RamSlabBudget, SpillError, SpillStore, SLAB_MAX_COUNT,
+    SLAB_TARGET_BYTES,
 };
-use super::state_codec::{decode_slab_records, encode_state_record, scan_slab_locs, SideTable};
+use super::state_codec::{encode_state_record_with_prev, scan_slab_locs, SideTable};
+use super::state_decode::decode_slab_records;
 
 const HOT_DIRECT_CAP: usize = 64;
 
@@ -31,46 +34,53 @@ impl PoppedWork {
                 }
                 items
             }
-            PoppedWork::Slab(slab, side) => decode_slab_records(&slab.bytes, slab.count, &side),
+            PoppedWork::Slab(slab, side) => {
+                slab.with_raw_bytes(|raw| decode_slab_records(raw, slab.count, slab.level, &side))
+            }
         }
     }
 }
 
 #[derive(Debug)]
-pub struct SlabQueue {
+pub struct GenericSlabQueue<S: SpillStore> {
     front_hot: VecDeque<RawQueueEntry>,
     ram_head: VecDeque<EncodedSlab>,
-    disk_fifo: VecDeque<DiskSlabMeta>,
+    disk_fifo: VecDeque<DiskSlabHandle>,
     ram_tail: VecDeque<EncodedSlab>,
     open_tail: Option<EncodedSlab>,
-    spill: Option<SpillFile>,
+    open_tail_prev: Option<Arc<StateMut>>,
+    spill: S,
     budget: Arc<RamSlabBudget>,
     side: Arc<SideTable>,
     total_len: usize,
 }
 
-impl Default for SlabQueue {
-    fn default() -> Self {
-        Self::new(RamSlabBudget::shared_from_env(), SideTable::new())
-    }
-}
-
-impl Drop for SlabQueue {
+impl<S: SpillStore> Drop for GenericSlabQueue<S> {
     fn drop(&mut self) {
-        let held = self.ram_head.len() + self.ram_tail.len();
-        self.budget.release(held);
+        let held: usize = self
+            .ram_head
+            .iter()
+            .chain(self.ram_tail.iter())
+            .map(EncodedSlab::mem_bytes)
+            .sum();
+        self.budget.release_bytes(held);
     }
 }
 
-impl SlabQueue {
-    pub fn new(budget: Arc<RamSlabBudget>, side: Arc<SideTable>) -> SlabQueue {
-        SlabQueue {
+impl<S: SpillStore> GenericSlabQueue<S> {
+    pub fn with_spill(
+        budget: Arc<RamSlabBudget>,
+        side: Arc<SideTable>,
+        spill: S,
+    ) -> GenericSlabQueue<S> {
+        GenericSlabQueue {
             front_hot: VecDeque::new(),
             ram_head: VecDeque::new(),
             disk_fifo: VecDeque::new(),
             ram_tail: VecDeque::new(),
             open_tail: None,
-            spill: None,
+            open_tail_prev: None,
+            spill,
             budget,
             side,
             total_len: 0,
@@ -93,6 +103,11 @@ impl SlabQueue {
     }
 
     #[inline]
+    pub fn disk_bytes(&self) -> u64 {
+        self.spill.disk_bytes()
+    }
+
+    #[inline]
     pub fn prefers_encoded(&self) -> bool {
         self.total_len >= HOT_DIRECT_CAP
             || !self.ram_head.is_empty()
@@ -108,8 +123,8 @@ impl SlabQueue {
         if let Some(slab) = self.ram_head.front() {
             return Some(slab.level);
         }
-        if let Some(meta) = self.disk_fifo.front() {
-            return Some(meta.level);
+        if let Some(handle) = self.disk_fifo.front() {
+            return Some(handle.level);
         }
         if let Some(slab) = self.ram_tail.front() {
             return Some(slab.level);
@@ -167,15 +182,12 @@ impl SlabQueue {
         if let Some(cur_front) = self.front_level() {
             if level < cur_front {
                 if self.front_hot.is_empty() {
-                    self.budget.force_acquire();
-                    self.ram_head.push_front(EncodedSlab {
-                        bytes,
-                        count,
-                        level,
-                    });
+                    let slab = EncodedSlab::raw(bytes, count, level);
+                    self.budget.force_acquire_bytes(slab.mem_bytes());
+                    self.ram_head.push_front(slab);
                     self.total_len += count;
                 } else {
-                    let decoded = decode_slab_records(&bytes, count, &self.side);
+                    let decoded = decode_slab_records(&bytes, count, level, &self.side);
                     recycle_slab_buf(bytes);
                     self.push_front_batch(decoded);
                 }
@@ -183,12 +195,17 @@ impl SlabQueue {
             }
         }
         self.total_len += count;
+        self.open_tail_prev = None;
         if let Some(open) = self.open_tail.as_mut() {
-            if open.level == level && open.bytes.len() + bytes.len() <= DISK_STD_SLOT_BYTES {
+            if open.level == level
+                && open.count + count <= SLAB_MAX_COUNT
+                && open.bytes.len() + bytes.len() <= SLAB_TARGET_BYTES
+            {
                 open.bytes.extend_from_slice(&bytes);
+                open.raw_len = open.bytes.len();
                 open.count += count;
                 recycle_slab_buf(bytes);
-                if open.bytes.len() >= SLAB_TARGET_BYTES {
+                if open.bytes.len() >= SLAB_TARGET_BYTES || open.count >= SLAB_MAX_COUNT {
                     self.seal_open_tail();
                 }
                 self.flush_open_if_head_starved();
@@ -196,16 +213,10 @@ impl SlabQueue {
             }
         }
         self.seal_open_tail();
-        self.open_tail = Some(EncodedSlab {
-            bytes,
-            count,
-            level,
-        });
-        if self
-            .open_tail
-            .as_ref()
-            .is_some_and(|open| open.bytes.len() >= SLAB_TARGET_BYTES)
-        {
+        self.open_tail = Some(EncodedSlab::raw(bytes, count, level));
+        if self.open_tail.as_ref().is_some_and(|open| {
+            open.bytes.len() >= SLAB_TARGET_BYTES || open.count >= SLAB_MAX_COUNT
+        }) {
             self.seal_open_tail();
         }
         self.flush_open_if_head_starved();
@@ -221,21 +232,29 @@ impl SlabQueue {
 
     fn append_encoded(&mut self, item: RawQueueEntry) {
         let (loc, fp, level, state) = item;
-        let should_seal = self
-            .open_tail
-            .as_ref()
-            .is_some_and(|open| open.level != level || open.bytes.len() >= SLAB_TARGET_BYTES);
+        let should_seal = self.open_tail.as_ref().is_some_and(|open| {
+            open.level != level
+                || open.bytes.len() >= SLAB_TARGET_BYTES
+                || open.count >= SLAB_MAX_COUNT
+        });
         if should_seal {
             self.seal_open_tail();
         }
-        let open = self.open_tail.get_or_insert_with(|| EncodedSlab {
-            bytes: take_slab_buf(SLAB_TARGET_BYTES + 1024),
-            count: 0,
-            level,
+        let open = self.open_tail.get_or_insert_with(|| {
+            EncodedSlab::raw(take_slab_buf(SLAB_TARGET_BYTES + 1024), 0, level)
         });
-        encode_state_record(&mut open.bytes, loc, fp, level, &state, &self.side);
+        encode_state_record_with_prev(
+            &mut open.bytes,
+            loc,
+            fp,
+            &state,
+            self.open_tail_prev.as_deref(),
+            &self.side,
+        );
+        self.open_tail_prev = Some(state);
+        open.raw_len = open.bytes.len();
         open.count += 1;
-        if open.bytes.len() >= SLAB_TARGET_BYTES {
+        if open.bytes.len() >= SLAB_TARGET_BYTES || open.count >= SLAB_MAX_COUNT {
             self.seal_open_tail();
         }
     }
@@ -251,33 +270,87 @@ impl SlabQueue {
         }
     }
 
+    fn push_tail_or_spill(&mut self, mut slab: EncodedSlab) {
+        if self.budget.should_compress() {
+            slab = self.spill.compress_slab(slab);
+        }
+        let mut need = slab.mem_bytes();
+        if self.budget.try_acquire_bytes(need) {
+            self.ram_tail.push_back(slab);
+            return;
+        }
+        if !slab.is_compressed() {
+            slab = self.spill.compress_slab(slab);
+            need = slab.mem_bytes();
+        }
+        while !self.budget.try_acquire_bytes(need) {
+            if let Some(oldest_tail) = self.ram_tail.pop_front() {
+                match self.spill.write_slab(&oldest_tail) {
+                    Ok(handle) => {
+                        self.budget.release_bytes(oldest_tail.mem_bytes());
+                        self.disk_fifo.push_back(handle);
+                    }
+                    Err(SpillError::DiskLimitExceeded) => {
+                        self.ram_tail.push_front(oldest_tail);
+                        self.budget.force_acquire_bytes(need);
+                        self.ram_tail.push_back(slab);
+                        return;
+                    }
+                }
+            } else {
+                match self.spill.write_slab(&slab) {
+                    Ok(handle) => self.disk_fifo.push_back(handle),
+                    Err(SpillError::DiskLimitExceeded) => {
+                        self.budget.force_acquire_bytes(need);
+                        self.ram_tail.push_back(slab);
+                    }
+                }
+                return;
+            }
+        }
+        self.ram_tail.push_back(slab);
+    }
+
     fn seal_open_tail(&mut self) {
+        self.open_tail_prev = None;
         let Some(slab) = self.open_tail.take() else {
             return;
         };
         if slab.count == 0 {
             return;
         }
-        if self.disk_fifo.is_empty() && self.ram_tail.is_empty() && self.budget.try_acquire() {
+        if self.disk_fifo.is_empty()
+            && self.ram_tail.is_empty()
+            && self.ram_head.len() < 2
+            && self.budget.try_acquire_bytes(slab.mem_bytes())
+        {
             self.ram_head.push_back(slab);
             return;
         }
-        if self.budget.try_acquire() {
-            self.ram_tail.push_back(slab);
-            return;
-        }
-        if let Some(oldest_tail) = self.ram_tail.pop_front() {
-            self.spill_to_disk(oldest_tail);
-            self.ram_tail.push_back(slab);
-        } else {
-            self.spill_to_disk(slab);
-        }
+        self.push_tail_or_spill(slab);
     }
 
-    fn spill_to_disk(&mut self, slab: EncodedSlab) {
-        let file = self.spill.get_or_insert_with(SpillFile::create);
-        let meta = file.write_slab(slab);
-        self.disk_fifo.push_back(meta);
+    fn promote_disk_to_head(&mut self, force: bool) -> bool {
+        let Some(&handle) = self.disk_fifo.front() else {
+            return false;
+        };
+        let packed_mem = handle.disk_len as usize;
+        if !self.budget.acquire_or_force(packed_mem, force) {
+            return false;
+        }
+        let handle = self.disk_fifo.pop_front().expect("checked front");
+        let slab = self.spill.read_slab_packed(handle);
+        self.budget.reconcile_bytes(packed_mem, slab.mem_bytes());
+        self.ram_head.push_back(slab);
+        true
+    }
+
+    fn promote_tail_to_head(&mut self) -> bool {
+        let Some(slab) = self.ram_tail.pop_front() else {
+            return false;
+        };
+        self.ram_head.push_back(slab);
+        true
     }
 
     fn ensure_head_ready(&mut self) {
@@ -285,47 +358,22 @@ impl SlabQueue {
             return;
         }
         while self.ram_head.len() < 2 {
-            if self.disk_fifo.front().is_some() {
-                let acquired = if self.ram_head.is_empty() {
-                    if !self.budget.try_acquire() {
-                        self.budget.force_acquire();
-                    }
-                    true
-                } else {
-                    self.budget.try_acquire()
-                };
-                if !acquired {
-                    break;
-                }
-                let meta = self.disk_fifo.pop_front().expect("checked front");
-                let slab = self
-                    .spill
-                    .as_mut()
-                    .expect("spill file present")
-                    .read_slab(meta, true);
-                self.ram_head.push_back(slab);
+            let force = self.ram_head.is_empty();
+            if self.promote_disk_to_head(force) {
                 continue;
             }
-            if let Some(slab) = self.ram_tail.pop_front() {
-                self.ram_head.push_back(slab);
+            if !self.disk_fifo.is_empty() {
+                break;
+            }
+            if self.promote_tail_to_head() {
                 continue;
             }
             break;
         }
         if self.ram_head.is_empty() && self.open_tail.is_some() {
             self.seal_open_tail();
-            if self.ram_head.is_empty() {
-                if let Some(meta) = self.disk_fifo.pop_front() {
-                    self.budget.force_acquire();
-                    let slab = self
-                        .spill
-                        .as_mut()
-                        .expect("spill file present")
-                        .read_slab(meta, true);
-                    self.ram_head.push_back(slab);
-                } else if let Some(slab) = self.ram_tail.pop_front() {
-                    self.ram_head.push_back(slab);
-                }
+            if self.ram_head.is_empty() && !self.promote_disk_to_head(true) {
+                let _ = self.promote_tail_to_head();
             }
         }
     }
@@ -337,8 +385,10 @@ impl SlabQueue {
         }
         self.ensure_head_ready();
         let slab = self.ram_head.pop_front()?;
-        self.budget.release(1);
-        let mut decoded = decode_slab_records(&slab.bytes, slab.count, &self.side).into_iter();
+        self.budget.release_bytes(slab.mem_bytes());
+        let mut decoded = slab
+            .with_raw_bytes(|raw| decode_slab_records(raw, slab.count, slab.level, &self.side))
+            .into_iter();
         let first = decoded.next()?;
         self.front_hot.extend(decoded);
         self.total_len -= 1;
@@ -372,7 +422,7 @@ impl SlabQueue {
             return PoppedWork::Empty;
         }
         let slab = self.ram_head.pop_front().expect("checked front");
-        self.budget.release(1);
+        self.budget.release_bytes(slab.mem_bytes());
         self.total_len -= slab.count;
         PoppedWork::Slab(slab, Arc::clone(&self.side))
     }
@@ -383,16 +433,14 @@ impl SlabQueue {
             locs.push(item.0);
         }
         for slab in &self.ram_head {
-            scan_slab_locs(&slab.bytes, &mut locs);
+            slab.with_raw_bytes(|raw| scan_slab_locs(raw, &mut locs));
         }
-        if let Some(spill) = self.spill.as_ref() {
-            for &meta in &self.disk_fifo {
-                let slab = spill.peek_slab(meta);
-                scan_slab_locs(&slab.bytes, &mut locs);
-            }
+        for &handle in &self.disk_fifo {
+            let slab = self.spill.peek_slab(handle);
+            slab.with_raw_bytes(|raw| scan_slab_locs(raw, &mut locs));
         }
         for slab in &self.ram_tail {
-            scan_slab_locs(&slab.bytes, &mut locs);
+            slab.with_raw_bytes(|raw| scan_slab_locs(raw, &mut locs));
         }
         if let Some(open) = &self.open_tail {
             scan_slab_locs(&open.bytes, &mut locs);
@@ -408,7 +456,7 @@ impl SlabQueue {
         all
     }
 
-    pub fn absorb(&mut self, mut other: SlabQueue) {
+    pub fn absorb(&mut self, mut other: GenericSlabQueue<S>) {
         if other.is_empty() {
             return;
         }
@@ -421,19 +469,15 @@ impl SlabQueue {
             self.total_len += 1;
         }
         while let Some(slab) = other.ram_head.pop_front() {
-            other.budget.release(1);
+            other.budget.release_bytes(slab.mem_bytes());
             self.absorb_slab(slab, &other.side);
         }
-        while let Some(meta) = other.disk_fifo.pop_front() {
-            let slab = other
-                .spill
-                .as_mut()
-                .expect("spill file")
-                .read_slab(meta, true);
+        while let Some(handle) = other.disk_fifo.pop_front() {
+            let slab = other.spill.read_slab_packed(handle);
             self.absorb_slab(slab, &other.side);
         }
         while let Some(slab) = other.ram_tail.pop_front() {
-            other.budget.release(1);
+            other.budget.release_bytes(slab.mem_bytes());
             self.absorb_slab(slab, &other.side);
         }
         if let Some(open) = other.open_tail.take() {
@@ -445,68 +489,23 @@ impl SlabQueue {
         if Arc::ptr_eq(&self.side, other_side) {
             self.seal_open_tail();
             self.total_len += slab.count;
-            if self.disk_fifo.is_empty() && self.ram_tail.is_empty() && self.budget.try_acquire() {
+            if self.disk_fifo.is_empty()
+                && self.ram_tail.is_empty()
+                && self.ram_head.len() < 2
+                && self.budget.try_acquire_bytes(slab.mem_bytes())
+            {
                 self.ram_head.push_back(slab);
-            } else if self.budget.try_acquire() {
-                self.ram_tail.push_back(slab);
-            } else {
-                self.spill_to_disk(slab);
+                return;
             }
+            self.push_tail_or_spill(slab);
         } else {
-            let entries = decode_slab_records(&slab.bytes, slab.count, other_side);
+            let entries = slab
+                .with_raw_bytes(|raw| decode_slab_records(raw, slab.count, slab.level, other_side));
             self.enqueue_batch(entries);
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tla_value::Value;
-
-    fn make_state(idx: i32) -> Arc<StateMut> {
-        let rcd = Value::record(
-            vec![tla_intern::intern("a"), tla_intern::intern("b")],
-            vec![Value::Int(idx), Value::Bool(idx % 2 == 0)],
-            false,
-        );
-        let _ = rcd.deep_normalize();
-        Arc::new(StateMut::from_opt_values(vec![
-            Some(Value::Int(idx)),
-            Some(rcd),
-        ]))
-    }
-
-    #[test]
-    fn slab_queue_spills_to_disk_under_tight_ram_budget_and_preserves_fifo_and_locs() {
-        let budget = RamSlabBudget::new(2);
-        let side = SideTable::new();
-        let mut q = SlabQueue::new(Arc::clone(&budget), side);
-        let total = 3_000usize;
-        for i in 0..total {
-            let lvl = (i / 500) as u32 + 1;
-            q.enqueue((i, (i as u64) * 13 + 7, lvl, make_state(i as i32)));
-        }
-        assert_eq!(q.len(), total);
-        assert!(q.disk_slab_count() > 0);
-        assert!(budget.live_slabs() <= 3);
-        let locs = q.collect_locs();
-        assert_eq!(locs.len(), total);
-        assert_eq!(locs[0], 0);
-        assert_eq!(locs[total - 1], total - 1);
-
-        let mut seen = 0usize;
-        while let Some((loc, fp, lvl, st)) = q.dequeue() {
-            assert_eq!(loc, seen);
-            assert_eq!(fp, (seen as u64) * 13 + 7);
-            assert_eq!(lvl, (seen / 500) as u32 + 1);
-            assert!(st
-                .value_at(0)
-                .is_some_and(|v| v.equals(&Value::Int(seen as i32)).unwrap()));
-            seen += 1;
-        }
-        assert_eq!(seen, total);
-        assert!(q.is_empty());
-        assert_eq!(budget.live_slabs(), 0);
-    }
-}
+#[path = "slab_queue_tests.rs"]
+mod tests;

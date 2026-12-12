@@ -1,152 +1,63 @@
+// obsidian-vault/01-Architecture/FRONTIER-STORE.md
+use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 #[cfg(not(unix))]
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 #[cfg(not(unix))]
 use std::sync::Mutex;
 
 use super::schema_cache::{recycle_slab_buf, take_slab_buf};
+use super::spill_port::{
+    BlockCompressor, DiskMeter, DiskSlabHandle, EncodedSlab, SpillError, SpillStore,
+};
 
-pub const SLAB_TARGET_BYTES: usize = 16 * 1024;
-pub const DISK_STD_SLOT_BYTES: usize = 24 * 1024;
-const DEFAULT_RAM_BUDGET_MB: usize = 384;
+const SEGMENT_TARGET_BYTES: u64 = 32 * 1024 * 1024;
 
 static SPILL_SEQ: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug)]
-pub struct RamSlabBudget {
-    limit_slabs: usize,
-    live_slabs: AtomicUsize,
-}
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ProcessDiskMeter;
 
-impl Default for RamSlabBudget {
-    fn default() -> Self {
-        Self::from_env()
-    }
-}
-
-impl RamSlabBudget {
-    pub fn new(limit_slabs: usize) -> Arc<RamSlabBudget> {
-        Arc::new(RamSlabBudget {
-            limit_slabs: limit_slabs.max(1),
-            live_slabs: AtomicUsize::new(0),
-        })
+impl DiskMeter for ProcessDiskMeter {
+    #[inline]
+    fn admit(&self, bytes: u64) -> bool {
+        tla_msg::limits::state().admit_disk(bytes)
     }
 
-    pub fn from_env() -> Self {
-        let mb = std::env::var("TLARS_QUEUE_RAM_MB")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(DEFAULT_RAM_BUDGET_MB)
-            .max(4);
-        let slabs = (mb * 1024 * 1024) / SLAB_TARGET_BYTES;
-        RamSlabBudget {
-            limit_slabs: slabs.max(8),
-            live_slabs: AtomicUsize::new(0),
+    #[inline]
+    fn release(&self, bytes: u64) {
+        if bytes > 0 {
+            tla_msg::limits::state().release_disk(bytes);
         }
     }
-
-    pub fn shared_from_env() -> Arc<RamSlabBudget> {
-        Arc::new(Self::from_env())
-    }
-
-    #[inline]
-    pub fn limit_slabs(&self) -> usize {
-        self.limit_slabs
-    }
-
-    #[inline]
-    pub(super) fn try_acquire(&self) -> bool {
-        let mut cur = self.live_slabs.load(Ordering::Relaxed);
-        loop {
-            if cur >= self.limit_slabs {
-                return false;
-            }
-            match self.live_slabs.compare_exchange_weak(
-                cur,
-                cur + 1,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => return true,
-                Err(actual) => cur = actual,
-            }
-        }
-    }
-
-    #[inline]
-    pub(super) fn force_acquire(&self) {
-        self.live_slabs.fetch_add(1, Ordering::Relaxed);
-    }
-
-    #[inline]
-    pub(super) fn release(&self, count: usize) {
-        if count > 0 {
-            self.live_slabs.fetch_sub(count, Ordering::Relaxed);
-        }
-    }
-
-    pub fn live_slabs(&self) -> usize {
-        self.live_slabs.load(Ordering::Relaxed)
-    }
 }
 
-pub struct EncodedSlab {
-    pub bytes: Vec<u8>,
-    pub count: usize,
-    pub level: u32,
-}
-
-impl Drop for EncodedSlab {
-    fn drop(&mut self) {
-        let buf = std::mem::take(&mut self.bytes);
-        recycle_slab_buf(buf);
-    }
-}
-
-impl std::fmt::Debug for EncodedSlab {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EncodedSlab")
-            .field("byte_len", &self.bytes.len())
-            .field("count", &self.count)
-            .field("level", &self.level)
-            .finish()
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(super) struct DiskSlabMeta {
-    pub offset: u64,
-    pub byte_len: u32,
-    pub count: usize,
-    pub level: u32,
-    pub std_slot: bool,
-}
-
-pub(super) struct SpillFile {
+struct SpillSegment<M: DiskMeter> {
+    id: u64,
     #[cfg(unix)]
     file: File,
     #[cfg(not(unix))]
     file: Mutex<File>,
+    #[cfg(not(unix))]
     path: PathBuf,
-    eof: u64,
-    free_std_slots: Vec<u64>,
+    written_bytes: u64,
+    live_slabs: usize,
+    meter: Arc<M>,
 }
 
-impl std::fmt::Debug for SpillFile {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SpillFile")
-            .field("eof", &self.eof)
-            .field("free_slots", &self.free_std_slots.len())
-            .finish()
-    }
-}
-
-impl Drop for SpillFile {
+impl<M: DiskMeter> Drop for SpillSegment<M> {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        if self.written_bytes > 0 {
+            self.meter.release(self.written_bytes);
+            self.written_bytes = 0;
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -184,104 +95,412 @@ fn pread_all(file: &File, mut offset: u64, mut buf: &mut [u8]) -> std::io::Resul
     Ok(())
 }
 
-impl SpillFile {
-    pub(super) fn create() -> SpillFile {
+impl<M: DiskMeter> SpillSegment<M> {
+    fn create(id: u64, meter: Arc<M>) -> SpillSegment<M> {
         let pid = std::process::id();
         let candidates = [std::env::temp_dir(), PathBuf::from("/tmp")];
         for dir in &candidates {
+            let Ok(canon) = std::fs::canonicalize(dir) else {
+                continue;
+            };
+            if !canon.is_dir() {
+                continue;
+            }
             for _ in 0..64 {
                 let seq = SPILL_SEQ.fetch_add(1, Ordering::Relaxed);
-                let path = dir.join(format!("tlcrs-qslab-{pid}-{seq}.bin"));
-                if let Ok(file) = OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .create_new(true)
-                    .open(&path)
+                let name = format!("tlcrs-qseg-{pid}-{seq}.bin");
+                let path = canon.join(&name);
+                if path.parent() != Some(canon.as_path()) {
+                    continue;
+                }
+                let mut opts = OpenOptions::new();
+                opts.read(true).write(true).create_new(true);
+                #[cfg(unix)]
                 {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    opts.mode(0o600);
+                }
+                if let Ok(file) = opts.open(&path) {
                     #[cfg(unix)]
                     {
                         let _ = std::fs::remove_file(&path);
                     }
-                    return SpillFile {
+                    return SpillSegment {
+                        id,
                         #[cfg(unix)]
                         file,
                         #[cfg(not(unix))]
                         file: Mutex::new(file),
+                        #[cfg(not(unix))]
                         path,
-                        eof: 0,
-                        free_std_slots: Vec::new(),
+                        written_bytes: 0,
+                        live_slabs: 0,
+                        meter,
                     };
                 }
             }
         }
-        panic!("could not create temporary frontier spill file");
+        panic!("could not create temporary frontier spill segment");
     }
 
-    pub(super) fn write_slab(&mut self, slab: EncodedSlab) -> DiskSlabMeta {
-        let byte_len = slab.bytes.len();
-        assert!(byte_len <= u32::MAX as usize, "slab size overflow");
-        let (offset, std_slot) = if byte_len <= DISK_STD_SLOT_BYTES {
-            if let Some(reused) = self.free_std_slots.pop() {
-                (reused, true)
-            } else {
-                let off = self.eof;
-                self.eof += DISK_STD_SLOT_BYTES as u64;
-                (off, true)
-            }
-        } else {
-            let off = self.eof;
-            self.eof += byte_len as u64;
-            (off, false)
-        };
+    fn write_at(&self, offset: u64, data: &[u8]) {
         #[cfg(unix)]
         {
-            pwrite_all(&self.file, offset, &slab.bytes)
-                .expect("failed writing frontier slab to disk");
+            pwrite_all(&self.file, offset, data).expect("failed writing frontier slab to disk");
         }
         #[cfg(not(unix))]
         {
             let mut f = self.file.lock().unwrap_or_else(|e| e.into_inner());
             f.seek(SeekFrom::Start(offset))
-                .and_then(|_| f.write_all(&slab.bytes))
+                .and_then(|_| f.write_all(data))
                 .expect("failed writing frontier slab to disk");
         }
-        DiskSlabMeta {
-            offset,
-            byte_len: byte_len as u32,
-            count: slab.count,
-            level: slab.level,
-            std_slot,
-        }
     }
 
-    pub(super) fn read_slab(&mut self, meta: DiskSlabMeta, recycle: bool) -> EncodedSlab {
-        let slab = self.peek_slab(meta);
-        if recycle && meta.std_slot {
-            self.free_std_slots.push(meta.offset);
-        }
-        slab
-    }
-
-    pub(super) fn peek_slab(&self, meta: DiskSlabMeta) -> EncodedSlab {
-        let len = meta.byte_len as usize;
-        let mut bytes = take_slab_buf(len);
-        bytes.resize(len, 0);
+    fn read_at(&self, offset: u64, buf: &mut [u8]) {
         #[cfg(unix)]
         {
-            pread_all(&self.file, meta.offset, &mut bytes)
-                .expect("failed reading frontier slab from disk");
+            pread_all(&self.file, offset, buf).expect("failed reading frontier slab from disk");
         }
         #[cfg(not(unix))]
         {
             let mut f = self.file.lock().unwrap_or_else(|e| e.into_inner());
-            f.seek(SeekFrom::Start(meta.offset))
-                .and_then(|_| f.read_exact(&mut bytes))
+            f.seek(SeekFrom::Start(offset))
+                .and_then(|_| f.read_exact(buf))
                 .expect("failed reading frontier slab from disk");
         }
-        EncodedSlab {
-            bytes,
-            count: meta.count,
-            level: meta.level,
+    }
+
+    fn reset(&mut self) -> u64 {
+        let freed = self.written_bytes;
+        if freed > 0 {
+            #[cfg(unix)]
+            {
+                let _ = self.file.set_len(0);
+            }
+            #[cfg(not(unix))]
+            {
+                let f = self.file.lock().unwrap_or_else(|e| e.into_inner());
+                let _ = f.set_len(0);
+            }
+            self.meter.release(freed);
+            self.written_bytes = 0;
         }
+        freed
+    }
+}
+
+pub struct SegmentedSpillStore<C: BlockCompressor, M: DiskMeter> {
+    segments: VecDeque<SpillSegment<M>>,
+    next_segment_id: u64,
+    segment_target_bytes: u64,
+    total_disk_bytes: u64,
+    compressor: C,
+    meter: Arc<M>,
+}
+
+impl<C: BlockCompressor, M: DiskMeter> std::fmt::Debug for SegmentedSpillStore<C, M> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SegmentedSpillStore")
+            .field("segments", &self.segments.len())
+            .field("total_disk_bytes", &self.total_disk_bytes)
+            .finish()
+    }
+}
+
+impl<C: BlockCompressor, M: DiskMeter> SegmentedSpillStore<C, M> {
+    pub fn new(compressor: C, meter: Arc<M>) -> Self {
+        Self {
+            segments: VecDeque::new(),
+            next_segment_id: 1,
+            segment_target_bytes: SEGMENT_TARGET_BYTES,
+            total_disk_bytes: 0,
+            compressor,
+            meter,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_segment_target(
+        compressor: C,
+        meter: Arc<M>,
+        segment_target_bytes: u64,
+    ) -> Self {
+        Self {
+            segments: VecDeque::new(),
+            next_segment_id: 1,
+            segment_target_bytes: segment_target_bytes.max(1),
+            total_disk_bytes: 0,
+            compressor,
+            meter,
+        }
+    }
+
+    fn find_segment_idx(&self, segment_id: u64) -> Option<usize> {
+        if self.segments.front().is_some_and(|s| s.id == segment_id) {
+            return Some(0);
+        }
+        self.segments.iter().position(|s| s.id == segment_id)
+    }
+
+    fn read_from_segment(&self, seg: &SpillSegment<M>, handle: DiskSlabHandle) -> EncodedSlab {
+        let disk_len = handle.disk_len as usize;
+        let raw_len = handle.raw_len as usize;
+        if handle.compressed {
+            let mut comp = take_slab_buf(disk_len);
+            comp.resize(disk_len, 0);
+            seg.read_at(handle.offset, &mut comp);
+            let mut raw = take_slab_buf(raw_len);
+            self.compressor.decompress(&comp, raw_len, &mut raw);
+            recycle_slab_buf(comp);
+            EncodedSlab::raw(raw, handle.count, handle.level)
+        } else {
+            let mut raw = take_slab_buf(raw_len);
+            raw.resize(raw_len, 0);
+            seg.read_at(handle.offset, &mut raw);
+            EncodedSlab::raw(raw, handle.count, handle.level)
+        }
+    }
+
+    fn read_packed_from_segment(
+        &self,
+        seg: &SpillSegment<M>,
+        handle: DiskSlabHandle,
+    ) -> EncodedSlab {
+        let disk_len = handle.disk_len as usize;
+        let raw_len = handle.raw_len as usize;
+        if handle.compressed {
+            let mut comp = vec![0u8; disk_len];
+            seg.read_at(handle.offset, &mut comp);
+            EncodedSlab::packed(
+                comp,
+                raw_len,
+                handle.count,
+                handle.level,
+                self.compressor.decompress_fn(),
+            )
+        } else {
+            let mut raw = take_slab_buf(raw_len);
+            raw.resize(raw_len, 0);
+            seg.read_at(handle.offset, &mut raw);
+            EncodedSlab::raw(raw, handle.count, handle.level)
+        }
+    }
+
+    fn reclaim_drained(&mut self) {
+        while self.segments.len() > 1 && self.segments.front().is_some_and(|s| s.live_slabs == 0) {
+            let seg = self.segments.pop_front().expect("checked front");
+            self.total_disk_bytes = self.total_disk_bytes.saturating_sub(seg.written_bytes);
+            drop(seg);
+        }
+        if self.segments.len() == 1 && self.segments[0].live_slabs == 0 {
+            let freed = self.segments[0].reset();
+            self.total_disk_bytes = self.total_disk_bytes.saturating_sub(freed);
+        }
+    }
+}
+
+impl<C: BlockCompressor, M: DiskMeter> SpillStore for SegmentedSpillStore<C, M> {
+    fn compress_slab(&self, mut slab: EncodedSlab) -> EncodedSlab {
+        if slab.is_compressed() {
+            return slab;
+        }
+        let raw_len = slab.bytes.len();
+        let mut comp_buf = take_slab_buf(raw_len);
+        if self.compressor.compress(&slab.bytes, &mut comp_buf) {
+            let compact = comp_buf.to_vec();
+            recycle_slab_buf(comp_buf);
+            let raw_buf = std::mem::take(&mut slab.bytes);
+            recycle_slab_buf(raw_buf);
+            EncodedSlab::packed(
+                compact,
+                raw_len,
+                slab.count,
+                slab.level,
+                self.compressor.decompress_fn(),
+            )
+        } else {
+            recycle_slab_buf(comp_buf);
+            slab
+        }
+    }
+
+    fn write_slab(&mut self, slab: &EncodedSlab) -> Result<DiskSlabHandle, SpillError> {
+        let raw_len = slab.raw_len;
+        assert!(raw_len <= u32::MAX as usize, "slab size overflow");
+        let mut comp_buf = Vec::new();
+        let (compressed, payload): (bool, &[u8]) = if slab.is_compressed() {
+            (true, &slab.bytes)
+        } else {
+            comp_buf = take_slab_buf(raw_len);
+            if self.compressor.compress(&slab.bytes, &mut comp_buf) {
+                (true, &comp_buf)
+            } else {
+                (false, &slab.bytes)
+            }
+        };
+        let disk_len = payload.len() as u64;
+        if !self.meter.admit(disk_len) {
+            if comp_buf.capacity() > 0 {
+                recycle_slab_buf(comp_buf);
+            }
+            return Err(SpillError::DiskLimitExceeded);
+        }
+        let need_new = self.segments.back().is_none_or(|seg| {
+            seg.written_bytes > 0 && seg.written_bytes + disk_len > self.segment_target_bytes
+        });
+        if need_new {
+            let id = self.next_segment_id;
+            self.next_segment_id += 1;
+            let seg = SpillSegment::create(id, Arc::clone(&self.meter));
+            self.segments.push_back(seg);
+        }
+        let seg = self.segments.back_mut().expect("segment available");
+        let offset = seg.written_bytes;
+        seg.write_at(offset, payload);
+        seg.written_bytes += disk_len;
+        seg.live_slabs += 1;
+        let segment_id = seg.id;
+        self.total_disk_bytes += disk_len;
+        if comp_buf.capacity() > 0 {
+            recycle_slab_buf(comp_buf);
+        }
+        Ok(DiskSlabHandle {
+            segment_id,
+            offset,
+            disk_len: disk_len as u32,
+            raw_len: raw_len as u32,
+            count: slab.count,
+            level: slab.level,
+            compressed,
+        })
+    }
+
+    fn read_slab(&mut self, handle: DiskSlabHandle) -> EncodedSlab {
+        let idx = self
+            .find_segment_idx(handle.segment_id)
+            .expect("missing spill segment");
+        let slab = self.read_from_segment(&self.segments[idx], handle);
+        self.segments[idx].live_slabs -= 1;
+        self.reclaim_drained();
+        slab
+    }
+
+    fn read_slab_packed(&mut self, handle: DiskSlabHandle) -> EncodedSlab {
+        let idx = self
+            .find_segment_idx(handle.segment_id)
+            .expect("missing spill segment");
+        let slab = self.read_packed_from_segment(&self.segments[idx], handle);
+        self.segments[idx].live_slabs -= 1;
+        self.reclaim_drained();
+        slab
+    }
+
+    fn peek_slab(&self, handle: DiskSlabHandle) -> EncodedSlab {
+        let idx = self
+            .find_segment_idx(handle.segment_id)
+            .expect("missing spill segment");
+        self.read_from_segment(&self.segments[idx], handle)
+    }
+
+    #[inline]
+    fn disk_bytes(&self) -> u64 {
+        self.total_disk_bytes
+    }
+
+    #[inline]
+    fn active_segments(&self) -> usize {
+        self.segments.iter().filter(|s| s.live_slabs > 0).count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::lz4_block::Lz4BlockCodec;
+
+    struct FakeMeter {
+        limit: u64,
+        used: AtomicU64,
+    }
+
+    impl FakeMeter {
+        fn new(limit: u64) -> Arc<Self> {
+            Arc::new(Self {
+                limit,
+                used: AtomicU64::new(0),
+            })
+        }
+
+        fn used(&self) -> u64 {
+            self.used.load(Ordering::Relaxed)
+        }
+    }
+
+    impl DiskMeter for FakeMeter {
+        fn admit(&self, bytes: u64) -> bool {
+            let cur = self.used.load(Ordering::Relaxed);
+            if cur + bytes > self.limit {
+                return false;
+            }
+            self.used.fetch_add(bytes, Ordering::Relaxed);
+            true
+        }
+
+        fn release(&self, bytes: u64) {
+            let _ = self
+                .used
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |u| {
+                    Some(u.saturating_sub(bytes))
+                });
+        }
+    }
+
+    #[test]
+    fn segments_rotate_compress_reclaim_and_release_meter() {
+        let meter = FakeMeter::new(10 * 1024 * 1024);
+        let mut store =
+            SegmentedSpillStore::with_segment_target(Lz4BlockCodec, Arc::clone(&meter), 4096);
+        let mut handles = Vec::new();
+        let payload = vec![0x5Au8; 6000];
+        for i in 0..25u32 {
+            let mut bytes = payload.clone();
+            bytes.extend_from_slice(&i.to_le_bytes());
+            let slab = EncodedSlab::raw(bytes, 10, i);
+            let h = store.write_slab(&slab).expect("admit");
+            assert!(h.compressed);
+            assert!(h.disk_len < 200);
+            handles.push(h);
+        }
+        assert!(store.disk_bytes() > 0);
+        assert_eq!(meter.used(), store.disk_bytes());
+
+        for (i, h) in handles.into_iter().enumerate() {
+            let peeked = store.peek_slab(h);
+            assert_eq!(peeked.bytes.len(), 6004);
+            let read = store.read_slab(h);
+            assert_eq!(read.level, i as u32);
+            assert_eq!(&read.bytes[6000..], &(i as u32).to_le_bytes());
+        }
+        assert_eq!(store.disk_bytes(), 0);
+        assert_eq!(store.active_segments(), 0);
+        assert_eq!(meter.used(), 0);
+    }
+
+    #[test]
+    fn rejects_write_when_disk_meter_limit_exceeded() {
+        let meter = FakeMeter::new(100);
+        let mut store =
+            SegmentedSpillStore::with_segment_target(Lz4BlockCodec, Arc::clone(&meter), 4096);
+        let mut noise = Vec::with_capacity(512);
+        let mut x = 1u64;
+        for _ in 0..512 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
+            noise.push((x >> 56) as u8);
+        }
+        let slab = EncodedSlab::raw(noise, 1, 1);
+        assert_eq!(store.write_slab(&slab), Err(SpillError::DiskLimitExceeded));
+        assert_eq!(store.disk_bytes(), 0);
+        assert_eq!(meter.used(), 0);
     }
 }
