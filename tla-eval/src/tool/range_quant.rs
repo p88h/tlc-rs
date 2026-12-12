@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use tla_sema::graph::{Data, Nid};
@@ -10,6 +12,10 @@ use crate::obj::Obj;
 use crate::state::State;
 use crate::values::MethodValue;
 
+use super::quant_cache::{
+    eval_three_int_range, eval_three_lazy, eval_three_set, eval_two_int_range, eval_two_lazy,
+    eval_two_set, is_pure_lazy_set, next_at, LazyCacheVec,
+};
 use super::ToolInner;
 
 const NATURALS_DOT_DOT: &str = "public static tlc2.value.impl.IntervalValue tlc2.module.Naturals.DotDot(tlc2.value.impl.IntValue,tlc2.value.impl.IntValue)";
@@ -18,6 +24,7 @@ const INTEGERS_DOT_DOT: &str = "public static tlc2.value.impl.IntervalValue tlc2
 enum VarDomain {
     IntRange(i32, i32),
     Set(Arc<SetEnum>),
+    CachedLazy(Rc<RefCell<LazyCacheVec>>),
     Lazy {
         first: Option<Value>,
         iter: Elements,
@@ -131,6 +138,19 @@ impl ToolInner {
         {
             return Ok(None);
         }
+        if quantifier.ranges.len() == 1 && symbols[0].len() <= 3 && !symbols[0].is_empty() {
+            if let Some(hit) = self.try_eval_pred_cached_quant(
+                &symbols[0],
+                quantifier.ranges[0],
+                c,
+                s0,
+                s1,
+                control,
+                &mut visit,
+            )? {
+                return Ok(Some(hit));
+            }
+        }
         if quantifier.ranges.len() == 1 && symbols[0].len() == 1 {
             let symbol = symbols[0][0];
             let domain = quantifier.ranges[0];
@@ -232,61 +252,65 @@ impl ToolInner {
             let domain = quantifier.ranges[0];
             match self.eval_int_range_or_val(domain, c, s0, s1, control)? {
                 Ok((low, high)) => {
-                    if low > high {
-                        return Ok(Some(false));
-                    }
-                    let mut c_outer = Context::empty();
-                    let mut c_inner = Context::empty();
-                    for v1 in low..=high {
-                        c_outer.rebind_top(var1, Obj::Value(Value::Int(v1)), c);
-                        for v0 in low..=high {
-                            c_inner.rebind_top(var0, Obj::Value(Value::Int(v0)), &c_outer);
-                            if visit(&c_inner)? {
-                                return Ok(Some(true));
-                            }
-                        }
-                    }
-                    return Ok(Some(false));
+                    return eval_two_int_range(var0, var1, low, high, c, &mut visit).map(Some);
                 }
                 Err(Value::Interval(intv)) => {
-                    if intv.low > intv.high {
-                        return Ok(Some(false));
-                    }
-                    let mut c_outer = Context::empty();
-                    let mut c_inner = Context::empty();
-                    for v1 in intv.low..=intv.high {
-                        c_outer.rebind_top(var1, Obj::Value(Value::Int(v1)), c);
-                        for v0 in intv.low..=intv.high {
-                            c_inner.rebind_top(var0, Obj::Value(Value::Int(v0)), &c_outer);
-                            if visit(&c_inner)? {
-                                return Ok(Some(true));
-                            }
-                        }
-                    }
-                    return Ok(Some(false));
+                    return eval_two_int_range(var0, var1, intv.low, intv.high, c, &mut visit)
+                        .map(Some);
                 }
                 Err(Value::Set(set)) => {
-                    let elems = set.normalized_elems()?;
-                    let mut c_outer = Context::empty();
-                    let mut c_inner = Context::empty();
-                    for elem1 in elems {
-                        if matches!(elem1, Value::Null) {
-                            break;
-                        }
-                        c_outer.rebind_top(var1, Obj::Value(elem1.clone()), c);
-                        for elem0 in elems {
-                            if matches!(elem0, Value::Null) {
-                                break;
-                            }
-                            c_inner.rebind_top(var0, Obj::Value(elem0.clone()), &c_outer);
-                            if visit(&c_inner)? {
-                                return Ok(Some(true));
-                            }
-                        }
-                    }
-                    return Ok(Some(false));
+                    return eval_two_set(var0, var1, &set, c, &mut visit).map(Some);
                 }
                 Err(bound_set) => {
+                    if !bound_set.is_enumerable() {
+                        return tla_value::error::fail(format!(
+                            "TLC encountered a non-enumerable quantifier bound\n{}.\n{}",
+                            bound_set.ppr()?,
+                            self.node_text(domain)
+                        ));
+                    }
+                    if is_pure_lazy_set(&bound_set, 16) {
+                        return eval_two_lazy(var0, var1, bound_set, c, &mut visit).map(Some);
+                    }
+                    return self.eval_multi_slots_single_bound(
+                        &symbols[0],
+                        domain,
+                        bound_set,
+                        c,
+                        &mut visit,
+                    );
+                }
+            }
+        }
+        if quantifier.ranges.len() == 1 && symbols[0].len() == 3 {
+            let (var0, var1, var2) = (symbols[0][0], symbols[0][1], symbols[0][2]);
+            let domain = quantifier.ranges[0];
+            match self.eval_int_range_or_val(domain, c, s0, s1, control)? {
+                Ok((low, high)) => {
+                    return eval_three_int_range(var0, var1, var2, low, high, c, &mut visit)
+                        .map(Some);
+                }
+                Err(Value::Interval(intv)) => {
+                    return eval_three_int_range(
+                        var0, var1, var2, intv.low, intv.high, c, &mut visit,
+                    )
+                    .map(Some);
+                }
+                Err(Value::Set(set)) => {
+                    return eval_three_set(var0, var1, var2, &set, c, &mut visit).map(Some);
+                }
+                Err(bound_set) => {
+                    if !bound_set.is_enumerable() {
+                        return tla_value::error::fail(format!(
+                            "TLC encountered a non-enumerable quantifier bound\n{}.\n{}",
+                            bound_set.ppr()?,
+                            self.node_text(domain)
+                        ));
+                    }
+                    if is_pure_lazy_set(&bound_set, 16) {
+                        return eval_three_lazy(var0, var1, var2, bound_set, c, &mut visit)
+                            .map(Some);
+                    }
                     return self.eval_multi_slots_single_bound(
                         &symbols[0],
                         domain,
@@ -302,7 +326,6 @@ impl ToolInner {
             return Ok(None);
         }
         let mut slots = Vec::with_capacity(total_vars);
-        let mut lazy_sources: Vec<(usize, Value)> = Vec::new();
         for (r_idx, &domain_nid) in quantifier.ranges.iter().enumerate() {
             let group = &symbols[r_idx];
             match self.eval_int_range_or_val(domain_nid, c, s0, s1, control)? {
@@ -339,19 +362,26 @@ impl ToolInner {
                             self.node_text(domain_nid)
                         ));
                     }
-                    for &sym in group {
-                        let idx = slots.len();
-                        let iter = bound_set.elements()?.expect("enumerável");
-                        lazy_sources.push((idx, bound_set.clone()));
-                        slots.push(BoundSlot {
-                            symbol: sym,
-                            domain: VarDomain::Lazy { first: None, iter },
-                        });
+                    if is_pure_lazy_set(&bound_set, 16) {
+                        let shared = Rc::new(RefCell::new(LazyCacheVec::new(bound_set)?));
+                        for &sym in group {
+                            slots.push(BoundSlot {
+                                symbol: sym,
+                                domain: VarDomain::CachedLazy(Rc::clone(&shared)),
+                            });
+                        }
+                    } else {
+                        for &sym in group {
+                            let iter = bound_set.elements()?.expect("enumerável");
+                            slots.push(BoundSlot {
+                                symbol: sym,
+                                domain: VarDomain::Lazy { first: None, iter },
+                            });
+                        }
                     }
                 }
             }
         }
-        let _ = lazy_sources;
         for slot in &mut slots {
             match &mut slot.domain {
                 VarDomain::IntRange(low, high) => {
@@ -365,6 +395,11 @@ impl ToolInner {
                         return Ok(Some(false));
                     }
                 }
+                VarDomain::CachedLazy(cache) => {
+                    if cache.borrow_mut().is_empty()? {
+                        return Ok(Some(false));
+                    }
+                }
                 VarDomain::Lazy { first, iter } => {
                     let next = iter.next_element()?;
                     if next.is_none() {
@@ -375,11 +410,12 @@ impl ToolInner {
             }
         }
         let depth = slots.len();
-        let stopped = step_multi_quant(&mut slots, depth - 1, c, &mut visit)?;
+        let mut ctxs = vec![Context::empty(); depth];
+        let stopped = step_multi_quant(&mut slots, &mut ctxs, depth - 1, c, &mut visit)?;
         Ok(Some(stopped))
     }
 
-    fn eval_multi_slots_single_bound(
+    pub(super) fn eval_multi_slots_single_bound(
         &self,
         vars: &[Nid],
         domain_nid: Nid,
@@ -412,49 +448,55 @@ impl ToolInner {
             }
         }
         let depth = slots.len();
-        let stopped = step_multi_quant(&mut slots, depth - 1, c, visit)?;
+        let mut ctxs = vec![Context::empty(); depth];
+        let stopped = step_multi_quant(&mut slots, &mut ctxs, depth - 1, c, visit)?;
         Ok(Some(stopped))
     }
 }
 
 fn step_multi_quant(
     slots: &mut [BoundSlot],
+    ctxs: &mut [Context],
     idx: usize,
     base: &Context,
     visit: &mut impl FnMut(&Context) -> VResult<bool>,
 ) -> VResult<bool> {
     let (lower_slots, tail) = slots.split_at_mut(idx);
     let slot = &mut tail[0];
+    let (lower_ctxs, ctx_tail) = ctxs.split_at_mut(idx);
+    let local_ctx = &mut ctx_tail[0];
     let symbol = slot.symbol;
-    let mut local_ctx = Context::empty();
+    let mut step_val = |val: Value| -> VResult<bool> {
+        local_ctx.rebind_top(symbol, Obj::Value(val), base);
+        if idx == 0 {
+            visit(local_ctx)
+        } else {
+            step_multi_quant(lower_slots, lower_ctxs, idx - 1, local_ctx, visit)
+        }
+    };
     match &mut slot.domain {
         VarDomain::IntRange(low, high) => {
-            let (lo, hi) = (*low, *high);
-            for val in lo..=hi {
-                local_ctx.rebind_top(symbol, Obj::Value(Value::Int(val)), base);
-                let hit = if idx == 0 {
-                    visit(&local_ctx)?
-                } else {
-                    step_multi_quant(lower_slots, idx - 1, &local_ctx, visit)?
-                };
-                if hit {
+            for val in *low..=*high {
+                if step_val(Value::Int(val))? {
                     return Ok(true);
                 }
             }
         }
         VarDomain::Set(set) => {
-            let elems = set.normalized_elems()?;
-            for elem in elems {
+            for elem in set.normalized_elems()? {
                 if matches!(elem, Value::Null) {
                     break;
                 }
-                local_ctx.rebind_top(symbol, Obj::Value(elem.clone()), base);
-                let hit = if idx == 0 {
-                    visit(&local_ctx)?
-                } else {
-                    step_multi_quant(lower_slots, idx - 1, &local_ctx, visit)?
-                };
-                if hit {
+                if step_val(elem.clone())? {
+                    return Ok(true);
+                }
+            }
+        }
+        VarDomain::CachedLazy(cache) => {
+            let mut pos = 0usize;
+            let mut overflow = None;
+            while let Some(val) = next_at(&mut cache.borrow_mut(), &mut pos, &mut overflow)? {
+                if step_val(val)? {
                     return Ok(true);
                 }
             }
@@ -468,13 +510,7 @@ fn step_multi_quant(
                 }
             };
             while let Some(val) = cur {
-                local_ctx.rebind_top(symbol, Obj::Value(val), base);
-                let hit = if idx == 0 {
-                    visit(&local_ctx)?
-                } else {
-                    step_multi_quant(lower_slots, idx - 1, &local_ctx, visit)?
-                };
-                if hit {
+                if step_val(val)? {
                     return Ok(true);
                 }
                 cur = iter.next_element()?;

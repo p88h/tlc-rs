@@ -148,10 +148,11 @@ impl FcnRcd {
         self.read_values(|values| read(&values[index]))
     }
 
-    /// Normaliza a função e empresta o domínio (quando em lista) e os valores de uma só vez.
     #[inline]
     pub fn normalized_parts(&self) -> VResult<(Option<&[Value]>, &[Value])> {
-        self.normalize()?;
+        if !self.is_normalized() {
+            self.normalize()?;
+        }
         let domain = self
             .domain
             .as_ref()

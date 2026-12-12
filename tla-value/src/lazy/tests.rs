@@ -177,3 +177,105 @@ fn set_of_fcns_compare_preserves_equal_size_and_error_parity() {
     assert!(bad_dom.compare_to(&two).is_err());
     assert!(two.compare_to(&bad_dom).is_err());
 }
+
+#[test]
+fn set_of_fcns_with_subset_range_streams_normalized_without_materializing() {
+    let _gate = fresh();
+    let range = Value::subset(Value::interval(1, 2));
+    let space = Value::set_of_fcns(Value::interval(1, 2), range);
+    let mut iter = space
+        .elements_ordered(true)
+        .expect("ordered")
+        .expect("enumerable");
+    let mut streamed = Vec::new();
+    while let Some(v) = iter.next_element().expect("next") {
+        streamed.push(v);
+    }
+    assert!(space.cached_set_enum().is_none());
+    assert_eq!(streamed.len(), 16);
+    for pair in streamed.windows(2) {
+        assert!(pair[0].compare_to(&pair[1]).expect("cmp") < 0);
+    }
+    let materialized = space.to_set_enum().expect("to_set_enum").expect("set");
+    materialized.normalize().expect("norm");
+    let mut eager_iter = materialized
+        .elements_ordered(true)
+        .expect("eager")
+        .expect("enumerable");
+    let mut eager = Vec::new();
+    while let Some(v) = eager_iter.next_element().expect("next") {
+        eager.push(v);
+    }
+    assert_eq!(streamed.len(), eager.len());
+    for (a, b) in streamed.iter().zip(&eager) {
+        assert!(a.equals(b).expect("eq"));
+    }
+}
+
+#[test]
+fn set_enum_member_tuple_matches_normalized_sets_without_allocating_tuples() {
+    let _gate = fresh();
+    let p1 = Value::tuple(vec![Value::Int(1), Value::string("a")]);
+    let p2 = Value::tuple(vec![Value::Int(2), Value::string("b")]);
+    let raw = Value::set(vec![p2.clone(), p1.clone()], false);
+    let Value::Set(set) = &raw else {
+        panic!("expected Set");
+    };
+    let one = Value::Int(1);
+    let two = Value::Int(2);
+    let three = Value::Int(3);
+    let sa = Value::string("a");
+    let sb = Value::string("b");
+    assert_eq!(set.member_tuple(&[&one, &sa]).expect("unnorm"), None);
+    set.normalize().expect("norm");
+    assert_eq!(set.member_tuple(&[&one, &sa]).expect("hit1"), Some(true));
+    assert_eq!(set.member_tuple(&[&two, &sb]).expect("hit2"), Some(true));
+    assert_eq!(set.member_tuple(&[&one, &sb]).expect("miss1"), Some(false));
+    assert_eq!(
+        set.member_tuple(&[&three, &sa]).expect("miss2"),
+        Some(false)
+    );
+    assert_eq!(
+        set.member_tuple(&[&one, &sa, &two]).expect("arity"),
+        Some(false)
+    );
+}
+
+#[test]
+fn fast_compare_and_equals_preserve_typed_models_records_and_functions() {
+    let _gate = fresh();
+    let untyped_a = Value::model("a");
+    let untyped_b = Value::model("b");
+    let typed_x = Value::model("T_x");
+    let typed_y = Value::model("T_y");
+    let typed_z = Value::model("U_z");
+    assert!(untyped_a.compare_to(&untyped_b).expect("cmp") < 0);
+    assert!(typed_x.compare_to(&typed_y).expect("same ty") < 0);
+    assert!(typed_x.compare_to(&Value::Int(1)).expect("model<int") < 0);
+    assert!(typed_x.equals(&Value::Int(1)).is_err());
+    assert!(typed_x.equals(&typed_z).is_err());
+    assert!(!untyped_a.equals(&Value::Int(1)).expect("untyped!=int"));
+    assert!(Value::tuple(vec![typed_x.clone()])
+        .equals(&Value::tuple(vec![typed_z.clone()]))
+        .is_err());
+    assert!(!Value::tuple(vec![typed_x.clone()])
+        .equals(&Value::tuple(vec![typed_y.clone()]))
+        .expect("same ty tuple"));
+
+    let k1 = tla_intern::intern("proc");
+    let k2 = tla_intern::intern("idx");
+    let r1 = Value::record(vec![k1, k2], vec![untyped_a.clone(), Value::Int(1)], false);
+    let r2 = Value::record(vec![k1, k2], vec![untyped_a.clone(), Value::Int(2)], false);
+    let r3 = Value::record(vec![k1, k2], vec![untyped_b.clone(), Value::Int(1)], false);
+    assert!(r1.compare_to(&r2).expect("r1<r2") < 0);
+    assert!(r2.compare_to(&r3).expect("r2<r3") < 0);
+    assert!(r1.equals(&r1).expect("r1==r1"));
+    assert!(!r1.equals(&r2).expect("r1!=r2"));
+
+    let dom = vec![Value::Int(1), Value::Int(2)];
+    let f1 = Value::fcn(dom.clone(), vec![Value::Bool(false), Value::Int(1)], true);
+    let f2 = Value::fcn(dom, vec![Value::Bool(false), Value::Int(2)], true);
+    assert!(f1.compare_to(&f2).expect("f1<f2") < 0);
+    assert!(!f1.equals(&f2).expect("f1!=f2"));
+    assert!(f1.equals(&f1).expect("f1==f1"));
+}

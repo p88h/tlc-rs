@@ -129,6 +129,29 @@ impl Context {
     }
 
     #[inline]
+    pub fn try_rebind_slot(&mut self, depth: usize, value: Obj) -> Result<(), Obj> {
+        let mut cur = self;
+        for _ in 0..depth {
+            let Some(arc) = cur.0.as_mut() else {
+                return Err(value);
+            };
+            let Some(link) = Arc::get_mut(arc) else {
+                return Err(value);
+            };
+            cur = &mut link.next;
+        }
+        let Some(arc) = cur.0.as_mut() else {
+            return Err(value);
+        };
+        let Some(link) = Arc::get_mut(arc) else {
+            return Err(value);
+        };
+        let old_val = link.value.replace(value);
+        drop(old_val);
+        Ok(())
+    }
+
+    #[inline]
     fn mask(&self) -> u64 {
         match &self.0 {
             Some(link) => link.mask,
@@ -201,6 +224,27 @@ impl Context {
     }
 
     #[inline]
+    pub fn nid_bit(var: Nid) -> u64 {
+        bit(var)
+    }
+
+    #[inline]
+    pub fn binds_any(&self, mask: u64, nids: &[Nid]) -> bool {
+        if self.mask() & mask == 0 {
+            return false;
+        }
+        let mut cur = self;
+        while let Some(link) = &cur.0 {
+            if let Some(name) = link.name {
+                if nids.contains(&name) {
+                    return true;
+                }
+            }
+            cur = &link.next;
+        }
+        false
+    }
+
     pub fn same_chain(&self, other: &Context) -> bool {
         match (&self.0, &other.0) {
             (None, None) => true,
