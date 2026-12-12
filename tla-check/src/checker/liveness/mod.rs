@@ -14,7 +14,7 @@ use tla_msg::{ec, sink};
 use tla_value::error::VResult;
 
 use crate::liveness::ast_to_live;
-use crate::liveness::be_graph::BEGraph;
+use crate::liveness::compact_graph::{CompactBehaviorGraph, CompactStep};
 use crate::liveness::solution::process_liveness;
 use crate::liveness::{Counterexample, LiveExpr, LiveWorker};
 use crate::report;
@@ -28,11 +28,11 @@ const PERIODIC_PERIOD: Duration = Duration::from_secs(60);
 const PERIODIC_RATIO: f64 = 0.2;
 
 pub(crate) struct Liveness {
-    graphs: Vec<BEGraph>,
+    graph: CompactBehaviorGraph,
     worker: LiveWorker,
     plan: EvalPlan,
     scratch: EvalScratch,
-    nodes_at_last_check: Vec<usize>,
+    nodes_at_last_check: usize,
     next_periodic: Option<Instant>,
     spent: Duration,
     multiplier: usize,
@@ -43,28 +43,29 @@ impl Liveness {
         let Some(temporal) = parse_liveness(tool)? else {
             return Ok(None);
         };
-        {
+        let has_symmetry = {
             let config = &lock(&tool.spec).config;
-            if !config.symmetry.is_empty() {
+            let has_symmetry = !config.symmetry.is_empty();
+            if has_symmetry {
                 sink::print_warning(ec::TLC_FEATURE_UNSUPPORTED_LIVENESS_SYMMETRY, &[]);
             }
             if !config.constraints.is_empty() || !config.action_constraints.is_empty() {
                 sink::print_warning(ec::TLC_FEATURE_LIVENESS_CONSTRAINTS, &[]);
             }
-        }
+            has_symmetry
+        };
         let solutions = process_liveness(&temporal)?;
         if !solutions.is_empty() {
             report::implied_branches(solutions.len());
         }
-        let solutions_len = solutions.len();
-        let graphs = solutions.iter().map(|_| BEGraph::new()).collect();
+        let graph = CompactBehaviorGraph::from_solutions(&solutions, has_symmetry);
         let plan = EvalPlan::new(&solutions);
         Ok(Some(Liveness {
-            graphs,
+            graph,
             worker: LiveWorker::new(solutions),
             plan,
             scratch: EvalScratch::default(),
-            nodes_at_last_check: vec![0; solutions_len],
+            nodes_at_last_check: 0,
             next_periodic: None,
             spent: Duration::ZERO,
             multiplier: 1,
@@ -76,7 +77,7 @@ impl Liveness {
     }
 
     pub(crate) fn node_count(&self) -> usize {
-        self.graphs.iter().map(|graph| graph.nodes().len()).sum()
+        self.graph.node_count() * self.worker.solutions().len()
     }
 
     pub(crate) fn solutions_len(&self) -> usize {
@@ -94,11 +95,7 @@ impl Liveness {
         fingerprint: u64,
     ) -> VResult<()> {
         let bits = self.plan.eval_init_bits(tool, state)?;
-        for (graph, checks) in self.graphs.iter_mut().zip(bits) {
-            let node = graph.find_or_add(fingerprint, -1);
-            graph.node_mut(node).set_checks_bits(&checks);
-            graph.add_init_node(node);
-        }
+        self.graph.add_init(fingerprint, &bits);
         Ok(())
     }
 
@@ -122,22 +119,15 @@ impl Liveness {
     }
 
     pub(crate) fn record_prepared_step(&mut self, step: PreparedLiveStep) {
-        let last_idx = self.graphs.len().saturating_sub(1);
-        let mut generation = Some(step.generation);
-        for (idx, ((graph, bits), links)) in self
-            .graphs
-            .iter_mut()
-            .zip(step.state_bits)
-            .zip(step.per_solution)
-            .enumerate()
-        {
-            let gen = if idx == last_idx {
-                generation.take().unwrap_or_default()
-            } else {
-                generation.as_ref().expect("generation present").clone()
-            };
-            graph.record_transitions(step.current_fp, &bits, links, gen);
-        }
+        self.graph.record_step(CompactStep {
+            current_fp: step.current_fp,
+            state_bits: &step.state_bits,
+            target_fps: &step.target_fps,
+            per_solution_actions: &step.per_solution_actions,
+            per_solution_consistent: &step.per_solution_consistent,
+            generation: &step.generation,
+            has_dup_fp: step.has_dup_fp,
+        });
     }
 
     pub(crate) fn record_prepared_batch(&mut self, steps: Vec<PreparedLiveStep>) {
@@ -155,9 +145,7 @@ impl Liveness {
         tool: &ToolInner,
         trace: &[Arc<StateMut>],
     ) -> VResult<Option<Counterexample>> {
-        for graph in &mut self.graphs {
-            *graph = BEGraph::new();
-        }
+        self.graph.clear();
         self.scratch = EvalScratch::default();
         self.multiplier = 1;
         let Some(first) = trace.first() else {
@@ -199,12 +187,12 @@ impl Liveness {
     }
 
     fn check_all_solutions(&self, threads: usize, final_check: bool) -> Option<Counterexample> {
-        let count = self.graphs.len();
+        let count = self.worker.solutions().len();
         let par = threads.min(count);
         if par <= 1 {
             return (0..count).find_map(|index| {
                 self.worker
-                    .check_solution(index, &self.graphs[index], final_check)
+                    .check_compact_solution(index, &self.graph, final_check)
             });
         }
         let next_idx = AtomicUsize::new(0);
@@ -221,7 +209,7 @@ impl Liveness {
                     }
                     let res = self
                         .worker
-                        .check_solution(index, &self.graphs[index], final_check);
+                        .check_compact_solution(index, &self.graph, final_check);
                     if res.is_some() {
                         best_found.fetch_min(index, Ordering::Relaxed);
                         *slots[index].lock().unwrap_or_else(|e| e.into_inner()) = res;
@@ -257,22 +245,15 @@ impl Liveness {
         }
         self.next_periodic = Some(now + PERIODIC_PERIOD);
         let total = now.duration_since(started);
-        let grew = self
-            .graphs
-            .iter()
-            .zip(&self.nodes_at_last_check)
-            .any(|(graph, &last)| graph_grew(graph.nodes().len(), last, self.spent, total));
+        let current_nodes = self.graph.node_count();
+        let grew = graph_grew(current_nodes, self.nodes_at_last_check, self.spent, total);
         if !grew {
             return None;
         }
         if !total.is_zero() && self.spent.as_secs_f64() / total.as_secs_f64() > PERIODIC_RATIO {
             return None;
         }
-        self.nodes_at_last_check = self
-            .graphs
-            .iter()
-            .map(|graph| graph.nodes().len())
-            .collect();
+        self.nodes_at_last_check = current_nodes;
         report::checking_temporal_props(false, self.node_count(), self.solutions_len());
         let check_started = Instant::now();
         let found = self.check_all_solutions(threads, false);

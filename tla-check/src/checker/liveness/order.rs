@@ -8,10 +8,12 @@ pub(super) const INITIAL_CAPACITY: usize = 16;
 pub(super) fn successor_order(
     successors: &[(Arc<StateMut>, u64)],
     multiplier: &mut usize,
-) -> VResult<(Vec<usize>, Box<[u32]>)> {
+    need_generation: bool,
+) -> VResult<(Vec<usize>, Box<[u32]>, bool)> {
     let mut unique: Vec<usize> = Vec::with_capacity(successors.len());
     let mut buckets: Vec<(u64, Vec<usize>)> = Vec::new();
     let mut representative = vec![usize::MAX; successors.len()];
+    let mut has_dup_fp = false;
     for index in 0..successors.len() {
         let fingerprint = successors[index].1;
         let mut duplicate = false;
@@ -26,7 +28,10 @@ pub(super) fn successor_order(
         }
         if !duplicate {
             match buckets.iter_mut().find(|(fp, _)| *fp == fingerprint) {
-                Some((_, bucket)) => bucket.push(index),
+                Some((_, bucket)) => {
+                    bucket.push(index);
+                    has_dup_fp = true;
+                }
                 None => buckets.push((fingerprint, vec![index])),
             }
             unique.push(index);
@@ -36,6 +41,10 @@ pub(super) fn successor_order(
     let (order, length) = open_addressing_order(&fingerprints, *multiplier);
     if length > *multiplier * INITIAL_CAPACITY {
         *multiplier += 1;
+    }
+    let ordered: Vec<usize> = order.iter().map(|&slot| unique[slot]).collect();
+    if !need_generation {
+        return Ok((ordered, Box::new([]), has_dup_fp));
     }
     let mut position_in_bucket = vec![0usize; unique.len()];
     for (position, &slot) in order.iter().enumerate() {
@@ -55,10 +64,7 @@ pub(super) fn successor_order(
             position_in_bucket[slot_of_raw[raw]] as u32
         })
         .collect();
-    Ok((
-        order.into_iter().map(|slot| unique[slot]).collect(),
-        generation.into_boxed_slice(),
-    ))
+    Ok((ordered, generation.into_boxed_slice(), has_dup_fp))
 }
 
 pub(super) fn same_state(left: &StateMut, right: &StateMut) -> VResult<bool> {

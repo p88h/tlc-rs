@@ -4,6 +4,8 @@
 
 use super::be_graph::BEGraph;
 use super::bt_graph::{from_behavior, product, BTGraph};
+use super::compact_check::check_compact_solution;
+use super::compact_graph::CompactBehaviorGraph;
 use super::pem::PossibleErrorModel;
 use super::solution::OrderOfSolution;
 use super::tb_graph::TBGraph;
@@ -55,6 +57,15 @@ impl LiveWorker {
         (0..self.solutions.len())
             .find_map(|index| self.check_solution(index, behavior, final_check))
     }
+    pub fn check_compact_solution(
+        &self,
+        index: usize,
+        behavior: &CompactBehaviorGraph,
+        final_check: bool,
+    ) -> Option<Counterexample> {
+        check_compact_solution(index, &self.solutions[index], behavior, final_check)
+    }
+
     pub fn check_solution(
         &self,
         index: usize,

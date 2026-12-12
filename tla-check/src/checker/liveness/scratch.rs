@@ -11,13 +11,14 @@ use super::atoms::{ActionAtom, StateAtom, SubscriptAtom};
 use super::order::successor_order;
 use super::plan::{EdgeEvalCtx, EvalPlan};
 
-pub(crate) type CompactEdge = (u64, CheckBits, CheckBits);
-
 pub(crate) struct PreparedLiveStep {
     pub(crate) current_fp: u64,
     pub(crate) state_bits: Vec<CheckBits>,
-    pub(crate) per_solution: Vec<Vec<CompactEdge>>,
+    pub(crate) target_fps: Vec<u64>,
+    pub(crate) per_solution_actions: Vec<Vec<CheckBits>>,
+    pub(crate) per_solution_consistent: Vec<Vec<CheckBits>>,
     pub(crate) generation: Box<[u32]>,
+    pub(crate) has_dup_fp: bool,
 }
 
 #[derive(Default)]
@@ -62,7 +63,9 @@ impl EvalPlan {
         multiplier: &mut usize,
         scratch: &mut EvalScratch,
     ) -> VResult<PreparedLiveStep> {
-        let (ordered, generation) = successor_order(successors, multiplier)?;
+        let any_tableau = self.solutions.iter().any(|s| s.tableau.is_some());
+        let (ordered, generation, has_dup_fp) =
+            successor_order(successors, multiplier, any_tableau)?;
         let memoize = !tla_eval::coverage::enabled();
         let state_atoms_len = self.state_atoms.len();
         let subscripts_len = self.subscripts.len();
@@ -90,58 +93,84 @@ impl EvalPlan {
 
         scratch.next_states.clear();
         scratch.next_states.reserve(slots_len);
+        let mut target_fps = Vec::with_capacity(slots_len);
         for &slot in &ordered {
             let (succ, fp) = &successors[slot];
             scratch
                 .next_states
                 .push((State::Mut(Arc::clone(succ)), *fp));
+            target_fps.push(*fp);
         }
 
-        let mut per_solution = Vec::with_capacity(self.solutions.len());
+        let sol_count = self.solutions.len();
+        let mut per_solution_actions = Vec::with_capacity(sol_count);
+        let mut per_solution_consistent = Vec::with_capacity(sol_count);
         for solution in &self.solutions {
-            let mut links = Vec::with_capacity(slots_len);
-            for (pos, (next, fingerprint)) in scratch.next_states.iter().enumerate() {
-                let edge_start = pos * action_atoms_len;
-                let sub_start = pos * subscripts_len;
-                let mut ctx = EdgeEvalCtx {
-                    s0_memo: &mut scratch.s0_memo,
-                    s0_subs: &mut scratch.s0_subs,
-                    edge_memo: &mut scratch.slot_edge_memo
-                        [edge_start..edge_start + action_atoms_len],
-                    edge_sub_changed: &mut scratch.slot_sub_changed
-                        [sub_start..sub_start + subscripts_len],
-                    memoize,
-                };
-                let mut checks = CheckBits::empty();
-                for (act_idx, action_expr) in solution.actions.iter().enumerate() {
-                    if self.eval_compiled_action(tool, action_expr, current, next, &mut ctx)? {
-                        checks.set(act_idx);
+            let has_actions = !solution.actions.is_empty();
+            let mut action_vec = if has_actions {
+                Vec::with_capacity(slots_len)
+            } else {
+                Vec::new()
+            };
+            let mut consistent_vec = if solution.tableau.is_some() {
+                Vec::with_capacity(slots_len)
+            } else {
+                Vec::new()
+            };
+            if has_actions || solution.tableau.is_some() {
+                for (pos, (next, _)) in scratch.next_states.iter().enumerate() {
+                    if has_actions {
+                        let edge_start = pos * action_atoms_len;
+                        let sub_start = pos * subscripts_len;
+                        let mut ctx = EdgeEvalCtx {
+                            s0_memo: &mut scratch.s0_memo,
+                            s0_subs: &mut scratch.s0_subs,
+                            edge_memo: &mut scratch.slot_edge_memo
+                                [edge_start..edge_start + action_atoms_len],
+                            edge_sub_changed: &mut scratch.slot_sub_changed
+                                [sub_start..sub_start + subscripts_len],
+                            memoize,
+                        };
+                        let mut checks = CheckBits::empty();
+                        for (act_idx, action_expr) in solution.actions.iter().enumerate() {
+                            if self.eval_compiled_action(
+                                tool,
+                                action_expr,
+                                current,
+                                next,
+                                &mut ctx,
+                            )? {
+                                checks.set(act_idx);
+                            }
+                        }
+                        action_vec.push(checks);
                     }
-                }
-                let consistent = match &solution.tableau {
-                    Some(tab) => {
+                    if let Some(tab) = &solution.tableau {
                         let ns_start = pos * state_atoms_len;
-                        self.eval_tableau_bits(
+                        let consistent = self.eval_tableau_bits(
                             tool,
                             tab,
                             next,
                             &mut scratch.slot_next_state[ns_start..ns_start + state_atoms_len],
                             &mut scratch.leaf_vals,
                             memoize,
-                        )?
+                        )?;
+                        consistent_vec.push(consistent);
                     }
-                    None => CheckBits::empty(),
-                };
-                links.push((*fingerprint, checks, consistent));
+                }
             }
-            per_solution.push(links);
+            per_solution_actions.push(action_vec);
+            per_solution_consistent.push(consistent_vec);
         }
         scratch.next_states.clear();
         Ok(PreparedLiveStep {
             current_fp,
             state_bits,
-            per_solution,
+            target_fps,
+            per_solution_actions,
+            per_solution_consistent,
             generation,
+            has_dup_fp,
         })
     }
 }
