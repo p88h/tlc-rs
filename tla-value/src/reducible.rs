@@ -89,8 +89,25 @@ impl Value {
         if empty {
             return Ok(set.clone());
         }
+        if let (Value::Set(own), Value::Set(other)) = (self, set) {
+            return self.reducible_cup_sets(own, set, other);
+        }
         if set.is_reducible() {
-            let mut cup_elems = Vec::new();
+            let own_cap = match self {
+                Value::Set(own) => own.raw_len(),
+                Value::Interval(interval) => interval.size()?.max(0) as usize,
+                _ => 0,
+            };
+            let other_cap = match set {
+                Value::Set(other) => other.raw_len(),
+                Value::Interval(interval) => interval.size()?.max(0) as usize,
+                _ => 0,
+            };
+            let mut cup_elems = Vec::with_capacity(
+                own_cap
+                    .saturating_add(other_cap)
+                    .min(crate::set_enum::set_bound()),
+            );
             self.for_each_reducible(|elem| {
                 check_room(cup_elems.len())?;
                 cup_elems.push(elem);
@@ -107,4 +124,129 @@ impl Value {
         }
         Ok(Value::cup(self.clone(), set.clone()))
     }
+
+    fn reducible_cup_sets(
+        &self,
+        own: &crate::set_enum::SetEnum,
+        other_val: &Value,
+        other: &crate::set_enum::SetEnum,
+    ) -> VResult<Value> {
+        if own.is_normalized() {
+            let own_elems = own.normalized_elems()?;
+            check_room(own_elems.len() - 1)?;
+            let other_all = crate::source::guard(other_val, || other.normalized_elems())?;
+            let other_len = other_all
+                .iter()
+                .position(|elem| matches!(elem, Value::Null))
+                .unwrap_or(other_all.len());
+            let other_elems = &other_all[..other_len];
+            if other_elems.is_empty() {
+                if !crate::source::is_recording() {
+                    return Ok(self.clone());
+                }
+                return Ok(Value::set(own_elems.to_vec(), true));
+            }
+            if !own_elems
+                .iter()
+                .any(|elem| matches!(elem, Value::Null | Value::Undef | Value::Ext(_)))
+            {
+                if other_elems.len() == 1 {
+                    let elem = &other_elems[0];
+                    match search_insert_pos(own_elems, elem)? {
+                        None => {
+                            if !crate::source::is_recording() {
+                                return Ok(self.clone());
+                            }
+                            return Ok(Value::set(own_elems.to_vec(), true));
+                        }
+                        Some(pos) => {
+                            check_room(own_elems.len())?;
+                            let mut merged = Vec::with_capacity(own_elems.len() + 1);
+                            merged.extend_from_slice(&own_elems[..pos]);
+                            merged.push(elem.clone());
+                            merged.extend_from_slice(&own_elems[pos..]);
+                            let keep_norm = !matches!(elem, Value::Undef | Value::Ext(_));
+                            return Ok(Value::set(merged, keep_norm));
+                        }
+                    }
+                }
+                let mut missing: Vec<(usize, &Value)> = Vec::with_capacity(other_elems.len());
+                let mut keep_norm = true;
+                let mut prev_pos = 0usize;
+                for elem in other_elems {
+                    if let Some(pos) = search_insert_pos(own_elems, elem)? {
+                        check_room(own_elems.len() + missing.len())?;
+                        if pos < prev_pos || matches!(elem, Value::Undef | Value::Ext(_)) {
+                            keep_norm = false;
+                        }
+                        prev_pos = pos;
+                        missing.push((pos, elem));
+                    }
+                }
+                if missing.is_empty() {
+                    if !crate::source::is_recording() {
+                        return Ok(self.clone());
+                    }
+                    return Ok(Value::set(own_elems.to_vec(), true));
+                }
+                let mut merged = Vec::with_capacity(own_elems.len() + missing.len());
+                if keep_norm {
+                    let mut cursor = 0usize;
+                    for (pos, elem) in missing {
+                        merged.extend_from_slice(&own_elems[cursor..pos]);
+                        merged.push(elem.clone());
+                        cursor = pos;
+                    }
+                    merged.extend_from_slice(&own_elems[cursor..]);
+                    return Ok(Value::set(merged, true));
+                }
+                merged.extend_from_slice(own_elems);
+                for (_, elem) in missing {
+                    merged.push(elem.clone());
+                }
+                return Ok(Value::set(merged, false));
+            }
+        }
+        let own_len = own.raw_len();
+        let mut cup_elems = Vec::with_capacity(
+            own_len
+                .saturating_add(other.raw_len())
+                .min(crate::set_enum::set_bound()),
+        );
+        self.for_each_reducible(|elem| {
+            check_room(cup_elems.len())?;
+            cup_elems.push(elem);
+            Ok(())
+        })?;
+        let other_all = crate::source::guard(other_val, || other.normalized_elems())?;
+        let other_len = other_all
+            .iter()
+            .position(|elem| matches!(elem, Value::Null))
+            .unwrap_or(other_all.len());
+        for elem in &other_all[..other_len] {
+            if !self.member(elem)? {
+                check_room(cup_elems.len())?;
+                cup_elems.push(elem.clone());
+            }
+        }
+        Ok(Value::set(cup_elems, false))
+    }
+}
+
+#[inline]
+fn search_insert_pos(elems: &[Value], elem: &Value) -> VResult<Option<usize>> {
+    let (mut low, mut high) = (0usize, elems.len());
+    while low < high {
+        let mid = (low + high) >> 1;
+        let cmp = elem.compare_to(&elems[mid])?;
+        if cmp == 0 {
+            return Ok(None);
+        }
+        if cmp < 0 {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    Ok(Some(low))
 }

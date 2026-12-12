@@ -149,8 +149,14 @@ impl ToolInner {
     /// contexto, se o operador do argumento já é um valor preguiçoso); um argumento que é um
     /// operador vale o que o operador vale.
     pub fn get_val(&self, expr: Nid, c: &Context, cachable: bool) -> Obj {
-        if let Some(lit) = self.info(expr).and_then(|info| info.literal.as_ref()) {
-            return Obj::Value(lit.clone());
+        if let Some(info) = self.info(expr) {
+            if let Some(lit) = info.literal.as_ref() {
+                if info.kind != OP_APPL_KIND
+                    || (!crate::callstack::recording_threads() && !crate::coverage::enabled())
+                {
+                    return Obj::Value(lit.clone());
+                }
+            }
         }
         if matches!(self.sema.node(expr).data, Data::OpAppl(_)) {
             let appl = self.sema.op_appl(expr);

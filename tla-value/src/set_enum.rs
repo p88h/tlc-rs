@@ -187,7 +187,7 @@ pub fn search(vec: &Spin<Vec<Value>>, elem: &Value, sorted: bool) -> VResult<boo
 }
 
 /// A mesma busca sobre um vetor que já não muda (conjunto normalizado): sem trava nenhuma.
-fn search_final(elems: &[Value], elem: &Value, sorted: bool) -> VResult<bool> {
+pub(crate) fn search_final(elems: &[Value], elem: &Value, sorted: bool) -> VResult<bool> {
     if sorted {
         let (mut low, mut high) = (0usize, elems.len());
         while low < high {

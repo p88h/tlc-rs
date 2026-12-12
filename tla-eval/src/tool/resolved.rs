@@ -118,6 +118,7 @@ impl Resolved {
         // Com `TLARS_IR_STATS=1` a tabela também entrega ao contador o nome de cada operador
         // definido, para o relatório nomear os operadores interpretados (card CD-TLARS-088).
         let collect_stats = crate::tool::ir_stats::requested();
+        let substituted_ops = super::const_fold::collect_substituted_ops(&tool.sema);
         let mut stat_ops: Vec<(u32, String, bool)> = Vec::new();
         for index in 0..tool.sema.node_count() {
             let node = Nid(index as u32);
@@ -148,7 +149,12 @@ impl Resolved {
                     Some(Obj::Value(value)) => Some(value.clone()),
                     _ => None,
                 },
-                OP_APPL_KIND => super::bitset::pure_syntactic_set_literal(tool, node),
+                OP_APPL_KIND => super::const_fold::fold_const_set(
+                    tool,
+                    node,
+                    &substituted_ops,
+                    &frozen.empty_state,
+                ),
                 _ => None,
             };
             let bit_set = literal

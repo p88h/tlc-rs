@@ -172,15 +172,29 @@ impl ToolInner {
                 Ok(Value::Bool(!arg1.equals(&arg2)?))
             }
             OPCODE_SUBSETEQ => {
-                let arg1 = self.eval(args[0], c, s0, s1, control)?;
-                let arg2 = self.eval(args[1], c, s0, s1, control)?;
+                let arg1_owned;
+                let arg1 = match self.eval_borrowed(args[0], c, s0, s1, control)? {
+                    Some(v) => v,
+                    None => {
+                        arg1_owned = self.eval(args[0], c, s0, s1, control)?;
+                        &arg1_owned
+                    }
+                };
+                let arg2_owned;
+                let arg2 = match self.eval_borrowed(args[1], c, s0, s1, control)? {
+                    Some(v) => v,
+                    None => {
+                        arg2_owned = self.eval(args[1], c, s0, s1, control)?;
+                        &arg2_owned
+                    }
+                };
                 if !arg1.is_enumerable() {
                     return fail(format!(
                         "Attempted to evaluate an expression of form S \\subseteq T, but S was not enumerable.\n{}",
                         self.node_text(expr)
                     ));
                 }
-                match arg1.is_subset_eq(&arg2)? {
+                match arg1.is_subset_eq(arg2)? {
                     Some(flag) => Ok(Value::Bool(flag)),
                     None => panic!("ClassCastException: o valor não é enumerável"),
                 }

@@ -32,6 +32,8 @@ mod print;
 mod read_tests;
 pub mod record;
 mod reducible;
+#[cfg(test)]
+mod reducible_tests;
 pub mod set_enum;
 pub mod shared;
 pub mod source;

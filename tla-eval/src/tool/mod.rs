@@ -7,6 +7,9 @@ mod bitset;
 mod checks;
 mod compiled;
 mod compiled_build;
+mod const_fold;
+#[cfg(test)]
+mod const_fold_tests;
 mod contexts;
 mod enabled;
 mod enabled_unchanged;
@@ -16,6 +19,7 @@ mod eval_except;
 mod eval_funcs;
 mod eval_logic;
 mod eval_sets;
+mod eval_sso;
 mod init;
 pub mod ir_stats;
 mod lookup;

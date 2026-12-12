@@ -85,6 +85,11 @@ fn recording() -> bool {
     RECORDING.load(Ordering::Relaxed) != 0
 }
 
+#[inline]
+pub(crate) fn is_recording() -> bool {
+    recording()
+}
+
 /// O endereço do objeto que o valor compartilha, ou nada nos valores sem objeto próprio.
 fn identity(value: &Value) -> Option<usize> {
     Some(match value {

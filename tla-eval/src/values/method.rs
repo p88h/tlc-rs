@@ -119,6 +119,11 @@ impl MethodValue {
         self.fast != FastOp::None
     }
 
+    #[inline]
+    pub fn is_cardinality(&self) -> bool {
+        self.fast == FastOp::Cardinality
+    }
+
     /// O resultado do operador sobre dois inteiros, ou `None` quando a função nativa tem de
     /// decidir (outros tipos, ou um estouro, que ela reporta com a mensagem própria).
     #[inline]

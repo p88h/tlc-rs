@@ -1,10 +1,4 @@
-use tla_sema::ast::{NUMERAL_KIND, STRING_KIND};
-use tla_sema::graph::{Data, Nid};
 use tla_value::Value;
-
-use crate::obj::Obj;
-use crate::opcode::OPCODE_SE;
-use crate::tool::ToolInner;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum BitSet64 {
@@ -21,18 +15,19 @@ impl BitSet64 {
                 low: intv.low,
                 high: intv.high,
             }),
-            Value::Set(set) => {
-                let elems = set.normalized_elems().ok()?;
+            Value::Set(set) => set.with_raw_elems(|elems| {
                 if elems.is_empty() || elems.len() > 64 {
                     return None;
                 }
                 if elems.iter().all(|e| matches!(e, Value::Int(_))) {
-                    let Value::Int(min_v) = elems[0] else {
-                        return None;
-                    };
-                    let Value::Int(max_v) = elems[elems.len() - 1] else {
-                        return None;
-                    };
+                    let mut min_v = i32::MAX;
+                    let mut max_v = i32::MIN;
+                    for e in elems {
+                        if let Value::Int(v) = e {
+                            min_v = min_v.min(*v);
+                            max_v = max_v.max(*v);
+                        }
+                    }
                     if i64::from(max_v) - i64::from(min_v) >= 64 {
                         return None;
                     }
@@ -82,7 +77,7 @@ impl BitSet64 {
                     return Some(BitSet64::ModelMask { mask });
                 }
                 None
-            }
+            }),
             _ => None,
         }
     }
@@ -121,38 +116,6 @@ impl BitSet64 {
             },
         }
     }
-}
-
-pub(crate) fn pure_syntactic_set_literal(tool: &ToolInner, node: Nid) -> Option<Value> {
-    if tool.tool_object(node).is_some() {
-        return None;
-    }
-    let Data::OpAppl(appl) = &tool.sema.node(node).data else {
-        return None;
-    };
-    if tool.op_code_of(appl.operator) != OPCODE_SE
-        || appl.operands.is_empty()
-        || appl.operands.len() > 64
-    {
-        return None;
-    }
-    let mut vals = Vec::with_capacity(appl.operands.len());
-    for &arg in &appl.operands {
-        let kind = tool.sema.kind(arg);
-        if kind != NUMERAL_KIND && kind != STRING_KIND {
-            return None;
-        }
-        let Some(Obj::Value(val)) = tool.tool_object(arg) else {
-            return None;
-        };
-        if matches!(val, Value::Ext(_) | Value::Null | Value::Undef) {
-            return None;
-        }
-        vals.push(val);
-    }
-    let set = Value::set(vals, false);
-    set.normalize().ok()?;
-    Some(set)
 }
 
 pub(super) fn fuse_bool_list(
