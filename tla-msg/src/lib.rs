@@ -14,6 +14,7 @@ mod generated;
 pub mod limits;
 pub mod reads;
 pub mod sink;
+pub mod slow;
 pub mod telemetry;
 
 pub use format::{get_message, MessageClass};

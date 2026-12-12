@@ -188,6 +188,10 @@ fn execute(
 ) -> i32 {
     let started = Instant::now();
     tla_msg::telemetry::state().reset();
+    tla_msg::slow::reset();
+    if let Err(message) = tla_msg::slow::configure_from(&|name| std::env::var(name).ok()) {
+        return usage_error(&options.notes, message);
+    }
     if let Some(file) = &options.user_file {
         if let Err(message) = sink::set_user_output(Path::new(file)) {
             return usage_error(&options.notes, message);

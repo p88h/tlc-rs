@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tla_value::spin::Spin;
 
+use tla_msg::slow::Watch;
 use tla_sema::graph::Nid;
 use tla_value::error::{catch_throwable, fail, rethrow, ErrorClass, VResult};
 use tla_value::kind;
@@ -31,6 +32,7 @@ pub struct SetPredValue {
     vars: PredVars,
     in_val: Spin<Value>,
     pred: Nid,
+    site: Nid,
     tool: Tool,
     converted: AtomicBool,
     con: Context,
@@ -54,6 +56,7 @@ impl SetPredValue {
         vars: PredVars,
         in_val: Value,
         pred: Nid,
+        site: Nid,
         con: Context,
         s0: &State,
         s1: Option<&State>,
@@ -63,6 +66,7 @@ impl SetPredValue {
             vars,
             in_val: Spin::new(in_val),
             pred,
+            site,
             tool: tool.clone(),
             converted: AtomicBool::new(false),
             con,
@@ -291,12 +295,15 @@ impl ExtValue for SetPredValue {
 struct PredElements {
     inner: Elements,
     owner: Arc<PredEnv>,
+    source: Value,
+    watch: Watch,
 }
 
 /// O que o enumerador precisa do filtro.
 struct PredEnv {
     vars: PredVars,
     pred: Nid,
+    site: Nid,
     tool: Tool,
     con: Context,
     state: State,
@@ -321,9 +328,12 @@ impl PredElements {
         }
         Ok(PredElements {
             inner: in_val.elements()?.expect("enumerável"),
+            source: in_val.clone(),
+            watch: Watch::new("set filter"),
             owner: Arc::new(PredEnv {
                 vars: set.vars.clone(),
                 pred: set.pred,
+                site: set.site,
                 tool: set.tool.clone(),
                 con: set.con.clone(),
                 state: set.state.clone(),
@@ -342,6 +352,10 @@ impl ElementsSource for PredElements {
     fn next_element(&mut self) -> VResult<Option<Value>> {
         let env = Arc::clone(&self.owner);
         while let Some(elem) = self.inner.next_element()? {
+            self.watch.tick(
+                || self.source.size_hint(),
+                || env.tool.sema.location(env.site).to_string(),
+            );
             let mut con1 = env.con.clone();
             match &env.vars {
                 PredVars::One(var) => con1 = con1.cons(*var, Obj::Value(elem.clone())),

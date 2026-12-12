@@ -4,6 +4,7 @@
 //! NOTICE.
 
 use tla_msg::ec;
+use tla_msg::slow::Watch;
 use tla_sema::graph::Nid;
 use tla_value::error::{fail, fail_params, VResult};
 use tla_value::set_enum::check_room;
@@ -96,7 +97,9 @@ impl ToolInner {
             }
             OPCODE_BE => {
                 let body = args[0];
+                let mut watch = Watch::new("exists quantifier");
                 if let Some(found) = self.for_each_range_value(expr, c, s0, s1, control, |c1| {
+                    watch.tick(|| None, || self.sema.location(expr).to_string());
                     let bval = self.eval(body, c1, s0, s1, control)?;
                     self.expect_bool(&bval, expr)
                 })? {
@@ -104,6 +107,7 @@ impl ToolInner {
                 }
                 let mut contexts = self.contexts(expr, c, s0, s1, control)?;
                 while let Some(c1) = contexts.next_context()? {
+                    watch.tick(|| None, || self.sema.location(expr).to_string());
                     let bval = self.eval(body, &c1, s0, s1, control)?;
                     if self.expect_bool(&bval, expr)? {
                         return Ok(Value::Bool(true));
@@ -113,8 +117,10 @@ impl ToolInner {
             }
             OPCODE_BF => {
                 let body = args[0];
+                let mut watch = Watch::new("forall quantifier");
                 if let Some(stopped) =
                     self.for_each_range_value(expr, c, s0, s1, control, |c1| {
+                        watch.tick(|| None, || self.sema.location(expr).to_string());
                         let bval = self.eval(body, c1, s0, s1, control)?;
                         Ok(!self.expect_bool(&bval, expr)?)
                     })?
@@ -123,6 +129,7 @@ impl ToolInner {
                 }
                 let mut contexts = self.contexts(expr, c, s0, s1, control)?;
                 while let Some(c1) = contexts.next_context()? {
+                    watch.tick(|| None, || self.sema.location(expr).to_string());
                     let bval = self.eval(body, &c1, s0, s1, control)?;
                     if !self.expect_bool(&bval, expr)? {
                         return Ok(Value::Bool(false));
@@ -182,8 +189,10 @@ impl ToolInner {
             OPCODE_SOA => {
                 let mut vals = Vec::new();
                 let body = args[0];
+                let mut watch = Watch::new("set map");
                 if self
                     .for_each_range_value(expr, c, s0, s1, control, |c1| {
+                        watch.tick(|| None, || self.sema.location(expr).to_string());
                         let val = self.eval(body, c1, s0, s1, control)?;
                         check_room(vals.len())?;
                         vals.push(val);
@@ -195,6 +204,7 @@ impl ToolInner {
                 }
                 let mut contexts = self.contexts(expr, c, s0, s1, control)?;
                 while let Some(c1) = contexts.next_context()? {
+                    watch.tick(|| None, || self.sema.location(expr).to_string());
                     let val = self.eval(body, &c1, s0, s1, control)?;
                     check_room(vals.len())?;
                     vals.push(val);
@@ -229,7 +239,12 @@ impl ToolInner {
                 if in_val.is_reducible() {
                     let mut vals = Vec::new();
                     let mut enum_set = in_val.elements()?.expect("enumerável");
+                    let mut watch = Watch::new("set filter");
                     while let Some(elem) = enum_set.next_element()? {
+                        watch.tick(
+                            || in_val.size_hint(),
+                            || self.sema.location(expr).to_string(),
+                        );
                         let mut c1 = c.clone();
                         if is_tuple {
                             let Value::Tuple(tuple) = &elem else {
@@ -271,6 +286,7 @@ impl ToolInner {
                         vars,
                         in_val,
                         pred,
+                        expr,
                         c.clone(),
                         s0,
                         s1,

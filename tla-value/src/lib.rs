@@ -16,6 +16,7 @@ pub mod fcn_rcd;
 mod fingerprint;
 pub mod fp64;
 mod generated;
+mod hint;
 pub mod interval;
 pub mod kind;
 pub mod lazy;
