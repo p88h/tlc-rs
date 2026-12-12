@@ -304,3 +304,74 @@ fn acceptance_ores_promise_fulfillment_over_component_nodes() {
         &[promise]
     ));
 }
+
+#[test]
+fn first_counterexample_clears_reused_members_between_large_sccs() {
+    let mut behavior = BEGraph::new();
+    for idx in 0..40u64 {
+        let node = behavior.find_or_add(idx + 1, -1);
+        behavior.node_mut(node).set_done();
+    }
+    for i in 0..20 {
+        let next = (i + 1) % 20;
+        behavior
+            .node_mut(i)
+            .add_instance((next + 1) as u64, -1, vec![false], Vec::new());
+    }
+    for i in 20..40 {
+        let next = 20 + ((i - 20 + 1) % 20);
+        behavior
+            .node_mut(i)
+            .add_instance((next + 1) as u64, -1, vec![false], Vec::new());
+    }
+    behavior
+        .node_mut(20)
+        .add_instance(1, -1, vec![true], Vec::new());
+    behavior.add_init_node(20);
+    let graph = from_behavior(&behavior);
+    let pem = PossibleErrorModel {
+        ae_action: vec![0],
+        ..PossibleErrorModel::default()
+    };
+    assert!(graph
+        .first_counterexample(&pem, &behavior, None, &[], false)
+        .is_none());
+
+    behavior
+        .node_mut(20)
+        .add_instance(22, -1, vec![true], Vec::new());
+    let graph_hit = from_behavior(&behavior);
+    let found = graph_hit
+        .first_counterexample(&pem, &behavior, None, &[], false)
+        .expect("internal ae_action link in second SCC must match");
+    assert_eq!(found.0.len(), 20);
+}
+
+#[test]
+fn first_counterexample_many_singleton_sccs_with_ae_action_is_linear() {
+    let mut behavior = BEGraph::new();
+    let count = 20_000usize;
+    for idx in 0..count {
+        let fp = (idx + 1) as u64;
+        let node = behavior.find_or_add(fp, -1);
+        behavior
+            .node_mut(node)
+            .add_instance(fp, -1, vec![false], Vec::new());
+        behavior.node_mut(node).set_done();
+        behavior.add_init_node(node);
+    }
+    let graph = from_behavior(&behavior);
+    let pem = PossibleErrorModel {
+        ae_action: vec![0],
+        ..PossibleErrorModel::default()
+    };
+    let started = std::time::Instant::now();
+    assert!(graph
+        .first_counterexample(&pem, &behavior, None, &[], false)
+        .is_none());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "20k singleton SCCs took {:?}",
+        started.elapsed()
+    );
+}
