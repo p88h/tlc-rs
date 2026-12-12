@@ -86,7 +86,7 @@ pub fn stuck() -> Option<String> {
 pub struct Watch {
     op: &'static str,
     done: u64,
-    started: Instant,
+    started: Option<Instant>,
     next: Duration,
     probed: bool,
     big: bool,
@@ -97,11 +97,12 @@ pub struct Watch {
 }
 
 impl Watch {
+    #[inline]
     pub fn new(op: &'static str) -> Watch {
         Watch {
             op,
             done: 0,
-            started: Instant::now(),
+            started: None,
             next: Duration::ZERO,
             probed: false,
             big: false,
@@ -122,17 +123,24 @@ impl Watch {
 
     #[inline(never)]
     fn check(&mut self, total: impl FnOnce() -> Option<f64>, place: impl FnOnce() -> String) {
+        let (started, elapsed) = match self.started {
+            Some(started) => (started, started.elapsed()),
+            None => {
+                let now = Instant::now();
+                self.started = Some(now);
+                (now, Duration::ZERO)
+            }
+        };
         if !self.probed {
             self.probed = true;
             self.total = total();
             self.big = self.total.is_some_and(|t| t >= EARLY_TOTAL);
         }
-        let elapsed = self.started.elapsed();
         if !self.claimed {
             if !self.big && elapsed < ENGAGE_AFTER {
                 return;
             }
-            if !self.engage(place()) {
+            if !self.engage(place(), started) {
                 return;
             }
             if self.big {
@@ -158,7 +166,7 @@ impl Watch {
         }
     }
 
-    fn engage(&mut self, place: String) -> bool {
+    fn engage(&mut self, place: String, started: Instant) -> bool {
         let me = ME.with(|id| *id);
         if OWNER
             .compare_exchange(0, me, Ordering::AcqRel, Ordering::Acquire)
@@ -174,7 +182,7 @@ impl Watch {
             op: self.op,
             place: self.place.clone(),
             total: self.total,
-            started: self.started,
+            started,
         });
         true
     }
@@ -191,12 +199,15 @@ impl Watch {
         }
         self.claimed = false;
         if stopped {
+            let elapsed = self
+                .started
+                .map_or(Duration::ZERO, |started| started.elapsed());
             *lock(&STUCK) = Some(describe(
                 self.op,
                 &self.place,
                 self.done,
                 self.total,
-                self.started.elapsed(),
+                elapsed,
             ));
         }
         *lock(&LIVE) = None;
@@ -205,8 +216,11 @@ impl Watch {
 }
 
 impl Drop for Watch {
+    #[inline]
     fn drop(&mut self) {
-        self.release(limits::stopped());
+        if self.claimed {
+            self.release(limits::stopped());
+        }
     }
 }
 
@@ -363,6 +377,21 @@ mod tests {
         assert!(configure_from(&|_: &str| None).is_ok());
         reset();
         assert_eq!(AFTER_SECS.load(Ordering::Relaxed), DEFAULT_AFTER_SECS);
+    }
+
+    #[test]
+    fn a_short_loop_never_reads_the_clock() {
+        let _serial = lock(&SERIAL);
+        reset();
+        let mut watch = Watch::new("set map");
+        for _ in 0..63 {
+            watch.tick(|| Some(10.0), || "line 1".to_string());
+        }
+        assert!(watch.started.is_none());
+        assert!(!watch.claimed);
+        watch.tick(|| Some(10.0), || "line 1".to_string());
+        assert!(watch.started.is_some());
+        assert!(!watch.claimed);
     }
 
     #[test]

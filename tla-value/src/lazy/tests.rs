@@ -136,3 +136,44 @@ fn the_size_of_the_powerset_overflows_at_31_elements() {
     );
     assert!(Value::subset(Value::interval(1, 30)).size().is_ok());
 }
+
+#[test]
+fn set_of_fcns_compare_uses_size_without_materializing_unequal_spaces() {
+    let _gate = fresh();
+    let small = Value::set_of_fcns(Value::interval(0, 1), Value::interval(0, 2));
+    let large = Value::set_of_fcns(Value::interval(0, 7), Value::interval(0, 2));
+    let singleton = Value::set(vec![Value::tuple(vec![])], false);
+    assert!(small.compare_to(&large).unwrap() < 0);
+    assert!(large.compare_to(&small).unwrap() > 0);
+    assert!(singleton.compare_to(&large).unwrap() < 0);
+    assert!(large.compare_to(&singleton).unwrap() > 0);
+    assert!(!singleton.equals(&large).unwrap());
+    assert!(!large.equals(&singleton).unwrap());
+    assert!(small.cached_set_enum().is_none());
+    assert!(large.cached_set_enum().is_none());
+}
+
+#[test]
+fn set_of_fcns_compare_preserves_equal_size_and_error_parity() {
+    let _gate = fresh();
+    let a = Value::set_of_fcns(Value::interval(1, 1), Value::interval(1, 2));
+    let b = Value::set_of_fcns(Value::interval(1, 1), Value::interval(2, 3));
+    assert!(a.compare_to(&b).unwrap() < 0);
+    assert!(b.compare_to(&a).unwrap() > 0);
+    assert!(a.cached_set_enum().is_some());
+    assert!(b.cached_set_enum().is_some());
+
+    let empty_dom_bad_range = Value::set_of_fcns(
+        Value::set(vec![], true),
+        Value::set(vec![Value::Int(1), Value::string("a")], false),
+    );
+    let two = Value::set(ints(&[1, 2]), true);
+    assert!(empty_dom_bad_range.compare_to(&two).unwrap() < 0);
+
+    let bad_dom = Value::set_of_fcns(
+        Value::set(vec![Value::Int(1), Value::string("a")], false),
+        Value::interval(0, 1),
+    );
+    assert!(bad_dom.compare_to(&two).is_err());
+    assert!(two.compare_to(&bad_dom).is_err());
+}

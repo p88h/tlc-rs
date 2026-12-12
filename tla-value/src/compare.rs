@@ -57,6 +57,15 @@ impl Value {
             }),
             Value::Undef => Ok(if matches!(other, Value::Undef) { 0 } else { 1 }),
             Value::Set(set) => {
+                if let Value::SetOfFcns(other_fcns) = other {
+                    if let Some(other_len) = other_fcns.fast_size_if_materializable()? {
+                        let elems = set.normalized_elems()?;
+                        let cmp = elems.len() as i32 - other_len as i32;
+                        if cmp != 0 {
+                            return Ok(cmp);
+                        }
+                    }
+                }
                 let Some(other_set) = other.to_set_enum()? else {
                     if matches!(other, Value::Model(_)) {
                         return Ok(1);
@@ -98,6 +107,17 @@ impl Value {
                         std::cmp::Ordering::Equal => 0,
                         std::cmp::Ordering::Greater => 1,
                     });
+                }
+                if let Value::SetOfFcns(other_fcns) = other {
+                    let own_len = interval.size()? as usize;
+                    if own_len <= crate::set_enum::set_bound() {
+                        if let Some(other_len) = other_fcns.fast_size_if_materializable()? {
+                            let cmp = own_len as i32 - other_len as i32;
+                            if cmp != 0 {
+                                return Ok(cmp);
+                            }
+                        }
+                    }
                 }
                 let as_set = self.to_set_enum()?.expect("um intervalo vira conjunto");
                 as_set.compare_to(other)
@@ -199,6 +219,14 @@ impl Value {
             Value::Model(model) => model_equals_model(model, self, other),
             Value::Undef => Ok(matches!(other, Value::Undef)),
             Value::Set(set) => {
+                if let Value::SetOfFcns(other_fcns) = other {
+                    if let Some(other_len) = other_fcns.fast_size_if_materializable()? {
+                        let elems = set.normalized_elems()?;
+                        if elems.len() != other_len {
+                            return Ok(false);
+                        }
+                    }
+                }
                 let Some(other_set) = other.to_set_enum()? else {
                     if let Value::Model(model) = other {
                         return model_equals(model, self, other);
