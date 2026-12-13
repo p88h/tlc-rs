@@ -273,6 +273,14 @@ jobs:
       TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
       TAG: ${{ inputs.tag || github.event.release.tag_name }}
     steps:
+      - name: Require Homebrew Tap token
+        shell: bash
+        run: |
+          if [[ -z "${TAP_TOKEN}" ]]; then
+            echo "::error::HOMEBREW_TAP_TOKEN is empty. Set the secret with Contents and Pull requests read and write on the tap."
+            exit 1
+          fi
+
       - name: Download rendered Homebrew Tap formulas
         if: env.TAP_TOKEN != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -330,8 +338,8 @@ jobs:
                 --head "${BRANCH}" \
                 --title "chore(formula): update tlc-rs and tlc-rs-addons to ${TAG}" \
                 --body "Automated SHA-256 verified formula update from \`${GITHUB_REPOSITORY}@${TAG}\`." 2>&1)"; then
-                echo "::warning::Branch ${BRANCH} pushed to ${TAP_REPO}. Grant 'Pull requests: Read and write' on HOMEBREW_TAP_TOKEN for automatic PR creation (${EXISTING_PR})."
-                exit 0
+                echo "::error::Branch ${BRANCH} pushed to ${TAP_REPO} but the PR was not created. Grant 'Pull requests: Read and write' on HOMEBREW_TAP_TOKEN (${EXISTING_PR})."
+                exit 1
               fi
             fi
             HEAD_SHA="$(git rev-parse HEAD)"
