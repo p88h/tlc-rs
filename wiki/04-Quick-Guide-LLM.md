@@ -38,13 +38,15 @@ HOW_MUCH=steps=4,outputs=7,mcp_tools=5,deps=0
 | Full Mermaid | `--tlcrs-dump-mermaid` | `TLCRS_DUMP_MERMAID` | Reachable BFS `stateDiagram-v2` graph capped at `--tlcrs-dump-mermaid-max=<N>` (`TLCRS_DUMP_MERMAID_MAX`, default `200`). |
 | Coach | `--tlcrs-explain` (`human\|llm\|auto\|<file>`) | `TLCRS_EXPLAIN` | Root-cause explanation with source `file:line:col` excerpt and deterministic replay command. |
 | HTML | `--tlcrs-report-html=<file>` | `TLCRS_REPORT_HTML` | Standalone interactive HTML report for human review. |
+| Action parameters | `--tlcrs-action-params` | `TLCRS_ACTION_PARAMS` | Show bound action parameters in trace headers (`<Step(p1) line ...>`). Default output keeps byte parity with `TLC 2.19`. |
 
 ## 4. Essential CLI Parameters & Environment Variables
 
 | Category | Flags & Syntax | Key Notes |
 | :--- | :--- | :--- |
 | **Preflight** | `--tlcrs-sany [-config <Cfg>] [-nowarning] <Spec>` / `--tlcrs-pcal [--check\|--stdout\|--report-labels] <Spec>` / `--tlcrs-translate` (`TLCRS_TRANSLATE=1`) | Zero-JVM PlusCal + SANY (`< 2 ms`); emits `ACTION_READS`, `ACTION_WRITES`, and `INDEPENDENT_PAIRS`. |
-| **Resource Caps** | `--tlcrs-max-time <60s\|10m\|2h>` (`TLCRS_MAX_TIME`), `--tlcrs-max-memory <2GiB>` (`TLCRS_MAX_MEMORY`), `--tlcrs-max-output <10MiB>` (`TLCRS_MAX_OUTPUT`), `--tlcrs-max-disk <1GiB\|10%>` (`TLCRS_MAX_DISK`) | Halts cleanly with partial totals (`exit=4`, `WHAT=LIMIT_STOPPED`, `proof=no`). |
+| **Resource Caps** | `--tlcrs-max-time <60s\|10m\|2h>` (`TLCRS_MAX_TIME`), `--tlcrs-max-memory <2GiB>` (`TLCRS_MAX_MEMORY`), `--tlcrs-max-output <10MiB>` (`TLCRS_MAX_OUTPUT`), `--tlcrs-max-disk <1GiB\|10%>` (`TLCRS_MAX_DISK`) | Halts cleanly with partial totals (`exit=4`, `WHAT=LIMIT_STOPPED`, `proof=no`). Inside a long set evaluation, the output adds `Stopped inside: <place>.` and `WHY` names the place. |
+| **Slow Evaluation Notice** | `TLCRS_EVAL_NOTICE=<seconds\|0\|off>` (default `30`) | Writes `tlc-rs notice:` lines on `stderr` for a long set filter, set map, or quantifier. Does not stop the run. Does not change `exit`. |
 | **History & Live** | `--tlcrs-history` (`TLCRS_HISTORY=1`), `--tlcrs-home <abs_dir>` (`TLCRS_HOME`), `--tlcrs-runs list\|show\|summary\|query\|pause\|stop\|watch\|clean`, `--tlcrs-priority normal\|low\|background` | `query` emits `DECISION=KEEP\|PAUSE\|STOP\|STOP_OR_PAUSE`; `pause` writes checkpoint (`-recover <dir>`). |
 | **Classic TLC** | `-config <Cfg>`, `-workers <N\|auto>`, `-coverage <min>`, `-deadlock`, `-dfid <depth>`, `-simulate [num=N,file=F] -depth <D> -seed <S>`, `-checkpoint <min>`, `-recover <dir>`, `-dump [dot] <file>`, `-difftrace`, `-terse`, `-view` | `-deadlock` disables deadlock errors; `file=F` writes successful trace modules; temporal properties are checked per trace; `-coverage 1` populates `dead_actions` and `dead_count`. |
 
