@@ -21,7 +21,8 @@ HOW_MUCH=tiers=4,direct_main_prs=0,auto_tags=0
 | New feature or refactor | `next` | `feat/<subsys>-<topic>` | `next` | None |
 | Defect fix during Merge Window | `next` | `fix/<subsys>-<defect>` | `next` | None |
 | Regression fix during RC Freeze | `rc/vX.Y.Z` | `fix/<subsys>-<defect>` | `rc/vX.Y.Z` (`Fixes: <sha>`) | Optional `vX.Y.Z-rcN` (owner command only) |
-| Final Release Promotion | `rc/vX.Y.Z` | `rc/vX.Y.Z` | `main` | `vX.Y.Z` on `main` (owner command only) |
+| Patch fix after release | `next` (merge first) | `fix/<subsys>-<defect>` | `next`, then cherry-pick to `rc/vX.Y.(Z+1)` cut from tag `vX.Y.Z` | None |
+| Final Release Promotion | `main` (linear branch from the `rc/vX.Y.Z` tree) | `release/vX.Y.Z-promotion` | `main` | `vX.Y.Z` on `main` (owner command only) |
 
 ## 3. Mechanical CI Release Guards (`.github/workflows/release.yml`)
 
@@ -39,3 +40,23 @@ HOW_MUCH=tiers=4,direct_main_prs=0,auto_tags=0
 3. Do not open routine feature or defect Pull Requests directly against `main`.
 4. Include a `Fixes: <sha>` trailer on every Pull Request targeting `rc/vX.Y.Z`.
 5. Do not create any Git tag or GitHub Release without an explicit owner instruction.
+6. Do not open a direct `rc/vX.Y.Z -> main` Pull Request. It conflicts with squash history.
+7. Create the promotion branch with `git commit-tree <rc tree> -p origin/main`.
+8. Merge with `gh pr merge --squash --admin` only after owner approval.
+9. Do not cut a patch `rc` branch from `next`. Cut it from tag `vX.Y.Z`.
+10. Record each feature of the next MINOR version on an issue with milestone `vX.Y.0`.
+
+## 5. LLM-Facing Surface Checklist
+
+Run this checklist when a Pull Request changes a flag, an environment variable, or an output message.
+
+| Step | Command or File |
+| :--- | :--- |
+| 1 | Edit `tla-cli/src/help/agent-help.txt` |
+| 2 | `cargo xtask help-seal` |
+| 3 | Rebuild `tla-cli` (the seal is in the binary) |
+| 4 | `cargo xtask help-check --binary target/release/tlc-rs` |
+| 5 | Run tests `help_integrity` and `wiki_asd_ste100` |
+| 6 | Update wiki (human and `-LLM`), skill references, `README*.md` |
+
+Use `WHAT=LIMIT_STOPPED` for a limit stop.
