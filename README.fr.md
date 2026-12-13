@@ -111,6 +111,16 @@ Tous les benchmarks comparent directement `tlc-rs` à la référence amont épin
 | **`SapPricingBr27UfStCnae`** (`27x27` États brésiliens, `3` CNAE, `ICMS-ST`, `14` inv, `4`W) | `8,964,432 / 6,186,240` | **`22.00 s`** (`848 MiB`) | `48.79 s` (`3,721 MiB`) | **`2.22x` plus rapide** · **`4.39x` moins de RAM** |
 | **`WideFrontierProf`** (`10` invariants + `2` prop. d'action + `SYMMETRY`, `4`W) | `62,180,033 / 8,476,800` | **`30.22 s`** (`503 MiB`) | `90.97 s` (`3,234 MiB`) | **`3.01x` plus rapide** · **`6.43x` moins de RAM** |
 
+### Modèles décisifs Slow-17 (`v0.3.0`, Apple M5, `4` workers, une exécution par modèle)
+
+Les `17` modèles Slow-17 de `tlaplus/Examples` correspondent à `jar v1.7.4` sur `gen`, `dist` et le code de sortie. Le tableau liste les trois modèles décisifs.
+
+| Modèle | États (`gen` / `dist`) | `tlc-rs v0.3.0` | `jar v1.7.4` | `jar v1.8.0` | RSS maximal (`tlc-rs` / `jar v1.7.4`) |
+|---|---:|---:|---:|---:|---:|
+| `ElevatorSafetyMedium` | `120,792,180 / 17,997,111` | **`98.64 s`** | `105.00 s` | `104.19 s` | `998 / 4,239 MiB` |
+| `MCKVSSafetyMedium` | `365,609,473 / 17,220,672` | **`99.05 s`** | `141.12 s` | `156.63 s` | `1,045 / 4,028 MiB` |
+| `ElevatorSafetyLarge` | `545,537,067 / 59,007,145` | **`298.00 s`** | `332.24 s` | `332.84 s` | `3,894 / 5,682 MiB` |
+
 ### Impact sur l'infrastructure Cloud et CI (Audit Xeon `x86_64` à `2` vCPU)
 
 | Métrique d'infrastructure | `tlc-rs` face à `tla2tools.jar` (`v1.7.4`) | Impact opérationnel et financier |
