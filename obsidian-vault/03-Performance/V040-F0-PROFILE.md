@@ -62,3 +62,30 @@ The cost is compute, not lock wait.
 3. F2 flat layout also lowers fingerprint cost, because the layout hashes slots directly.
 4. dijkstra `MC.cfg` has the largest store share (`16.1%`). Review `probe_bucket` after F2.
 5. Do not expect more than `3x` overall from F1 alone. Gate `G1` measures the real gain.
+
+## 5. IR coverage on `ElevatorSafetySmall` (input for F1)
+
+The run used `--features ir-stats` and `TLARS_IR_STATS=1`.
+
+| Metric | Value |
+| :--- | ---: |
+| Generated states | `14296` |
+| `eval` calls | `2692932` (`188` per generated state) |
+| Operator applications | `2625440` |
+| Defined operators with an IR | `3` of `57` (`TypeInvariant`, `SafetyInvariant`, `Init`) |
+| IR hits on `Next` operators | `0` of `210732` attempts |
+
+Constructs that stop the current IR compiler on the `Elevator` actions:
+
+| Opcode | Construct | Example in `Elevator.tla` |
+| :--- | :--- | :--- |
+| `OPCODE_NRFS` | Function definition `f[x \in S] == ...` | `CanServiceCall`, `PeopleWaiting` |
+| `OPCODE_EXC` | `EXCEPT` | `PersonState' = [PersonState EXCEPT ![p] = ...]` |
+| `OPCODE_RC` | Record constructor | `[floor \|-> ..., direction \|-> ...]` |
+| `OPCODE_SOA` | Set map `{e : x \in S}` | `destinations` |
+| `OPCODE_SSO` | Set filter `{x \in S : P}` | `gettingOff`, `stationary` |
+| `CHOOSE` | `CHOOSE x \in S : P` | `DispatchElevator` |
+| Argument class | Operator arguments are limited to `Int` and `Bool` | `p`, `e`, `c` are model values and records |
+
+F1 starts with these seven items.
+Each new IR node must bail with `None` on any warning, error, or lazy value, so the interpreter keeps the reference behavior.
