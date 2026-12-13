@@ -37,6 +37,25 @@ impl SetOfRcds {
         })
     }
 
+    pub fn cached_set(&self) -> Option<Arc<crate::set_enum::SetEnum>> {
+        self.cache.ready()
+    }
+
+    pub fn cache_small(&self, me: &Value, max_size: i64) -> bool {
+        if self.cache.ready().is_some() {
+            return true;
+        }
+        if !self.is_normalized() || !self.is_defined() {
+            return false;
+        }
+        let fits = self
+            .product()
+            .ok()
+            .flatten()
+            .is_some_and(|sz| sz >= 0 && sz <= max_size);
+        fits && catch_throwable(|| self.convert_and_cache(me)).is_ok()
+    }
+
     pub fn unshared_copy(&self) -> SetOfRcds {
         SetOfRcds {
             names: Arc::new(SharedList::sealed(self.names.to_vec())),

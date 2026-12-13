@@ -48,7 +48,7 @@ pub use enumerate::{Elements, ElementsSource};
 pub use error::{ErrorClass, VResult, ValueError};
 pub use except::ValueExcept;
 pub use ext::ExtValue;
-pub use fingerprint::state_fingerprint;
+pub use fingerprint::{state_fingerprint, state_fingerprint_opt};
 pub use fp64::Fp64;
 pub use perm::{permutation_subgroup, MVPerm};
 pub use pprint::{mypp, ppr};

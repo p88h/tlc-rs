@@ -38,6 +38,15 @@ impl ToolInner {
                     {
                         return Ok(res);
                     }
+                } else if rhs_info.opcode() == OPCODE_SE
+                    && rhs_info.literal.is_none()
+                    && !crate::tool::ir_stats::enabled()
+                {
+                    if let Some(res) =
+                        self.try_eval_in_small_enum(lhs_nid, rhs_nid, c, s0, s1, control)?
+                    {
+                        return Ok(res);
+                    }
                 } else if rhs_info.kind == tla_sema::ast::OP_APPL_KIND && rhs_info.opcode() == 0 {
                     let appl = self.sema.op_appl(rhs_nid);
                     if appl.operands.is_empty() && !c.may_bind(appl.operator) {
@@ -251,5 +260,87 @@ impl ToolInner {
         }
         let tup = set_source(lhs_nid, Value::tuple(vals));
         rhs.member(&tup).map(Some)
+    }
+
+    fn try_eval_in_small_enum(
+        &self,
+        lhs_nid: Nid,
+        rhs_nid: Nid,
+        c: &Context,
+        s0: &State,
+        s1: Option<&State>,
+        control: i32,
+    ) -> VResult<Option<bool>> {
+        let se_args = &self.sema.op_appl(rhs_nid).operands;
+        let len = se_args.len();
+        if len == 0 || len > 4 {
+            return Ok(None);
+        }
+        let elem_owned;
+        let elem = match self.eval_borrowed(lhs_nid, c, s0, s1, control)? {
+            Some(v) => v,
+            None => {
+                elem_owned = self.eval(lhs_nid, c, s0, s1, control)?;
+                &elem_owned
+            }
+        };
+        let mut borrowed: [Option<&Value>; 4] = [None; 4];
+        let mut owned: [Option<Value>; 4] = [None, None, None, None];
+        for i in 0..len {
+            if let Some(v) = self.eval_borrowed(se_args[i], c, s0, s1, control)? {
+                borrowed[i] = Some(v);
+            } else {
+                owned[i] = Some(self.eval(se_args[i], c, s0, s1, control)?);
+            }
+        }
+        let mut refs: [&Value; 4] = [&Value::Undef; 4];
+        for i in 0..len {
+            refs[i] = match borrowed[i] {
+                Some(v) => v,
+                None => owned[i].as_ref().expect("evaluated"),
+            };
+        }
+        let fast = match elem {
+            Value::Int(x) if refs[..len].iter().all(|v| matches!(v, Value::Int(_))) => Some(
+                refs[..len]
+                    .iter()
+                    .any(|v| matches!(v, Value::Int(y) if y == x)),
+            ),
+            Value::Bool(x) if refs[..len].iter().all(|v| matches!(v, Value::Bool(_))) => Some(
+                refs[..len]
+                    .iter()
+                    .any(|v| matches!(v, Value::Bool(y) if y == x)),
+            ),
+            Value::Str(x) if refs[..len].iter().all(|v| matches!(v, Value::Str(_))) => Some(
+                refs[..len]
+                    .iter()
+                    .any(|v| matches!(v, Value::Str(y) if y == x)),
+            ),
+            Value::Model(x)
+                if refs[..len]
+                    .iter()
+                    .all(|v| matches!(v, Value::Model(m) if m.ty == x.ty)) =>
+            {
+                Some(
+                    refs[..len]
+                        .iter()
+                        .any(|v| matches!(v, Value::Model(m) if m.val == x.val)),
+                )
+            }
+            _ => None,
+        };
+        if fast.is_some() {
+            return Ok(fast);
+        }
+        let mut vals = Vec::with_capacity(len);
+        for i in 0..len {
+            if let Some(v) = owned[i].take() {
+                vals.push(v);
+            } else {
+                vals.push(borrowed[i].expect("evaluated").clone());
+            }
+        }
+        let set = set_source(rhs_nid, Value::set(vals, false));
+        set.member(elem).map(Some)
     }
 }

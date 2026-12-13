@@ -3,7 +3,7 @@
 //! Derivado de `tlc2/tool/impl/Tool.java (evalAppl)` do TLA+ Tools, tag v1.7.4 (commit 5a47802b). Licença MIT do original: veja
 //! NOTICE.
 
-use tla_sema::ast::{OP_APPL_KIND, VARIABLE_DECL_KIND};
+use tla_sema::ast::{AT_NODE_KIND, OP_APPL_KIND, VARIABLE_DECL_KIND};
 use tla_sema::graph::Nid;
 use tla_value::error::{fail, VResult};
 use tla_value::Value;
@@ -41,6 +41,40 @@ impl ToolInner {
                     )? {
                         match borrowed {
                             Value::Fcn(fcn) => {
+                                if !crate::callstack::recording_threads()
+                                    && !crate::coverage::enabled()
+                                    && self
+                                        .info(args[1])
+                                        .is_some_and(|info| info.opcode() == OPCODE_TUP)
+                                {
+                                    let tup_ops = &self.sema.op_appl(args[1]).operands;
+                                    if (1..=4).contains(&tup_ops.len()) {
+                                        let mut vals: [Value; 4] = [const { Value::Null }; 4];
+                                        for (slot, &arg_nid) in vals.iter_mut().zip(tup_ops.iter())
+                                        {
+                                            *slot = match self
+                                                .eval_borrowed(arg_nid, c, s0, s1, control)?
+                                            {
+                                                Some(v) => v.clone(),
+                                                None => self.eval(arg_nid, c, s0, s1, control)?,
+                                            };
+                                        }
+                                        if let Some(Some(val)) =
+                                            fcn.select_tuple_ref(&vals[..tup_ops.len()])?
+                                        {
+                                            if !matches!(val, Value::Null) {
+                                                return Ok(val.clone());
+                                            }
+                                        }
+                                        let tup = Value::tuple(
+                                            vals[..tup_ops.len()]
+                                                .iter_mut()
+                                                .map(|v| std::mem::replace(v, Value::Null))
+                                                .collect(),
+                                        );
+                                        return borrowed.apply_with(&tup, control);
+                                    }
+                                }
                                 let arg_owned;
                                 let arg_val =
                                     match self.eval_borrowed(args[1], c, s0, s1, control)? {
@@ -92,6 +126,11 @@ impl ToolInner {
                             }
                             _ => {}
                         }
+                    }
+                    if let Some((body, c1)) =
+                        self.try_direct_fcn_context(args, c, s0, s1, control)?
+                    {
+                        return self.eval(body, &c1, s0, s1, control);
                     }
                 }
                 let fval = self.eval(args[0], c, s0, s1, eval_control::set_keep_lazy(control))?;
@@ -310,6 +349,14 @@ impl ToolInner {
             return Ok(None);
         };
         if info.kind != OP_APPL_KIND {
+            if info.kind == AT_NODE_KIND {
+                if let Some(Obj::Value(val)) = c.lookup_ref(crate::tool::eval::EXCEPT_AT) {
+                    if !matches!(val, Value::Ext(_)) {
+                        return Ok(Some(val));
+                    }
+                }
+                return Ok(None);
+            }
             return info.literal.as_ref().map_or(Ok(None), |lit| Ok(Some(lit)));
         }
         if let Some(lit) = info.literal.as_ref() {

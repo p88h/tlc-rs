@@ -17,25 +17,34 @@ impl Value {
     /// Diferença conhecida: o laço de um intervalo cujo extremo alto é `i32::MAX` não termina no
     /// original (o índice dá a volta em `int`); aqui ele termina em `i32::MAX`.
     pub fn fingerprint(&self, fp64: &Fp64, fp: u64) -> VResult<u64> {
-        crate::source::guard(self, || self.fingerprint_unguarded(fp64, fp))
+        if crate::source::is_recording() {
+            self.fingerprint_inner::<true>(fp64, fp)
+        } else {
+            self.fingerprint_inner::<false>(fp64, fp)
+        }
     }
 
-    /// `fingerprint` sem o embrulho da exceção (`source::guard`).
-    fn fingerprint_unguarded(&self, fp64: &Fp64, fp: u64) -> VResult<u64> {
+    #[inline]
+    pub(crate) fn fingerprint_inner<const RECORDING: bool>(
+        &self,
+        fp64: &Fp64,
+        fp: u64,
+    ) -> VResult<u64> {
+        if RECORDING {
+            crate::source::guard(self, || self.fingerprint_body::<true>(fp64, fp))
+        } else {
+            self.fingerprint_body::<false>(fp64, fp)
+        }
+    }
+
+    fn fingerprint_body<const RECORDING: bool>(&self, fp64: &Fp64, fp: u64) -> VResult<u64> {
         match self {
             Value::Null => npe(),
             Value::Bool(value) => {
-                let fp = fp64.extend_byte(fp, kind::BOOLVALUE);
-                let flag = if *value { 't' } else { 'f' };
-                Ok(fp64.extend_char(fp, u16::from(flag as u8)))
+                Ok(fp64.extend_byte_byte(fp, kind::BOOLVALUE, if *value { b't' } else { b'f' }))
             }
             Value::Int(value) => Ok(fp64.extend_byte_int(fp, kind::INTVALUE, *value)),
-            Value::Str(tok) => {
-                Ok(
-                    tla_intern::with_text(*tok, |text| extend_string_value(fp64, fp, text))
-                        .unwrap_or_else(|| extend_string_value(fp64, fp, "")),
-                )
-            }
+            Value::Str(tok) => Ok(fp64.extend_str_tok(fp, *tok)),
             Value::Model(model) => {
                 Ok(fp64.extend_byte_int(fp, kind::MODELVALUE, model.val.get() as i32))
             }
@@ -47,7 +56,7 @@ impl Value {
                 let elems = set.normalized_elems()?;
                 let mut fp = fp64.extend_byte_int(fp, kind::SETENUMVALUE, elems.len() as i32);
                 for elem in elems {
-                    fp = elem.fingerprint(fp64, fp)?;
+                    fp = elem.fingerprint_inner::<RECORDING>(fp64, fp)?;
                 }
                 Ok(fp)
             }
@@ -62,7 +71,7 @@ impl Value {
                 let mut fp = fp64.extend_byte_int(fp, kind::FCNRCDVALUE, tuple.elems.len() as i32);
                 for (i, elem) in tuple.elems.iter().enumerate() {
                     fp = fp64.extend_byte_int(fp, kind::INTVALUE, i as i32 + 1);
-                    fp = elem.fingerprint(fp64, fp)?;
+                    fp = elem.fingerprint_inner::<RECORDING>(fp64, fp)?;
                 }
                 Ok(fp)
             }
@@ -70,10 +79,8 @@ impl Value {
                 let (names, values) = record.normalized_parts()?;
                 let mut fp = fp64.extend_byte_int(fp, kind::FCNRCDVALUE, names.len() as i32);
                 for (&name, value) in names.iter().zip(values) {
-                    // o nome do campo entra pelo texto, não pelo número de internação
-                    fp = tla_intern::with_text(name, |text| extend_string_value(fp64, fp, text))
-                        .unwrap_or_else(|| extend_string_value(fp64, fp, ""));
-                    fp = value.fingerprint(fp64, fp)?;
+                    fp = fp64.extend_str_tok(fp, name);
+                    fp = value.fingerprint_inner::<RECORDING>(fp64, fp)?;
                 }
                 Ok(fp)
             }
@@ -84,8 +91,8 @@ impl Value {
                     None => {
                         let dom = domain.unwrap_or_else(|| crate::value::npe());
                         for (d, v) in dom.iter().zip(values) {
-                            fp = d.fingerprint(fp64, fp)?;
-                            fp = v.fingerprint(fp64, fp)?;
+                            fp = d.fingerprint_inner::<RECORDING>(fp64, fp)?;
+                            fp = v.fingerprint_inner::<RECORDING>(fp64, fp)?;
                         }
                     }
                     Some(intv) => {
@@ -95,7 +102,7 @@ impl Value {
                                 kind::INTVALUE,
                                 (i as i32).wrapping_add(intv.low),
                             );
-                            fp = v.fingerprint(fp64, fp)?;
+                            fp = v.fingerprint_inner::<RECORDING>(fp64, fp)?;
                         }
                     }
                 }
@@ -117,22 +124,36 @@ impl Value {
     }
 }
 
-/// O que `StringValue` e os nomes de campo de `RecordValue` põem na impressão: o tipo cadeia, o
-/// comprimento em unidades UTF-16 e o texto.
-#[inline]
-pub(crate) fn extend_string_value(fp64: &Fp64, fp: u64, text: &str) -> u64 {
-    if text.is_ascii() {
-        return fp64.extend_ascii_str(fp, kind::STRINGVALUE, text.as_bytes());
-    }
-    let fp = fp64.extend_byte_int(fp, kind::STRINGVALUE, text.encode_utf16().count() as i32);
-    fp64.extend_str(fp, text)
-}
-
-/// `TLCStateMut.fingerPrint()` sem simetria nem visão: as variáveis na ordem, a partir da semente.
 pub fn state_fingerprint(fp64: &Fp64, values: &[Value]) -> VResult<u64> {
     let mut fp = fp64.new_fp();
-    for value in values {
-        fp = value.fingerprint(fp64, fp)?;
+    if crate::source::is_recording() {
+        for value in values {
+            fp = value.fingerprint_inner::<true>(fp64, fp)?;
+        }
+    } else {
+        for value in values {
+            fp = value.fingerprint_inner::<false>(fp64, fp)?;
+        }
+    }
+    Ok(fp)
+}
+
+pub fn state_fingerprint_opt(fp64: &Fp64, slots: &[Option<Value>]) -> VResult<u64> {
+    let mut fp = fp64.new_fp();
+    if crate::source::is_recording() {
+        for slot in slots {
+            fp = match slot {
+                Some(value) => value.fingerprint_inner::<true>(fp64, fp)?,
+                None => Value::Null.fingerprint_inner::<true>(fp64, fp)?,
+            };
+        }
+    } else {
+        for slot in slots {
+            fp = match slot {
+                Some(value) => value.fingerprint_inner::<false>(fp64, fp)?,
+                None => Value::Null.fingerprint_inner::<false>(fp64, fp)?,
+            };
+        }
     }
     Ok(fp)
 }

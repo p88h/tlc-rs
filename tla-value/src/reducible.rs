@@ -125,6 +125,76 @@ impl Value {
         Ok(Value::cup(self.clone(), set.clone()))
     }
 
+    pub fn reducible_cup_singleton(&self, elem: &Value) -> VResult<Value> {
+        if let Value::Set(own) = self {
+            if !crate::source::is_recording() {
+                if own.raw_len() == 0 {
+                    let keep_norm = !matches!(elem, Value::Null | Value::Undef | Value::Ext(_));
+                    return Ok(Value::set(vec![elem.clone()], keep_norm));
+                }
+                if own.is_normalized() {
+                    let own_elems = own.normalized_elems()?;
+                    check_room(own_elems.len() - 1)?;
+                    if !own_elems
+                        .iter()
+                        .any(|e| matches!(e, Value::Null | Value::Undef | Value::Ext(_)))
+                    {
+                        match search_insert_pos(own_elems, elem)? {
+                            None => return Ok(self.clone()),
+                            Some(pos) => {
+                                check_room(own_elems.len())?;
+                                let mut merged = Vec::with_capacity(own_elems.len() + 1);
+                                merged.extend_from_slice(&own_elems[..pos]);
+                                merged.push(elem.clone());
+                                merged.extend_from_slice(&own_elems[pos..]);
+                                let keep_norm = !matches!(elem, Value::Undef | Value::Ext(_));
+                                return Ok(Value::set(merged, keep_norm));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.reducible_cup(&Value::set(vec![elem.clone()], false))
+    }
+
+    pub fn reducible_diff_singleton(&self, elem: &Value) -> VResult<Value> {
+        if let Value::Set(own) = self {
+            if !crate::source::is_recording() && own.is_normalized() {
+                let own_elems = own.normalized_elems()?;
+                if own_elems.is_empty() {
+                    return Ok(self.clone());
+                }
+                let safe_type = match (elem, &own_elems[0]) {
+                    (Value::Model(m), _) if m.ty == 0 => true,
+                    (Value::Int(_), Value::Int(_))
+                    | (Value::Str(_), Value::Str(_))
+                    | (Value::Bool(_), Value::Bool(_))
+                    | (Value::Record(_), Value::Record(_)) => true,
+                    _ => false,
+                };
+                if safe_type
+                    && !own_elems
+                        .iter()
+                        .any(|e| matches!(e, Value::Null | Value::Undef | Value::Ext(_)))
+                {
+                    if let Ok(found) = search_exact_pos(own_elems, elem) {
+                        return match found {
+                            None => Ok(self.clone()),
+                            Some(pos) => {
+                                let mut out = Vec::with_capacity(own_elems.len() - 1);
+                                out.extend_from_slice(&own_elems[..pos]);
+                                out.extend_from_slice(&own_elems[pos + 1..]);
+                                Ok(Value::set(out, true))
+                            }
+                        };
+                    }
+                }
+            }
+        }
+        self.reducible_diff(&Value::set(vec![elem.clone()], false))
+    }
+
     fn reducible_cup_sets(
         &self,
         own: &crate::set_enum::SetEnum,
@@ -238,7 +308,7 @@ fn search_insert_pos(elems: &[Value], elem: &Value) -> VResult<Option<usize>> {
     let (mut low, mut high) = (0usize, elems.len());
     while low < high {
         let mid = (low + high) >> 1;
-        let cmp = elem.compare_to(&elems[mid])?;
+        let cmp = elem.compare_to_fast(&elems[mid])?;
         if cmp == 0 {
             return Ok(None);
         }
@@ -249,4 +319,22 @@ fn search_insert_pos(elems: &[Value], elem: &Value) -> VResult<Option<usize>> {
         }
     }
     Ok(Some(low))
+}
+
+#[inline]
+fn search_exact_pos(elems: &[Value], elem: &Value) -> VResult<Option<usize>> {
+    let (mut low, mut high) = (0usize, elems.len());
+    while low < high {
+        let mid = (low + high) >> 1;
+        let cmp = elem.compare_to_fast(&elems[mid])?;
+        if cmp == 0 {
+            return Ok(Some(mid));
+        }
+        if cmp < 0 {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    Ok(None)
 }

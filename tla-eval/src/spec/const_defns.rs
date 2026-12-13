@@ -137,6 +137,7 @@ impl ToolInner {
         let name = self.name_tok(real);
         if let Ok(value) = catch_throwable(|| self.evaluate_constant_body(real)) {
             self.set_tool_object(real, Obj::Value(value.clone()));
+            lock(&self.spec).pre_evaluated_ops.insert(real);
             if matches!(self.defn(name), Some(Obj::Node(node)) if node == real) {
                 self.set_defn(name, Obj::Value(value));
             }

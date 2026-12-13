@@ -136,10 +136,12 @@ impl SetOfFcns {
                         let dom_elems = dom_set.normalized_elems()?;
                         if dom_elems.len() != fcn_dom.len() {
                             false
+                        } else if std::ptr::eq(dom_elems.as_ptr(), fcn_dom.as_ptr()) {
+                            true
                         } else {
                             let mut all_eq = true;
                             for (a, b) in dom_elems.iter().zip(fcn_dom) {
-                                if !a.equals(b)? {
+                                if !a.equals_fast(b)? {
                                     all_eq = false;
                                     break;
                                 }
@@ -153,8 +155,10 @@ impl SetOfFcns {
                         } else {
                             let mut all_eq = true;
                             for (i, b) in fcn_dom.iter().enumerate() {
-                                let target = Value::Int(intv.low.wrapping_add(i as i32));
-                                if !target.equals(b)? {
+                                let expected = intv.low.wrapping_add(i as i32);
+                                if !matches!(b, Value::Int(v) if *v == expected)
+                                    && !Value::Int(expected).equals_fast(b)?
+                                {
                                     all_eq = false;
                                     break;
                                 }

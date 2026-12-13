@@ -243,6 +243,28 @@ impl ToolInner {
                         &arg1_owned
                     }
                 };
+                if arg1.is_reducible()
+                    && !crate::callstack::recording_threads()
+                    && !crate::coverage::enabled()
+                    && self
+                        .info(args[1])
+                        .is_some_and(|info| info.opcode() == OPCODE_SE)
+                {
+                    let rhs_ops = &self.sema.op_appl(args[1]).operands;
+                    if rhs_ops.len() == 1 {
+                        let elem_owned;
+                        let elem = match self.eval_borrowed(rhs_ops[0], c, s0, s1, control)? {
+                            Some(v) => v,
+                            None => {
+                                elem_owned = self.eval(rhs_ops[0], c, s0, s1, control)?;
+                                &elem_owned
+                            }
+                        };
+                        return arg1
+                            .reducible_diff_singleton(elem)
+                            .map(|value| set_source(expr, value));
+                    }
+                }
                 let arg2_owned;
                 let arg2 = match self.eval_borrowed(args[1], c, s0, s1, control)? {
                     Some(v) => v,
@@ -296,6 +318,28 @@ impl ToolInner {
                         &arg1_owned
                     }
                 };
+                if arg1.is_reducible()
+                    && !crate::callstack::recording_threads()
+                    && !crate::coverage::enabled()
+                    && self
+                        .info(args[1])
+                        .is_some_and(|info| info.opcode() == OPCODE_SE)
+                {
+                    let rhs_ops = &self.sema.op_appl(args[1]).operands;
+                    if rhs_ops.len() == 1 {
+                        let elem_owned;
+                        let elem = match self.eval_borrowed(rhs_ops[0], c, s0, s1, control)? {
+                            Some(v) => v,
+                            None => {
+                                elem_owned = self.eval(rhs_ops[0], c, s0, s1, control)?;
+                                &elem_owned
+                            }
+                        };
+                        return arg1
+                            .reducible_cup_singleton(elem)
+                            .map(|value| set_source(expr, value));
+                    }
+                }
                 let arg2_owned;
                 let arg2 = match self.eval_borrowed(args[1], c, s0, s1, control)? {
                     Some(v) => v,

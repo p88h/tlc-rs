@@ -32,6 +32,8 @@ pub(crate) struct NodeInfo {
     pub flags: u8,
     pub let_pure_mask: u64,
     pub let_strict_mask: u64,
+    pub let_plan: Option<crate::tool::direct_fcn::LetGuardPlan>,
+    pub direct_fcn: Option<crate::tool::direct_fcn::DirectFcn>,
     pub bit_set: Option<crate::tool::bitset::BitSet64>,
     pub strict_params: Option<(u8, [Nid; 8], u8)>,
     pub literal: Option<Value>,
@@ -84,7 +86,7 @@ pub(crate) struct Resolved {
 impl Resolved {
     /// Monta a tabela sobre o grafo e as tabelas já preenchidas do avaliador.
     fn build(tool: &ToolInner) -> Resolved {
-        let (variables, root_preds, frozen) = {
+        let (variables, root_preds, pre_evaluated_ops, frozen) = {
             let spec = lock(&tool.spec);
             let mut roots = std::collections::HashSet::new();
             for (act, _) in &spec.invariants {
@@ -102,6 +104,7 @@ impl Resolved {
             (
                 spec.variables.clone(),
                 roots,
+                spec.pre_evaluated_ops.clone(),
                 Frozen {
                     actions: spec.actions.clone(),
                     model_constraints: spec.model_constraints.clone(),
@@ -144,6 +147,11 @@ impl Resolved {
                 Data::ThmOrAssumpDef(def) => def.body,
                 _ => Nid::NULL,
             };
+            if let Some(Obj::Value(val)) = tail.as_ref() {
+                if let Value::SetOfRcds(sor) = val {
+                    sor.cache_small(val, 64);
+                }
+            }
             let literal = match kind {
                 NUMERAL_KIND | DECIMAL_KIND | STRING_KIND => match tail.as_ref() {
                     Some(Obj::Value(value)) => Some(value.clone()),
@@ -154,7 +162,15 @@ impl Resolved {
                     node,
                     &substituted_ops,
                     &frozen.empty_state,
-                ),
+                )
+                .or_else(|| {
+                    super::const_fold::fold_const_lazy_set(
+                        tool,
+                        node,
+                        &substituted_ops,
+                        &frozen.empty_state,
+                    )
+                }),
                 _ => None,
             };
             let bit_set = literal
@@ -224,6 +240,16 @@ impl Resolved {
             } else {
                 (0, 0)
             };
+            let let_plan = if kind == LET_IN_KIND {
+                super::direct_fcn::detect_let_plan(tool, node, let_pure_mask, let_strict_mask)
+            } else {
+                None
+            };
+            let direct_fcn = if kind == USER_DEFINED_OP_KIND && tail.is_none() && !has_at {
+                super::direct_fcn::detect_direct_fcn(tool, node, &substituted_ops)
+            } else {
+                None
+            };
             let compiled = if kind == USER_DEFINED_OP_KIND && tail.is_none() {
                 let definition = tool.sema.op_def(node);
                 definition.params.as_deref().and_then(|params| {
@@ -239,12 +265,24 @@ impl Resolved {
             let state_pred = if kind == USER_DEFINED_OP_KIND && tail.is_none() {
                 let definition = tool.sema.op_def(node);
                 if definition.params.as_ref().is_none_or(Vec::is_empty) {
-                    super::state_ir_compile::compile_nullary_pred(tool, &variables, definition.body)
+                    super::state_ir_compile::compile_nullary_pred(
+                        tool,
+                        &variables,
+                        &substituted_ops,
+                        &pre_evaluated_ops,
+                        definition.body,
+                    )
                 } else {
                     None
                 }
             } else if root_preds.contains(&node) {
-                super::state_ir_compile::compile_nullary_pred(tool, &variables, node)
+                super::state_ir_compile::compile_nullary_pred(
+                    tool,
+                    &variables,
+                    &substituted_ops,
+                    &pre_evaluated_ops,
+                    node,
+                )
             } else {
                 None
             };
@@ -275,6 +313,8 @@ impl Resolved {
                 flags,
                 let_pure_mask,
                 let_strict_mask,
+                let_plan,
+                direct_fcn,
                 bit_set,
                 strict_params,
                 literal,
@@ -322,6 +362,8 @@ impl Resolved {
                 flags: item.flags,
                 let_pure_mask: item.let_pure_mask,
                 let_strict_mask: item.let_strict_mask,
+                let_plan: item.let_plan,
+                direct_fcn: item.direct_fcn,
                 bit_set: item.bit_set,
                 strict_params: item.strict_params,
                 literal: item.literal.as_ref().map(Value::unshared_copy),
@@ -368,6 +410,7 @@ impl ToolInner {
         if self.resolved.get().is_none() {
             let _ = self.resolved.set(Resolved::build(self));
         }
+        self.fp64.freeze_interned();
     }
 
     /// A linha do nó, se a tabela já congelou.

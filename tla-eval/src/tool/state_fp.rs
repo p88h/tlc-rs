@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use tla_sema::graph::Nid;
 use tla_value::error::VResult;
-use tla_value::symmetry_fp::{compare_under_perms, fingerprint_under_perm, prepare_fast_symmetry};
+use tla_value::symmetry_fp::{
+    compare_under_perms, fingerprint_slots_under_perm, prepare_fast_symmetry,
+};
 use tla_value::{MVPerm, Value};
 
 use crate::context::Context;
@@ -40,17 +42,7 @@ impl ToolInner {
         // Sem simetria e sem `VIEW` — o caso comum — a impressão digital é a dos valores na ordem
         // das variáveis; montar o `Vec<Value>` intermediário só custava alocação e cópias.
         if perms.is_none() && view.is_none() {
-            let fp = state.with_values(|slots| -> VResult<u64> {
-                let mut fp = self.fp64.new_fp();
-                for slot in slots {
-                    fp = match slot {
-                        Some(value) => value.fingerprint(&self.fp64, fp)?,
-                        None => Value::Null.fingerprint(&self.fp64, fp)?,
-                    };
-                }
-                Ok(fp)
-            })?;
-            return Ok(fp);
+            return state.with_values(|slots| tla_value::state_fingerprint_opt(&self.fp64, slots));
         }
         if let Some(perms) = perms {
             if !perms.is_empty() && perms.iter().all(MVPerm::is_bijection) {
@@ -158,14 +150,21 @@ impl ToolInner {
         perms: &[MVPerm],
         view: Option<Nid>,
     ) -> VResult<Option<u64>> {
+        if crate::callstack::recording_threads() {
+            return Ok(None);
+        }
         let outcome = state.with_values(|slots| -> VResult<Option<(Option<usize>, u64)>> {
-            for slot in slots {
-                let Some(value) = slot.as_ref() else {
-                    return Ok(None);
-                };
-                if !prepare_fast_symmetry(value)? {
-                    return Ok(None);
+            if view.is_some() {
+                for slot in slots {
+                    let Some(value) = slot.as_ref() else {
+                        return Ok(None);
+                    };
+                    if !prepare_fast_symmetry(value)? {
+                        return Ok(None);
+                    }
                 }
+            } else if slots.iter().any(Option::is_none) {
+                return Ok(None);
             }
             let mut best_idx: Option<usize> = None;
             'next_perm: for (p_idx, perm) in perms.iter().enumerate() {
@@ -188,28 +187,10 @@ impl ToolInner {
             if view.is_some() {
                 return Ok(Some((best_idx, 0)));
             }
-            let mut fp = self.fp64.new_fp();
-            match best_idx {
-                None => {
-                    for slot in slots {
-                        fp = slot
-                            .as_ref()
-                            .expect("verified slot")
-                            .fingerprint(&self.fp64, fp)?;
-                    }
-                }
-                Some(idx) => {
-                    let win_perm = &perms[idx];
-                    for slot in slots {
-                        fp = fingerprint_under_perm(
-                            slot.as_ref().expect("verified slot"),
-                            &self.fp64,
-                            fp,
-                            win_perm,
-                        )?;
-                    }
-                }
-            }
+            let fp = match best_idx {
+                None => tla_value::state_fingerprint_opt(&self.fp64, slots)?,
+                Some(idx) => fingerprint_slots_under_perm(slots, &self.fp64, &perms[idx])?,
+            };
             Ok(Some((best_idx, fp)))
         })?;
         let Some((best_idx, direct_fp)) = outcome else {

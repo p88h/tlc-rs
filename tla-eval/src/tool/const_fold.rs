@@ -85,6 +85,152 @@ pub(crate) fn fold_const_set(
     Some(val)
 }
 
+pub(crate) fn fold_const_lazy_set(
+    tool: &ToolInner,
+    node: Nid,
+    substituted: &HashSet<Nid>,
+    empty_state: &State,
+) -> Option<Value> {
+    if tool.tool_object(node).is_some() {
+        return None;
+    }
+    if tool.sema.node(node).lvl.level != CONSTANT_LEVEL {
+        return None;
+    }
+    let Data::OpAppl(appl) = &tool.sema.node(node).data else {
+        return None;
+    };
+    let opcode = tool.op_code_of(appl.operator);
+    if !matches!(opcode, OPCODE_SOR | OPCODE_SOF | OPCODE_SUBSET) {
+        return None;
+    }
+    let mut ctx = LazyCheck {
+        tool,
+        substituted,
+        empty_state,
+        nodes: MAX_NODES,
+    };
+    if !ctx.check(node, 0) {
+        return None;
+    }
+    let val = eval_safe(tool, node, empty_state)?;
+    if !matches!(
+        &val,
+        Value::SetOfRcds(_) | Value::SetOfFcns(_) | Value::Subset(_)
+    ) {
+        return None;
+    }
+    if !is_safe_lazy_const(&val, 0) || !val.is_defined() {
+        return None;
+    }
+    if catch_throwable(|| val.normalize()).is_err() {
+        return None;
+    }
+    if let Value::SetOfRcds(sor) = &val {
+        sor.cache_small(&val, MAX_FOLD_SET as i64);
+    }
+    Some(val)
+}
+
+struct LazyCheck<'a> {
+    tool: &'a ToolInner,
+    substituted: &'a HashSet<Nid>,
+    empty_state: &'a State,
+    nodes: usize,
+}
+
+impl<'a> LazyCheck<'a> {
+    fn check(&mut self, node: Nid, depth: usize) -> bool {
+        if node.is_null() || depth > MAX_DEPTH || self.nodes == 0 {
+            return false;
+        }
+        self.nodes -= 1;
+        if self.tool.sema.node(node).lvl.level != CONSTANT_LEVEL {
+            return false;
+        }
+        match self.tool.sema.kind(node) {
+            NUMERAL_KIND | DECIMAL_KIND | STRING_KIND => matches!(
+                self.tool.tool_object(node),
+                Some(Obj::Value(v)) if is_small_concrete(&v, 0)
+            ),
+            LABEL_KIND => self.check(self.tool.sema.label_body(node), depth + 1),
+            OP_APPL_KIND => self.check_appl(node, depth + 1),
+            _ => false,
+        }
+    }
+
+    fn check_appl(&mut self, node: Nid, depth: usize) -> bool {
+        let appl = self.tool.sema.op_appl(node);
+        match self.tool.op_code_of(appl.operator) {
+            OPCODE_SOF | OPCODE_SUBSET | OPCODE_CUP | OPCODE_CAP | OPCODE_SETDIFF | OPCODE_SE
+            | OPCODE_TUP | OPCODE_CP => appl.operands.iter().all(|&a| self.check(a, depth)),
+            OPCODE_SOR => appl.operands.iter().all(|&pair_node| {
+                if self.tool.sema.kind(pair_node) != OP_APPL_KIND {
+                    return false;
+                }
+                let pair = &self.tool.sema.op_appl(pair_node).operands;
+                pair.len() == 2
+                    && matches!(
+                        self.tool.tool_object(pair[0]),
+                        Some(Obj::Value(Value::Str(_)))
+                    )
+                    && self.check(pair[1], depth)
+            }),
+            0 => {
+                if self.substituted.contains(&appl.operator) {
+                    return false;
+                }
+                match self.tool.lookup(appl.operator, &Context::empty(), false) {
+                    Obj::Value(val) => {
+                        if let Some(method) = MethodValue::of(&val) {
+                            return is_pure_fold_method(method.signature)
+                                && appl.operands.iter().all(|&a| self.check(a, depth));
+                        }
+                        appl.operands.is_empty() && is_safe_lazy_const(&val, 0)
+                    }
+                    Obj::Node(n)
+                        if n == appl.operator
+                            && appl.operands.is_empty()
+                            && self.tool.sema.kind(n) == USER_DEFINED_OP_KIND =>
+                    {
+                        let def = self.tool.sema.op_def(n);
+                        def.params.as_ref().is_none_or(Vec::is_empty) && self.check(def.body, depth)
+                    }
+                    _ => false,
+                }
+            }
+            _ => {
+                let mut ctx = FoldCheck {
+                    tool: self.tool,
+                    substituted: self.substituted,
+                    empty_state: self.empty_state,
+                    bound: Vec::new(),
+                    work: 1,
+                    nodes: self.nodes,
+                };
+                let ok = ctx.check(node, depth);
+                self.nodes = ctx.nodes;
+                ok
+            }
+        }
+    }
+}
+
+fn is_safe_lazy_const(val: &Value, depth: usize) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    match val {
+        Value::SetOfFcns(sof) => {
+            is_safe_lazy_const(&sof.domain, depth + 1) && is_safe_lazy_const(&sof.range, depth + 1)
+        }
+        Value::SetOfRcds(sor) => sor.values.iter().all(|v| is_safe_lazy_const(v, depth + 1)),
+        Value::Subset(sub) => is_safe_lazy_const(&sub.set, depth + 1),
+        Value::SetOfTuples(sot) => sot.sets.iter().all(|v| is_safe_lazy_const(v, depth + 1)),
+        _ => is_small_concrete(val, depth),
+    }
+}
+
 struct FoldCheck<'a> {
     tool: &'a ToolInner,
     substituted: &'a HashSet<Nid>,

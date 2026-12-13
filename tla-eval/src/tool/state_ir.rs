@@ -5,6 +5,7 @@ use tla_value::Value;
 
 use crate::state::State;
 use crate::tool::bitset::BitSet64;
+use crate::tool::state_ir_ext::eval_sso_empty;
 use crate::tool::state_ir_inline::{
     eval_quant, select_compound_ref, select_record_ref, slots_unchanged,
 };
@@ -48,6 +49,14 @@ pub(super) enum BoolIr {
     Neq(Box<ValIr>, Box<ValIr>),
     In(Box<ValIr>, Box<ValIr>),
     NotIn(Box<ValIr>, Box<ValIr>),
+    SubsetEq(Box<ValIr>, Box<ValIr>),
+    Guard(Box<BoolIr>, Box<BoolIr>),
+    SsoEmpty {
+        reg: u8,
+        bound: QuantIr,
+        body: Box<BoolIr>,
+        negate: bool,
+    },
     InBitSet {
         expr: Box<ValIr>,
         set: BitSet64,
@@ -84,6 +93,7 @@ pub(super) enum BoolIr {
 pub(super) enum QuantIr {
     Range(Box<ValIr>, Box<ValIr>),
     Set(Box<ValIr>),
+    SetDiff(Box<ValIr>, Box<ValIr>),
 }
 
 #[derive(Debug, Clone)]
@@ -114,6 +124,7 @@ pub(super) enum ValIr {
     Cardinality(Box<ValIr>),
     SeqLen(Box<ValIr>),
     Interval(Box<ValIr>, Box<ValIr>),
+    Guard(Box<BoolIr>, Box<ValIr>),
 }
 
 pub(super) struct EvalEnv<'a> {
@@ -275,6 +286,23 @@ impl BoolIr {
                 let vb = b.eval_ref(env)?;
                 vb.member(&va).ok().map(|m| !m)
             }
+            BoolIr::SubsetEq(a, b) => {
+                let va = a.eval_ref(env)?;
+                let vb = b.eval_ref(env)?;
+                va.is_subset_eq(&vb).ok().flatten()
+            }
+            BoolIr::Guard(cond, body) => {
+                if !cond.eval(env)? {
+                    return None;
+                }
+                body.eval(env)
+            }
+            BoolIr::SsoEmpty {
+                reg,
+                bound,
+                body,
+                negate,
+            } => eval_sso_empty(*reg as usize, bound, body, *negate, env),
             BoolIr::InBitSet { expr, set, invert } => {
                 let v = expr.eval_ref(env)?;
                 set.contains(&v).map(|hit| hit ^ *invert)
@@ -389,6 +417,12 @@ impl ValIr {
                 Value::Tuple(t) => i32::try_from(t.elems.len()).ok(),
                 _ => None,
             },
+            ValIr::Guard(cond, body) => {
+                if !cond.eval(env)? {
+                    return None;
+                }
+                body.eval_int(env)
+            }
             _ => match &*self.eval_ref(env)? {
                 Value::Int(v) => Some(*v),
                 _ => None,
@@ -486,6 +520,12 @@ impl ValIr {
                 let lo = lo_ir.eval_int(env)?;
                 let hi = hi_ir.eval_int(env)?;
                 Some(RefOrOwned::Owned(Value::interval(lo, hi)))
+            }
+            ValIr::Guard(cond, body) => {
+                if !cond.eval(env)? {
+                    return None;
+                }
+                body.eval_ref(env)
             }
         }
     }

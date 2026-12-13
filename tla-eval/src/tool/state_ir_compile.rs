@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use tla_sema::ast::*;
@@ -10,11 +11,12 @@ use crate::opcode::*;
 use crate::tool::bitset::{fuse_bool_list, BitSet64};
 use crate::tool::state_ir::{sym_bit, BoolIr, CompiledPred, QuantIr, ValIr, MAX_REGS};
 use crate::tool::ToolInner;
-use crate::values::MethodValue;
 
 pub(super) struct Compiler<'a> {
     pub(super) tool: &'a ToolInner,
     pub(super) variables: &'a [Nid],
+    pub(super) substituted: &'a HashSet<Nid>,
+    pub(super) pre_evaluated: &'a HashSet<Nid>,
     pub(super) regs: Vec<Nid>,
     pub(super) sym_mask: u64,
     pub(super) uses_prime: bool,
@@ -23,6 +25,8 @@ pub(super) struct Compiler<'a> {
 pub(crate) fn compile_nullary_pred(
     tool: &ToolInner,
     variables: &[Nid],
+    substituted: &HashSet<Nid>,
+    pre_evaluated: &HashSet<Nid>,
     body: Nid,
 ) -> Option<Arc<CompiledPred>> {
     if body.is_null() {
@@ -31,6 +35,8 @@ pub(crate) fn compile_nullary_pred(
     let mut ctx = Compiler {
         tool,
         variables,
+        substituted,
+        pre_evaluated,
         regs: Vec::new(),
         sym_mask: 0,
         uses_prime: false,
@@ -135,11 +141,29 @@ impl<'a> Compiler<'a> {
                         Box::new(self.compile_bool(args[2], primed, depth + 1)?),
                     )),
                     OPCODE_CASE => self.compile_case_bool(args, primed, depth + 1),
-                    OPCODE_EQ if args.len() == 2 => Some(BoolIr::Eq(
-                        Box::new(self.compile_val(args[0], primed, depth + 1)?),
-                        Box::new(self.compile_val(args[1], primed, depth + 1)?),
-                    )),
-                    OPCODE_NOTEQ if args.len() == 2 => Some(BoolIr::Neq(
+                    OPCODE_EQ if args.len() == 2 => {
+                        if let Some(ir) =
+                            self.compile_sso_empty_cmp(args[0], args[1], false, primed, depth + 1)
+                        {
+                            return Some(ir);
+                        }
+                        Some(BoolIr::Eq(
+                            Box::new(self.compile_val(args[0], primed, depth + 1)?),
+                            Box::new(self.compile_val(args[1], primed, depth + 1)?),
+                        ))
+                    }
+                    OPCODE_NOTEQ if args.len() == 2 => {
+                        if let Some(ir) =
+                            self.compile_sso_empty_cmp(args[0], args[1], true, primed, depth + 1)
+                        {
+                            return Some(ir);
+                        }
+                        Some(BoolIr::Neq(
+                            Box::new(self.compile_val(args[0], primed, depth + 1)?),
+                            Box::new(self.compile_val(args[1], primed, depth + 1)?),
+                        ))
+                    }
+                    OPCODE_SUBSETEQ if args.len() == 2 => Some(BoolIr::SubsetEq(
                         Box::new(self.compile_val(args[0], primed, depth + 1)?),
                         Box::new(self.compile_val(args[1], primed, depth + 1)?),
                     )),
@@ -281,14 +305,7 @@ impl<'a> Compiler<'a> {
         }
         let mut pairs: Vec<(Nid, QuantIr)> = Vec::new();
         for (r_idx, &dom_nid) in appl.ranges.iter().enumerate() {
-            let bound = if let Some((lo_nid, hi_nid)) = self.tool.standard_range(dom_nid) {
-                QuantIr::Range(
-                    Box::new(self.compile_val(lo_nid, primed, depth + 1)?),
-                    Box::new(self.compile_val(hi_nid, primed, depth + 1)?),
-                )
-            } else {
-                QuantIr::Set(Box::new(self.compile_val(dom_nid, primed, depth + 1)?))
-            };
+            let bound = self.compile_bound(dom_nid, primed, depth)?;
             for &sym in &symbols[r_idx] {
                 pairs.push((sym, bound.clone()));
             }
@@ -315,45 +332,6 @@ impl<'a> Compiler<'a> {
             };
         }
         Some(current)
-    }
-
-    fn compile_method_bool(
-        &mut self,
-        op: Nid,
-        args: &[Nid],
-        primed: bool,
-        depth: usize,
-    ) -> Option<BoolIr> {
-        let Obj::Value(val) = self.tool.lookup(op, &Context::empty(), false) else {
-            return None;
-        };
-        let method = MethodValue::of(&val)?;
-        self.sym_mask |= sym_bit(op);
-        let rest = &method.signature[method.signature.find("tlc2.module.")? + 12..];
-        let (module, name_part) = rest.split_once('.')?;
-        let mname = name_part.split('(').next()?;
-        match (module, mname, args.len()) {
-            ("Naturals" | "Integers", "LT", 2) => Some(BoolIr::Lt(
-                Box::new(self.compile_val(args[0], primed, depth)?),
-                Box::new(self.compile_val(args[1], primed, depth)?),
-            )),
-            ("Naturals" | "Integers", "LE", 2) => Some(BoolIr::Le(
-                Box::new(self.compile_val(args[0], primed, depth)?),
-                Box::new(self.compile_val(args[1], primed, depth)?),
-            )),
-            ("Naturals" | "Integers", "GT", 2) => Some(BoolIr::Gt(
-                Box::new(self.compile_val(args[0], primed, depth)?),
-                Box::new(self.compile_val(args[1], primed, depth)?),
-            )),
-            ("Naturals" | "Integers", "GEQ", 2) => Some(BoolIr::Geq(
-                Box::new(self.compile_val(args[0], primed, depth)?),
-                Box::new(self.compile_val(args[1], primed, depth)?),
-            )),
-            ("FiniteSets", "IsFiniteSet", 1) => Some(BoolIr::IsFinite(Box::new(
-                self.compile_val(args[0], primed, depth)?,
-            ))),
-            _ => None,
-        }
     }
 
     pub(super) fn compile_val(&mut self, node: Nid, primed: bool, depth: usize) -> Option<ValIr> {
@@ -396,7 +374,14 @@ impl<'a> Compiler<'a> {
                     }
                     if let Obj::Value(val) = self.tool.lookup(op, &Context::empty(), false) {
                         if !matches!(val, Value::Ext(_) | Value::Undef | Value::Null) {
-                            let _ = val.deep_normalize();
+                            if matches!(
+                                val,
+                                Value::SetOfFcns(_) | Value::SetOfRcds(_) | Value::Subset(_)
+                            ) {
+                                let _ = val.normalize();
+                            } else {
+                                let _ = val.deep_normalize();
+                            }
                             self.sym_mask |= sym_bit(op);
                             return Some(ValIr::Const(val));
                         }
@@ -420,10 +405,15 @@ impl<'a> Compiler<'a> {
                         self.uses_prime = true;
                         self.compile_val(args[0], true, depth + 1)
                     }
-                    OPCODE_FA if args.len() == 2 => Some(ValIr::FcnApply(
-                        Box::new(self.compile_val(args[0], primed, depth + 1)?),
-                        Box::new(self.compile_val(args[1], primed, depth + 1)?),
-                    )),
+                    OPCODE_FA if args.len() == 2 => {
+                        if let Some(ir) = self.compile_direct_fcn_val(args, primed, depth) {
+                            return Some(ir);
+                        }
+                        Some(ValIr::FcnApply(
+                            Box::new(self.compile_val(args[0], primed, depth + 1)?),
+                            Box::new(self.compile_val(args[1], primed, depth + 1)?),
+                        ))
+                    }
                     OPCODE_RS if args.len() == 2 => {
                         let Obj::Value(Value::Str(tok)) = self.tool.tool_object(args[1])? else {
                             return None;
@@ -473,6 +463,9 @@ impl<'a> Compiler<'a> {
                         cup.normalize().ok()?;
                         Some(ValIr::Const(cup))
                     }
+                    OPCODE_SOR | OPCODE_SOF | OPCODE_SUBSET => {
+                        self.compile_const_lazy_set(opcode, args, primed, depth)
+                    }
                     0 => {
                         if let Some(v_ir) = self.compile_user_op_val(op, args, primed, depth + 1) {
                             return Some(v_ir);
@@ -481,63 +474,6 @@ impl<'a> Compiler<'a> {
                     }
                     _ => None,
                 }
-            }
-            _ => None,
-        }
-    }
-
-    fn compile_method_val(
-        &mut self,
-        op: Nid,
-        args: &[Nid],
-        primed: bool,
-        depth: usize,
-    ) -> Option<ValIr> {
-        let Obj::Value(val) = self.tool.lookup(op, &Context::empty(), false) else {
-            return None;
-        };
-        let method = MethodValue::of(&val)?;
-        self.sym_mask |= sym_bit(op);
-        let rest = &method.signature[method.signature.find("tlc2.module.")? + 12..];
-        let (module, name_part) = rest.split_once('.')?;
-        let mname = name_part.split('(').next()?;
-        match (module, mname, args.len()) {
-            ("Naturals" | "Integers", "Plus", 2) => Some(ValIr::Add(
-                Box::new(self.compile_val(args[0], primed, depth)?),
-                Box::new(self.compile_val(args[1], primed, depth)?),
-            )),
-            ("Naturals" | "Integers", "Minus", 2) => Some(ValIr::Sub(
-                Box::new(self.compile_val(args[0], primed, depth)?),
-                Box::new(self.compile_val(args[1], primed, depth)?),
-            )),
-            ("Naturals" | "Integers", "Times", 2) => Some(ValIr::Mul(
-                Box::new(self.compile_val(args[0], primed, depth)?),
-                Box::new(self.compile_val(args[1], primed, depth)?),
-            )),
-            ("Naturals" | "Integers", "Divide", 2) => Some(ValIr::Div(
-                Box::new(self.compile_val(args[0], primed, depth)?),
-                Box::new(self.compile_val(args[1], primed, depth)?),
-            )),
-            ("Naturals" | "Integers", "Mod", 2) => Some(ValIr::Mod(
-                Box::new(self.compile_val(args[0], primed, depth)?),
-                Box::new(self.compile_val(args[1], primed, depth)?),
-            )),
-            ("Naturals" | "Integers", "Neg", 1) => Some(ValIr::Neg(Box::new(
-                self.compile_val(args[0], primed, depth)?,
-            ))),
-            ("FiniteSets", "Cardinality", 1) => Some(ValIr::Cardinality(Box::new(
-                self.compile_val(args[0], primed, depth)?,
-            ))),
-            ("Sequences", "Len", 1) => Some(ValIr::SeqLen(Box::new(
-                self.compile_val(args[0], primed, depth)?,
-            ))),
-            ("Naturals" | "Integers", "DotDot", 2) => {
-                let lo = self.compile_val(args[0], primed, depth)?;
-                let hi = self.compile_val(args[1], primed, depth)?;
-                if let (ValIr::Const(Value::Int(a)), ValIr::Const(Value::Int(b))) = (&lo, &hi) {
-                    return Some(ValIr::Const(Value::interval(*a, *b)));
-                }
-                Some(ValIr::Interval(Box::new(lo), Box::new(hi)))
             }
             _ => None,
         }

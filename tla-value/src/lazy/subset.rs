@@ -86,6 +86,24 @@ impl LazySet for SetSubset {
     }
 
     fn member(&self, me: &Value, val: &Value) -> VResult<bool> {
+        if !crate::source::is_recording() {
+            if let Value::Set(set) = val {
+                for elem in set.normalized_elems()? {
+                    if !self.set.member(elem)? {
+                        return Ok(false);
+                    }
+                }
+                return Ok(true);
+            }
+            if let Value::Interval(intv) = val {
+                for i in intv.low..=intv.high {
+                    if !self.set.member(&Value::Int(i))? {
+                        return Ok(false);
+                    }
+                }
+                return Ok(true);
+            }
+        }
         match val.elements()? {
             Some(mut elements) => {
                 while let Some(elem) = elements.next_element()? {
