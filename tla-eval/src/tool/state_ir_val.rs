@@ -2,6 +2,7 @@ use tla_value::{Value, ValueExcept};
 
 use crate::tool::eval_except::{fcn_copy_with, fcn_find_index, rcd_copy_with};
 use crate::tool::state_ir::{EvalEnv, RefOrOwned, ValIr};
+use crate::tool::state_ir_coll::CollIr;
 
 #[derive(Debug, Clone)]
 pub(super) enum ExtIr {
@@ -18,6 +19,7 @@ pub(super) enum ExtIr {
     SetCap(ValIr, ValIr),
     SetEnum(Box<[ValIr]>),
     Tuple(Box<[ValIr]>),
+    Coll(CollIr),
 }
 
 impl ExtIr {
@@ -96,6 +98,7 @@ impl ExtIr {
                 }
                 Some(Value::tuple(vals))
             }
+            ExtIr::Coll(coll) => coll.eval(env),
         }
     }
 }

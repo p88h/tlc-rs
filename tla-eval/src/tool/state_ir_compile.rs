@@ -512,6 +512,15 @@ impl<'a> Compiler<'a> {
                     )?))),
                     OPCODE_SE | OPCODE_CUP | OPCODE_EXC | OPCODE_SETDIFF | OPCODE_CAP
                     | OPCODE_TUP => self.compile_ext_val(opcode, args, primed, depth),
+                    OPCODE_CL | OPCODE_LAND | OPCODE_DL | OPCODE_LOR | OPCODE_IMPLIES
+                    | OPCODE_EQUIV | OPCODE_LNOT | OPCODE_EQ | OPCODE_NOTEQ | OPCODE_SUBSETEQ
+                    | OPCODE_IN | OPCODE_NOTIN | OPCODE_BF | OPCODE_BE => Some(ValIr::FromBool(
+                        Box::new(self.compile_bool(node, primed, depth + 1)?),
+                    )),
+                    OPCODE_RC | OPCODE_FC | OPCODE_NRFS | OPCODE_SOA | OPCODE_SSO | OPCODE_BC
+                    | OPCODE_DOMAIN | OPCODE_UNION | OPCODE_CP => {
+                        self.compile_coll(opcode, node, primed, depth)
+                    }
                     OPCODE_SOR | OPCODE_SOF | OPCODE_SUBSET => {
                         self.compile_const_lazy_set(opcode, args, primed, depth)
                     }

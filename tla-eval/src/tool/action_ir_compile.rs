@@ -76,6 +76,51 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    fn branchy(&self, node: Nid, depth: usize, seen: &mut HashSet<Nid>) -> bool {
+        if node.is_null() || depth > 24 {
+            return depth > 24;
+        }
+        match &self.tool.sema.node(node).data {
+            Data::Label(lbl) => self.branchy(lbl.body, depth + 1, seen),
+            Data::LetIn(let_in) => {
+                let_in
+                    .op_defs
+                    .iter()
+                    .any(|&d| self.branchy(self.tool.sema.op_def(d).body, depth + 1, seen))
+                    || self.branchy(let_in.body, depth + 1, seen)
+            }
+            Data::OpAppl(appl) => {
+                let opcode = self.tool.op_code_of(appl.operator);
+                if matches!(
+                    opcode,
+                    OPCODE_DL | OPCODE_LOR | OPCODE_BE | OPCODE_BF | OPCODE_CASE | OPCODE_ENABLED
+                ) {
+                    return true;
+                }
+                if opcode == 0
+                    && self.tool.sema.kind(appl.operator) == USER_DEFINED_OP_KIND
+                    && seen.insert(appl.operator)
+                {
+                    let body = self.tool.sema.op_def(appl.operator).body;
+                    if self.branchy(body, depth + 1, seen) {
+                        return true;
+                    }
+                }
+                appl.operands
+                    .iter()
+                    .any(|&a| self.branchy(a, depth + 1, seen))
+            }
+            _ => false,
+        }
+    }
+
+    fn act_guard_checked(&mut self, node: Nid, out: &mut Vec<Step>, depth: usize) -> Option<()> {
+        if self.branchy(node, 0, &mut HashSet::new()) {
+            return None;
+        }
+        self.act_guard(node, out, depth)
+    }
+
     fn act_guard_item(&mut self, node: Nid, out: &mut Vec<Step>, depth: usize) -> Option<()> {
         if let Data::OpAppl(appl) = &self.tool.sema.node(node).data {
             if self.tool.op_code_of(appl.operator) == OPCODE_UNCHANGED {
@@ -162,7 +207,9 @@ impl<'a> Compiler<'a> {
                         out.push(Step::Disj(branches.into_boxed_slice()));
                         Some(())
                     }
-                    OPCODE_BE if args.len() == 1 => self.act_exists(node, out, depth + 1),
+                    OPCODE_BE if args.len() == 1 => self.act_quant(node, false, out, depth + 1),
+                    OPCODE_BF if args.len() == 1 => self.act_quant(node, true, out, depth + 1),
+                    OPCODE_CASE => None,
                     OPCODE_ITE if args.len() == 3 => {
                         let cond = self.compile_bool(args[0], false, depth + 1)?;
                         let start = self.mask();
@@ -242,13 +289,13 @@ impl<'a> Compiler<'a> {
         depth: usize,
     ) -> Option<()> {
         if self.regs.contains(&op) || self.tool.sema.kind(op) != USER_DEFINED_OP_KIND {
-            return self.act_guard(node, out, depth);
+            return self.act_guard_checked(node, out, depth);
         }
         if !matches!(
             self.tool.lookup(op, &Context::empty(), false),
             Obj::Node(n) if n == op
         ) {
-            return self.act_guard(node, out, depth);
+            return self.act_guard_checked(node, out, depth);
         }
         let def = self.tool.sema.op_def(op);
         if args.is_empty() {
@@ -256,11 +303,11 @@ impl<'a> Compiler<'a> {
                 self.sym_mask |= sym_bit(op);
                 return self.act_steps(def.body, out, depth + 1);
             }
-            return self.act_guard(node, out, depth);
+            return self.act_guard_checked(node, out, depth);
         }
         let Some((body, params, arg_vals)) = self.prepare_user_op_args(op, args, false, depth + 1)
         else {
-            return self.act_guard(node, out, depth);
+            return self.act_guard_checked(node, out, depth);
         };
         let base = self.regs.len();
         for (p, val) in params.into_iter().zip(arg_vals) {
@@ -291,6 +338,10 @@ impl<'a> Compiler<'a> {
                 break;
             }
             let d_body = self.tool.sema.op_def(op_def).body;
+            if self.branchy(d_body, 0, &mut HashSet::new()) {
+                res = None;
+                break;
+            }
             let Some(val) = self.compile_any_val(d_body, false, depth + 1) else {
                 res = None;
                 break;
@@ -306,7 +357,13 @@ impl<'a> Compiler<'a> {
         res
     }
 
-    fn act_exists(&mut self, node: Nid, out: &mut Vec<Step>, depth: usize) -> Option<()> {
+    fn act_quant(
+        &mut self,
+        node: Nid,
+        forall: bool,
+        out: &mut Vec<Step>,
+        depth: usize,
+    ) -> Option<()> {
         let appl = self.tool.sema.op_appl(node);
         let symbols = appl.bounded_bound_symbols.as_ref()?;
         let tuple_ors = appl.tuple_ors.as_ref()?;
@@ -342,19 +399,31 @@ impl<'a> Compiler<'a> {
             }
         }
         let mut body = Vec::new();
+        let start = self.mask();
         let res = if failed {
             None
         } else {
             self.act_steps(appl.operands[0], &mut body, depth + 1)
+                .filter(|_| !forall || self.mask() == start)
         };
         self.pop_scope(base);
         res?;
+        let hi = self.regs.len() as u8;
         let mut acc = body.into_boxed_slice();
         for (reg, bound) in regs_of.into_iter().zip(bounds) {
-            acc = Box::new([Step::Exists {
-                reg,
-                bound,
-                body: acc,
+            acc = Box::new([if forall {
+                Step::Forall {
+                    reg,
+                    hi,
+                    bound,
+                    body: acc,
+                }
+            } else {
+                Step::Exists {
+                    reg,
+                    bound,
+                    body: acc,
+                }
             }]);
         }
         out.extend(acc.into_vec());

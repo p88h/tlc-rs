@@ -40,6 +40,8 @@ mod range_quant;
 mod resolved;
 mod state_fp;
 mod state_ir;
+mod state_ir_coll;
+mod state_ir_coll_compile;
 mod state_ir_compile;
 mod state_ir_ext;
 mod state_ir_inline;

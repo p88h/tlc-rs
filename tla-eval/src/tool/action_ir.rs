@@ -66,6 +66,12 @@ pub(super) enum Step {
         bound: QuantIr,
         body: Box<[Step]>,
     },
+    Forall {
+        reg: u8,
+        hi: u8,
+        bound: QuantIr,
+        body: Box<[Step]>,
+    },
     Disj(Box<[Box<[Step]>]>),
     If {
         cond: BoolIr,
@@ -113,9 +119,17 @@ pub(super) fn prefilter_of(steps: &[Step]) -> Option<Prefilter> {
     }
 }
 
+struct ForallCont<'p> {
+    reg: usize,
+    hi: usize,
+    tail: &'p [Value],
+    body: &'p [Step],
+}
+
 struct Cont<'p> {
     steps: &'p [Step],
     next: Option<&'p Cont<'p>>,
+    forall: Option<ForallCont<'p>>,
 }
 
 struct Run<'r> {
@@ -168,6 +182,13 @@ impl Run<'_> {
             let Some((first, rest)) = steps.split_first() else {
                 match next {
                     Some(cont) => {
+                        if let Some(fa) = &cont.forall {
+                            let saved: Vec<Value> = self.regs[fa.reg..fa.hi].to_vec();
+                            let res = self
+                                .run_forall(fa.reg, fa.hi, fa.tail, fa.body, cont.steps, cont.next);
+                            self.regs[fa.reg..fa.hi].clone_from_slice(&saved);
+                            return res;
+                        }
                         steps = cont.steps;
                         next = cont.next;
                         continue;
@@ -212,24 +233,76 @@ impl Run<'_> {
                         .each_value(&set_val, None, *slot as usize, &mut |me| me.run(rest, next));
                 }
                 Step::Exists { reg, bound, body } => {
-                    let cont = Cont { steps: rest, next };
+                    let cont = Cont {
+                        steps: rest,
+                        next,
+                        forall: None,
+                    };
                     return self.each(bound, *reg as usize, &mut |me| me.run(body, Some(&cont)));
                 }
+                Step::Forall {
+                    reg,
+                    hi,
+                    bound,
+                    body,
+                } => {
+                    let mut elems = Vec::new();
+                    let r = *reg as usize;
+                    self.each(bound, r, &mut |me| {
+                        elems.push(me.regs[r].clone());
+                        Some(())
+                    })?;
+                    return self.run_forall(r, *hi as usize, &elems, body, rest, next);
+                }
                 Step::Disj(branches) => {
-                    let cont = Cont { steps: rest, next };
+                    let cont = Cont {
+                        steps: rest,
+                        next,
+                        forall: None,
+                    };
                     for branch in branches.iter() {
                         self.run(branch, Some(&cont))?;
                     }
                     return Some(());
                 }
                 Step::If { cond, then_, else_ } => {
-                    let cont = Cont { steps: rest, next };
+                    let cont = Cont {
+                        steps: rest,
+                        next,
+                        forall: None,
+                    };
                     let branch = if self.guard(cond)? { then_ } else { else_ };
                     return self.run(branch, Some(&cont));
                 }
             }
             steps = rest;
         }
+    }
+
+    fn run_forall<'p>(
+        &mut self,
+        reg: usize,
+        hi: usize,
+        elems: &[Value],
+        body: &'p [Step],
+        after: &'p [Step],
+        next: Option<&'p Cont<'p>>,
+    ) -> Option<()> {
+        let Some((first, tail)) = elems.split_first() else {
+            return self.run(after, next);
+        };
+        self.regs[reg] = first.clone();
+        let cont = Cont {
+            steps: after,
+            next,
+            forall: Some(ForallCont {
+                reg,
+                hi,
+                tail,
+                body,
+            }),
+        };
+        self.run(body, Some(&cont))
     }
 
     fn each(
@@ -353,8 +426,24 @@ impl ToolInner {
             ))
         };
         if expected.len() != out.len() {
+            let show_state = |st: &[Option<Value>]| {
+                st.iter()
+                    .map(|v| {
+                        v.as_ref()
+                            .map_or("?".to_string(), |v| v.text().unwrap_or_default())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            };
+            let from = show_state(
+                &(0..out.first().map_or(0, |o| o.values().len()))
+                    .map(|i| state.value_at(i).flatten())
+                    .collect::<Vec<_>>(),
+            );
+            let want: Vec<String> = expected.iter().map(|s| show_state(&s.values())).collect();
+            let got: Vec<String> = out.iter().map(|s| show_state(&s.values())).collect();
             return mismatch(format!(
-                "interpreter {} successors, IR {}",
+                "interpreter {} successors, IR {}\nFROM {from}\nWANT {want:?}\nGOT {got:?}",
                 expected.len(),
                 out.len()
             ));
