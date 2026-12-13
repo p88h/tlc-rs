@@ -42,3 +42,21 @@ Card: `CD-TLCRS-015`. Epic: `EP-TLCRS-002`. Gate: `G1`.
 
 Measurement lives in the campaign `v040-compiled-engine`.
 Baseline variant: `60baf623`.
+
+## 6. Gate G1 result
+
+Same session, 4 workers, base is the pre-F1 binary.
+
+| Model | Base (s) | F1 (s) | Ratio |
+| :--- | ---: | ---: | ---: |
+| `dijkstra-mutex` 4 processors | 50.7 | 26.8 | 0.53 |
+| `ElevatorSafetyMedium` | 114.6 | 65.8 | 0.57 |
+| `ElevatorSafetyLarge` | 333.0 | 200.3 | 0.60 |
+| `MCKVSSafetyMedium` | 103.9 | 81.8 | 0.79 |
+| Slow-17 total | 1273 | 974 | 0.76 |
+
+1. All 17 models match the jar on generated and distinct counts.
+2. `eval-check` is `297/297`, also with `TLARS_ACT_IR=check`.
+3. `check-check` is `267/267` with `TLARS_ACT_IR=check`.
+4. `liveness-check` is `27/27`.
+5. Four models gain nothing: `bosco`, `cf1s_folklore`, `MCReachable`, `MCInnerSerial`. Their actions do not compile yet.
