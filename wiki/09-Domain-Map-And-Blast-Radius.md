@@ -1,23 +1,24 @@
-# Chapter 9 — Domain Map and Blast Radius (`v0.2.1`)
+# Chapter 9 — Domain Map and Blast Radius (`v0.3.0`)
 
 > **LLM Edition**: Read [`09-Domain-Map-And-Blast-Radius-LLM`](./09-Domain-Map-And-Blast-Radius-LLM) for the compact data contract.
 
 > **Interactive page**: Open [`09-Domain-Map-And-Blast-Radius.html`](./09-Domain-Map-And-Blast-Radius.html).
 
-The page shows the `v0.2.1` workspace as a component graph. It supports local blast-radius exploration without an ASB server.
+The page shows the `v0.3.0` workspace as a component graph. It supports local blast-radius exploration without an ASB server.
 
 ## 1. Scope and Data
 
-The page uses the `v0.2.1` tag at commit `a6ef71d`. The ASB domain map contains `7,261` entities and `6,026` relations.
+The page uses `rc/v0.3.0` at commit `d55b146`. The ASB domain map contains `7,722` entities and `6,278` relations.
 
 | Item | Value |
 | :--- | :--- |
 | Components | `14` |
-| Displayed entities | `7,167` |
-| Root entities outside components | `94` |
+| Displayed entities | `7,693` |
+| Root entities outside components | `24` |
 | Cargo dependency edges | `34` |
-| Release | `v0.2.1` |
-| Snapshot source | ASB domain-map analysis of the `v0.2.1` worktree |
+| Release | `v0.3.0` |
+| Snapshot source | ASB domain-map analysis of the `rc/v0.3.0` worktree |
+| Excluded from the page | `5` entities of an untracked local folder |
 
 The graph aggregates entities by workspace component. Cargo path dependencies provide the edges. The graph does not represent runtime calls.
 
@@ -43,8 +44,8 @@ Outgoing edges show dependencies. Incoming edges show dependents. The `both` opt
 python3 xtask/generators/domainmap_blast_radius.py \
   <exported-domainmap-graph.html> \
   wiki/09-Domain-Map-And-Blast-Radius.html \
-  <v0.2.1-worktree> \
-  v0.2.1
+  <v0.3.0-worktree> \
+  v0.3.0
 ```
 
 The script aggregates entities by component. It reads Cargo path dependencies and writes a self-contained page.
@@ -54,5 +55,5 @@ The script aggregates entities by component. It reads Cargo path dependencies an
 - The page is a static snapshot.
 - The page does not query a live ASB server.
 - Cargo dependencies do not represent every runtime relation.
-- The `94` root entities do not belong to a component node.
+- The `24` root entities do not belong to a component node.
 - The page contains no private model data.
