@@ -8,6 +8,10 @@
 4. Claim validity ONLY when `WHAT=VALID_EXHAUSTIVE`, `exit=0`, `proof=yes`, and `queue=0`.
 5. Use `-lncheck final` when checking temporal liveness properties (`<>`, `[]<>`, `~>`).
 6. Use `--tlcrs-priority low` when sharing CPU cores with interactive developer tools.
+7. Read `tlc-rs notice:` lines on `stderr`. They report a long set filter, set map, or quantifier.
+8. Do not treat a notice as an error. A notice does not change the exit code.
+9. Set `TLCRS_EVAL_NOTICE=off` to hide notices. The default delay is `30` seconds.
+10. Read `Stopped inside: <place>.` after an `exit=4` stop. Reduce the constants or the set at that place.
 
 ## Recommended Command Pattern
 
@@ -26,7 +30,7 @@ tlc-rs --tlcrs-history \
 | Exit | Meaning | Proof Valid? |
 | :--- | :--- | :--- |
 | `0` | `VALID_EXHAUSTIVE` (`queue=0`) | Yes (`proof=yes`), verify `dead_count=0`. |
-| `4` | `STOPPED_BY_LIMIT` or `pause`/`stop` | No (`proof=no`), state space incomplete. |
+| `4` | `LIMIT_STOPPED` or `pause`/`stop` | No (`proof=no`), state space incomplete. |
 | `11` | `DEADLOCK_REACHED` | No, terminal state has no enabled action. |
 | `12` | `INVARIANT_VIOLATED` | No, safety invariant evaluated to `FALSE`. |
 | `13` | `TEMPORAL_VIOLATED` | No, liveness cycle (`LASSO_START_STEP`) found. |
