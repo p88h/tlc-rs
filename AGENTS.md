@@ -23,8 +23,13 @@
 ## 3. Repository and CLI Boundaries
 
 1. Do not modify files or branches outside the active workspace repository.
-2. Preserve `100%` classic CLI behavior (`tlc-rs [options] <Spec>`) with zero external crates (`0` dependencies) and `LOC <= 550`.
+2. Preserve `100%` classic CLI behavior (`tlc-rs [options] <Spec>`) with `LOC <= 550`.
 3. Do not include code comments in added or modified Rust source lines.
+4. Keep the core workspace and the `tlc-rs` artifact at zero external crates (`0` dependencies).
+5. Allow external crates only in the separate `jit/` workspace and the `tlc-rs-jit` artifact.
+6. List every `jit/` crate with an exact version in `jit/deny.toml`.
+7. Require owner approval in a Pull Request for each new crate or version change in `jit/deny.toml`.
+8. Do not make any core crate depend on a `jit/` crate.
 
 ## 4. Linux-Inspired Branch and Release Governance
 
