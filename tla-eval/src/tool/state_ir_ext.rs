@@ -7,7 +7,7 @@ use crate::obj::Obj;
 use crate::opcode::*;
 use crate::tool::bitset::{fuse_bool_list, BitSet64};
 use crate::tool::direct_fcn::{detect_direct_fcn, DirectFcn};
-use crate::tool::state_ir::{sym_bit, BoolIr, EvalEnv, QuantIr, ValIr, MAX_REGS};
+use crate::tool::state_ir::{sym_bit, BoolIr, EvalEnv, QuantIr, ValIr};
 use crate::tool::state_ir_compile::Compiler;
 use crate::values::MethodValue;
 
@@ -236,7 +236,7 @@ impl<'a> Compiler<'a> {
         }
         let (op, df) = self.lookup_direct_fcn(args[0])?;
         let arity = df.arity as usize;
-        if self.regs.len() + arity > MAX_REGS {
+        if self.regs.len() + arity > self.reg_limit {
             return None;
         }
         let mut arg_vals = Vec::with_capacity(arity);
@@ -292,7 +292,7 @@ impl<'a> Compiler<'a> {
         let arity = df.arity as usize;
         self.regs.extend_from_slice(&df.formals[..arity]);
         let inner = self.compile_val(df.body, primed, depth + 1);
-        self.regs.truncate(base_len);
+        self.pop_scope(base_len);
         let mut acc = ValIr::Guard(Box::new(fuse_bool_list(true, guards)), Box::new(inner?));
         for (reg, val) in assigned.into_iter().rev() {
             acc = ValIr::Let {
@@ -339,7 +339,7 @@ impl<'a> Compiler<'a> {
             || symbols[0].len() != 1
             || tuple_ors.len() != 1
             || tuple_ors[0]
-            || self.regs.len() >= MAX_REGS
+            || self.regs.len() >= self.reg_limit
         {
             return None;
         }
@@ -347,7 +347,8 @@ impl<'a> Compiler<'a> {
         let reg = self.regs.len() as u8;
         self.regs.push(symbols[0][0]);
         let body = self.compile_bool(appl.operands[0], primed, depth + 1);
-        self.regs.pop();
+        let top = self.regs.len() - 1;
+        self.pop_scope(top);
         Some(BoolIr::SsoEmpty {
             reg,
             bound,
@@ -388,7 +389,7 @@ impl<'a> Compiler<'a> {
         let arity = df.arity as usize;
         self.regs.extend_from_slice(&df.formals[..arity]);
         let inner = self.compile_sso_node(df.body, negate, primed, depth + 1);
-        self.regs.truncate(base_len);
+        self.pop_scope(base_len);
         let mut acc = BoolIr::Guard(Box::new(fuse_bool_list(true, guards)), Box::new(inner?));
         for (reg, val) in assigned.into_iter().rev() {
             acc = BoolIr::Let {

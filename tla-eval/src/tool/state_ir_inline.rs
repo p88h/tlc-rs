@@ -5,7 +5,7 @@ use tla_value::Value;
 
 use crate::context::Context;
 use crate::obj::Obj;
-use crate::tool::state_ir::{sym_bit, BoolIr, EvalEnv, QuantIr, ValIr, MAX_REGS};
+use crate::tool::state_ir::{sym_bit, BoolIr, EvalEnv, QuantIr, ValIr};
 use crate::tool::state_ir_compile::Compiler;
 
 pub(super) fn eval_quant(
@@ -229,19 +229,19 @@ impl<'a> Compiler<'a> {
         primed: bool,
         depth: usize,
     ) -> Option<BoolIr> {
-        if op_defs.is_empty() || self.regs.len() + op_defs.len() > MAX_REGS {
+        if op_defs.is_empty() || self.regs.len() + op_defs.len() > self.reg_limit {
             return None;
         }
         let base_len = self.regs.len();
         let mut bound_regs = Vec::with_capacity(op_defs.len());
         for &op_def in op_defs {
             if self.tool.sema.arity(op_def) != 0 {
-                self.regs.truncate(base_len);
+                self.pop_scope(base_len);
                 return None;
             }
             let d_body = self.tool.sema.op_def(op_def).body;
             let Some(val_ir) = self.compile_any_val(d_body, primed, depth + 1) else {
-                self.regs.truncate(base_len);
+                self.pop_scope(base_len);
                 return None;
             };
             let reg = self.regs.len() as u8;
@@ -249,7 +249,7 @@ impl<'a> Compiler<'a> {
             bound_regs.push((reg, val_ir));
         }
         let inner = self.compile_bool(body, primed, depth + 1);
-        self.regs.truncate(base_len);
+        self.pop_scope(base_len);
         let mut acc = inner?;
         for (reg, val) in bound_regs.into_iter().rev() {
             acc = BoolIr::Let {
@@ -268,19 +268,19 @@ impl<'a> Compiler<'a> {
         primed: bool,
         depth: usize,
     ) -> Option<ValIr> {
-        if op_defs.is_empty() || self.regs.len() + op_defs.len() > MAX_REGS {
+        if op_defs.is_empty() || self.regs.len() + op_defs.len() > self.reg_limit {
             return None;
         }
         let base_len = self.regs.len();
         let mut bound_regs = Vec::with_capacity(op_defs.len());
         for &op_def in op_defs {
             if self.tool.sema.arity(op_def) != 0 {
-                self.regs.truncate(base_len);
+                self.pop_scope(base_len);
                 return None;
             }
             let d_body = self.tool.sema.op_def(op_def).body;
             let Some(val_ir) = self.compile_any_val(d_body, primed, depth + 1) else {
-                self.regs.truncate(base_len);
+                self.pop_scope(base_len);
                 return None;
             };
             let reg = self.regs.len() as u8;
@@ -288,7 +288,7 @@ impl<'a> Compiler<'a> {
             bound_regs.push((reg, val_ir));
         }
         let inner = self.compile_val(body, primed, depth + 1);
-        self.regs.truncate(base_len);
+        self.pop_scope(base_len);
         let mut acc = inner?;
         for (reg, val) in bound_regs.into_iter().rev() {
             acc = ValIr::Let {
@@ -395,7 +395,7 @@ impl<'a> Compiler<'a> {
         if params.len() != args.len()
             || def.body.is_null()
             || params.iter().any(|&p| self.tool.sema.arity(p) != 0)
-            || self.regs.len() + params.len() > MAX_REGS
+            || self.regs.len() + params.len() > self.reg_limit
         {
             return None;
         }
@@ -423,7 +423,7 @@ impl<'a> Compiler<'a> {
             assigned.push((reg, val));
         }
         let inner = self.compile_bool(body, primed, depth + 1);
-        self.regs.truncate(base_len);
+        self.pop_scope(base_len);
         let mut acc = inner?;
         for (reg, val) in assigned.into_iter().rev() {
             acc = BoolIr::Let {
@@ -451,7 +451,7 @@ impl<'a> Compiler<'a> {
             assigned.push((reg, val));
         }
         let inner = self.compile_val(body, primed, depth + 1);
-        self.regs.truncate(base_len);
+        self.pop_scope(base_len);
         let mut acc = inner?;
         for (reg, val) in assigned.into_iter().rev() {
             acc = ValIr::Let {

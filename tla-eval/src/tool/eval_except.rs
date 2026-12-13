@@ -20,7 +20,7 @@ enum Step2 {
 }
 
 #[inline]
-fn fcn_find_index(fcn: &FcnRcd, key: &Value) -> VResult<Option<usize>> {
+pub(super) fn fcn_find_index(fcn: &FcnRcd, key: &Value) -> VResult<Option<usize>> {
     if fcn.intv.is_some() {
         if matches!(key, Value::Int(_)) {
             Ok(fcn.find_interval_index(key))
@@ -33,7 +33,7 @@ fn fcn_find_index(fcn: &FcnRcd, key: &Value) -> VResult<Option<usize>> {
 }
 
 #[inline]
-fn fcn_copy_with(fcn: &FcnRcd, index: usize, rhs: Value) -> Value {
+pub(super) fn fcn_copy_with(fcn: &FcnRcd, index: usize, rhs: Value) -> Value {
     if let Some(intv) = fcn.intv {
         Value::Fcn(Arc::new(FcnRcd::from_interval(
             intv,
@@ -49,7 +49,7 @@ fn fcn_copy_with(fcn: &FcnRcd, index: usize, rhs: Value) -> Value {
 }
 
 #[inline]
-fn rcd_copy_with(rcd: &Record, index: usize, rhs: Value) -> Value {
+pub(super) fn rcd_copy_with(rcd: &Record, index: usize, rhs: Value) -> Value {
     Value::Record(Arc::new(Record::with_shared_names(
         rcd.names_for_copy(),
         rcd.replace_value(index, rhs),

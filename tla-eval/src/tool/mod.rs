@@ -39,6 +39,8 @@ mod state_ir;
 mod state_ir_compile;
 mod state_ir_ext;
 mod state_ir_inline;
+mod state_ir_val;
+mod state_ir_val_compile;
 mod strict_analysis;
 
 use std::collections::{HashMap, HashSet};
