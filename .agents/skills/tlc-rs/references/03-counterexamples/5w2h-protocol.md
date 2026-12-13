@@ -24,3 +24,5 @@ Note: `--tlcrs-sany` reports static symbol lists (`variables`, `constants`, `act
 1. Inspect `WHO` (`dead_actions`) even when `exit=0`; dead actions indicate vacuous specifications.
 2. Replay violations deterministically with the exact `-workers 1 -fp <F> -seed <S>` in `HOW`.
 3. Use `--tlcrs-explain=human` or `--tlcrs-report-html <file>` when presenting errors to developers.
+4. Add `--tlcrs-action-params` to show the actor in each step, for example `Step(p1)`.
+5. Read `WHY=Limit reached inside a <place>.` on `LIMIT_STOPPED`. `HOW` tells you to reduce the constants or the set.

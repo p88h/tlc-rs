@@ -26,7 +26,7 @@ HOW_MUCH=chapters=9,sample_pages=9,deps=0
 | Audit Java TLC 2.19 parity, `.cfg` directives, or TLA+ model-checking benchmarks | [`06-Java-TLC-Parity-And-Model-Checking-Benchmarks-LLM`](./06-Java-TLC-Parity-And-Model-Checking-Benchmarks-LLM) | `./examples/verify-oracle.sh` |
 | Learn or teach TLA+ / PlusCal via 9 step-by-step developer samples | [`07-Guided-Samples-For-Developers-LLM`](./07-Guided-Samples-For-Developers-LLM) | `Sample-01..09-*-LLM` |
 | Plan FuzzTLA parity or fixed performance measurements | [`08-FuzzTLA-Differential-Parity-And-Benchmark-Strategy-LLM`](./08-FuzzTLA-Differential-Parity-And-Benchmark-Strategy-LLM) | `checkers = ["tlc", "generic"]` |
-| Inspect the v0.2.1 component map or blast radius | [`09-Domain-Map-And-Blast-Radius-LLM`](./09-Domain-Map-And-Blast-Radius-LLM) | `09-Domain-Map-And-Blast-Radius.html` |
+| Inspect the v0.3.0 component map or blast radius | [`09-Domain-Map-And-Blast-Radius-LLM`](./09-Domain-Map-And-Blast-Radius-LLM) | `09-Domain-Map-And-Blast-Radius.html` |
 
 ## 3. Mandatory Agent Invariants
 

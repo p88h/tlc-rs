@@ -26,7 +26,7 @@ HELP
   A help request is answered before anything else on the line is read, so it never fails because of the rest of the line.
 
 TOPICS
-  subjects:   verdict, exit-codes, output, trust, limits, history, refused-options, refused-models
+  subjects:   verdict, exit-codes, output, trust, limits, eval-notice, history, refused-options, refused-models
   help by words:   --help-llm (it also takes loose words such as timeout or threads)
   executed:   -config, -deadlock, -fp, -seed, -workers, -maxSetSize, -nowarning, -continue, -terse, -view, -metadir, -cleanup, -depth
   executed, with their own line below:   -aril, -checkpoint, -coverage, -debug, -dfid, -difftrace, -dump, -generateSpecTE, -lncheck, -recover, -simulate, -tool, -userFile
@@ -90,7 +90,7 @@ Codes 0, 1, 10-14, 75-77, 150, 151 and 255 are the ones TLC 2.19 uses; 2, 3 and 
 
 @topic output
 Standard output carries everything TLC writes: the banner, progress, "Error: ..." messages, the counterexample trace, the totals and the last "Finished in ..." line.
-Standard error carries only tlc-rs refusals (exit code 2) and defects or integrity errors (exit code 3).
+Standard error carries only tlc-rs refusals (exit code 2), defects or integrity errors (exit code 3) and the lines that start with "tlc-rs notice:" (topic eval-notice). A notice is not an error and does not change the exit code.
 The first line is "TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)". The second starts with "Running breadth-first search Model-Checking with fp N and seed S with W worker".
 Totals: "<G> states generated, <D> distinct states found, <Q> states left on queue."
 A violation prints "Error: Invariant <Name> is violated." (or the matching message), then "Error: The behavior up to this point is:" and the states "State 1: <Initial predicate>", "State 2: <Action ...>" and so on, each followed by its variables as "/\ name = value".
@@ -117,6 +117,14 @@ An invalid value, a missing value, 0 and anything outside the range are usage er
 When a limit is reached: the program stops the search, writes the line "Error: tlc-rs stopped: the <limit> limit of <value> ... was reached (...)", then the partial totals and the "Finished in" line, never writes the success line, and exits with code 4.
 If the search does not stop within 3 seconds of the limit, the program stops hard: the same Error line, the line "The search did not stop by itself within 3 seconds: stopped without totals.", exit code 4, no totals.
 Without the history the program writes nothing to disk, and the disk limit never stops the run.
+When a limit stops the run inside a long set filter, set map or quantifier, the program also writes the line "Stopped inside: <place>." after the Error line, where <place> names the operation and its position in the module. See topic eval-notice.
+
+@topic eval-notice
+Notice for a long evaluation, on by default. One set filter, set map or quantifier can check billions of candidates on one thread, and the search looks stuck.
+The program samples the evaluation. An evaluation that must check 1e9 candidates or more gets a "large evaluation" notice at once. A smaller one is watched after its first second. Each line on standard error starts with "tlc-rs notice:" and names the operation, the place in the module, the progress, the speed and an estimate of the time left. Only one evaluation reports at a time.
+The first progress notice comes after 30 seconds. Each next notice waits twice as long as the one before. A notice never stops the run, never changes the output on standard output and never changes the exit code.
+TLCRS_EVAL_NOTICE=<seconds> sets the time before the first progress notice. TLCRS_EVAL_NOTICE=0 or TLCRS_EVAL_NOTICE=off turns the notices off. An empty variable counts as unset. Any other value is a usage error (exit code 1, no search).
+To stop such a run, use --tlcrs-max-time. The run then ends with exit code 4 and the line "Stopped inside: <place>.". With --tlcrs-llm, WHAT is LIMIT_STOPPED, WHY says "Limit reached inside a <place>." and HOW tells you to reduce the constants or the set.
 
 @topic history
 Optional history of runs, off by default. With --tlcrs-history (or TLCRS_HISTORY=1) each run is saved in a managed folder, tied to a hash of the job, so runs can be listed and cleaned by hash.
@@ -311,7 +319,7 @@ Accepted, no effect. A non-negative number. A value above 1 makes the program wr
 @topic --tlcrs-max-time
 --tlcrs-max-time <duration>   (or --tlcrs-max-time=<duration>, or TLCRS_MAX_TIME)
 Limit, off by default. Wall-clock time since the program starts, as 90, 90s, 10m, 2h or 1d (1 second to 365 days).
-When reached: exit code 4, the line "Error: tlc-rs stopped: the time limit of <N> seconds was reached (<M> seconds elapsed).", partial totals, never the success line. See topic limits.
+When reached: exit code 4, the line "Error: tlc-rs stopped: the time limit of <N> seconds was reached (<M> seconds elapsed).", partial totals, never the success line. When the run stops inside a long set evaluation, the line "Stopped inside: <place>." follows. See topics limits and eval-notice.
 
 @topic --tlcrs-max-output
 --tlcrs-max-output <size>   (or --tlcrs-max-output=<size>, or TLCRS_MAX_OUTPUT)
@@ -444,6 +452,7 @@ Defaults to all when no host argument is given. Exit code 0.
 @alias TLCRS_DUMP_MERMAID --tlcrs-dump-mermaid
 @alias TLCRS_DUMP_MERMAID_MAX --tlcrs-dump-mermaid-max
 @alias TLCRS_ACTION_PARAMS --tlcrs-action-params
+@alias TLCRS_EVAL_NOTICE eval-notice
 @alias TLCRS_TRANSLATE --tlcrs-translate
 
 # Synonyms (card CD-TLARS-028): words that lead to a topic by the loose match of --help-llm.

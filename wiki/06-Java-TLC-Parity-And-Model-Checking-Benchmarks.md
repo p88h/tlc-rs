@@ -91,6 +91,32 @@ All rows below measure `tlc-rs` against Java TLC 2.19 (`tla2tools.jar v1.7.4`) c
 | `MCFlashWithMutexLive` (`12` temporal branches, M2 Max) | `30,196 / 8,096` | `0 / 0` | `BYTE-EXACT` | `0.470s` | `6.020s` | **`12.81x` faster** (`9.8x` less RAM) |
 | `MCFlashWithMutexLive` (`12` branches, Raspberry Pi 4) | `30,196 / 8,096` | `0 / 0` | `BYTE-EXACT` | `6.920s` | `49.798s` | **`7.20x` faster** (`10.8x` less CPU) |
 
+### 3.3 Examples Slow-17 Decisive Models (`v0.3.0`, Apple M5)
+
+These runs use `-workers 4`, one host, one session, and one run per model.
+The `jar` columns use `tla2tools.jar v1.7.4` and `v1.8.0` on the same `.tla` and `.cfg` files.
+All `17` Slow-17 models match `jar v1.7.4` on `gen`, `dist`, and exit code.
+
+| Model (`tlaplus/Examples`) | States (`gen` / `dist`) | `tlc-rs v0.3.0` | `jar v1.7.4` | `jar v1.8.0` | Speedup vs `v1.7.4` | Peak RSS (`tlc-rs` / `jar v1.7.4`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `ElevatorSafetyMedium` | `120,792,180 / 17,997,111` | `98.64 s` | `105.00 s` | `104.19 s` | **`1.06x`** | `998` / `4,239 MiB` |
+| `MCKVSSafetyMedium` | `365,609,473 / 17,220,672` | `99.05 s` | `141.12 s` | `156.63 s` | **`1.42x`** | `1,045` / `4,028 MiB` |
+| `ElevatorSafetyLarge` | `545,537,067 / 59,007,145` | `298.00 s` | `332.24 s` | `332.84 s` | **`1.11x`** | `3,894` / `5,682 MiB` |
+
+### 3.4 Change Since the Previous `next` Build (`2825af0`)
+
+Both builds ran in one session on the same host with `-workers 4`.
+
+| Model | Previous `next` (`2825af0`) | `v0.3.0` | Wall-time change |
+| :--- | :---: | :---: | :---: |
+| `MCKVSSafetySmall` | `17.64 s` | `16.36 s` | **`-7.3%`** |
+| `MCCheckpointCoordination` | `27.21 s` | `25.21 s` | **`-7.4%`** |
+| `cf1s_folklore` | `15.08 s` | `14.74 s` | **`-2.3%`** |
+| `SlushMedium` | `27.88 s` | `25.83 s` | **`-7.4%`** |
+| `DijkstraMutex` `MC.cfg` (`Safety-4-processors`) | `48.16 s` | `46.70 s` | **`-3.0%`** |
+| `PaxosCommit` | `13.00 s` | `12.28 s` | **`-5.5%`** |
+| `ElevatorSafetyLarge` | `347.64 s` | `297.85 s` | **`-14.3%`** |
+
 ---
 
 ## 4. Reproduce the Java TLC 2.19 Differential Verification Locally

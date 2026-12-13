@@ -111,6 +111,16 @@ Todos los benchmarks comparan `tlc-rs` directamente frente a la referencia fijad
 | **`SapPricingBr27UfStCnae`** (`27x27` estados de Brasil, `3` CNAEs, `ICMS-ST`, `14` inv, `4`W) | `8,964,432 / 6,186,240` | **`22.00 s`** (`848 MiB`) | `48.79 s` (`3,721 MiB`) | **`2.22x` más rápido** · **`4.39x` menos RAM** |
 | **`WideFrontierProf`** (`10` invariantes + `2` props. de acción + `SYMMETRY`, `4`W) | `62,180,033 / 8,476,800` | **`30.22 s`** (`503 MiB`) | `90.97 s` (`3,234 MiB`) | **`3.01x` más rápido** · **`6.43x` menos RAM** |
 
+### Modelos decisivos Slow-17 (`v0.3.0`, Apple M5, `4` workers, una ejecución por modelo)
+
+Los `17` modelos Slow-17 de `tlaplus/Examples` coinciden con `jar v1.7.4` en `gen`, `dist` y código de salida. La tabla lista los tres modelos decisivos.
+
+| Modelo | Estados (`gen` / `dist`) | `tlc-rs v0.3.0` | `jar v1.7.4` | `jar v1.8.0` | RSS máximo (`tlc-rs` / `jar v1.7.4`) |
+|---|---:|---:|---:|---:|---:|
+| `ElevatorSafetyMedium` | `120,792,180 / 17,997,111` | **`98.64 s`** | `105.00 s` | `104.19 s` | `998 / 4,239 MiB` |
+| `MCKVSSafetyMedium` | `365,609,473 / 17,220,672` | **`99.05 s`** | `141.12 s` | `156.63 s` | `1,045 / 4,028 MiB` |
+| `ElevatorSafetyLarge` | `545,537,067 / 59,007,145` | **`298.00 s`** | `332.24 s` | `332.84 s` | `3,894 / 5,682 MiB` |
+
 ### Impacto en infraestructura Cloud y CI (Auditoría Xeon `x86_64` de `2` vCPU)
 
 | Métrica de infraestructura | `tlc-rs` vs `tla2tools.jar` (`v1.7.4`) | Impacto operativo y de costos |
@@ -132,7 +142,7 @@ Todos los benchmarks comparan `tlc-rs` directamente frente a la referencia fijad
 | **Representación de valores** | Objetos polimórficos `Value` de Java alojados en el heap | **`enum Value` de `16 B`** (nicho `Option<Value>` de `16 B`); `Bool`, `Int`, `Str(Tok)`, `Interval` y `ModelValue` (`8 B`) usan `0 B` de heap | [`ARCHITECTURE.md`](obsidian-vault/01-Architecture/ARCHITECTURE.md) |
 | **Evaluador de ruta crítica e IR** | Nodos `ActionItemList`, `ContextEnumerator` y `ValueExcept` en el heap | Bitmask `u64` posicional `assigned_mask`, caché DAG `LET` con doble máscara `u64`, `BitSet64`, *inlining* de operadores `StateIr` y `compiled::Ir`, `NextActs<'a>` en pila (`40 B`), `EXCEPT` de 1/2 niveles | [`ARCHITECTURE.md`](obsidian-vault/01-Architecture/ARCHITECTURE.md) |
 | **BFS multinúcleo y almacenamiento** | `FPSet` y colas compartidas bajo bloqueos de JVM y GC | **`1,024` shards sin bloqueos `AtomicFpShard`** (`fp >> 54`), `SlabQueue` binaria de `256 MiB` con volcado a disco, `PagedTraceLog` (`14 B`/registro), copias `Tool`/`Action` descompartidas por worker | [`CPU-SCALING-CAMPAIGN.md`](obsidian-vault/03-Performance/CPU-SCALING-CAMPAIGN.md) |
-| **Experiencia para agentes y desarrolladores** | Registros de texto no estructurados en consola | Opciones `--tlcrs-llm` (`5W2H` + `STEP_DELTA`), `--tlcrs-trace-json` (`tlcrs.trace.v1`), `--tlcrs-mermaid`, `--tlcrs-explain`, `--tlcrs-report-html`, `--tlcrs-runs` y `--tlcrs-mcp` | [`04-Quick-Guide.md`](wiki/04-Quick-Guide.md) |
+| **Experiencia para agentes y desarrolladores** | Registros de texto no estructurados en consola | Opciones `--tlcrs-llm` (`5W2H` + `STEP_DELTA`), `--tlcrs-trace-json` (`tlcrs.trace.v1`), `--tlcrs-mermaid`, `--tlcrs-action-params`, `--tlcrs-explain`, `--tlcrs-report-html`, `--tlcrs-runs` y `--tlcrs-mcp` | [`04-Quick-Guide.md`](wiki/04-Quick-Guide.md) |
 
 ### Paridad diferencial frente a Java TLC 2.19 (`12 / 12` Rulers + `22 / 22` perfiles demostrativos en verde)
 

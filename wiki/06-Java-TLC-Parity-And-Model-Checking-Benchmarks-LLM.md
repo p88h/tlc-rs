@@ -62,3 +62,15 @@ HOW_MUCH=tla_case_states=10800,tla_case_vars=37,tla_case_invariants=12,tla_case_
 2. Include `-coverage 1` on safety runs and verify `dead_count=0` before claiming exhaustive coverage.
 3. Run `./examples/verify-oracle.sh` whenever modifying `examples/` or core evaluator/checker crates.
 4. Do not claim Java TLC 2.19 equivalence unless exit code, state totals, and normalized stdout match `tla2tools.jar`.
+
+## 6. Slow-17 Decisive-Model Benchmark (`v0.3.0`, Apple M5, `-workers 4`, one run)
+
+| Model | `gen` / `dist` | `tlc-rs` | `jar v1.7.4` | `jar v1.8.0` | RSS `tlc-rs` / `jar v1.7.4` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `ElevatorSafetyMedium` | `120792180 / 17997111` | `98.64 s` | `105.00 s` | `104.19 s` | `998 / 4239 MiB` |
+| `MCKVSSafetyMedium` | `365609473 / 17220672` | `99.05 s` | `141.12 s` | `156.63 s` | `1045 / 4028 MiB` |
+| `ElevatorSafetyLarge` | `545537067 / 59007145` | `298.00 s` | `332.24 s` | `332.84 s` | `3894 / 5682 MiB` |
+
+1. Parity on all `17` Slow-17 models: `gen`, `dist`, and exit code equal to `jar v1.7.4`.
+2. Compare against previous `next` (`2825af0`): `ElevatorSafetyLarge` runs in `297.85 s` instead of `347.64 s`.
+3. Scope: one host, one session, one run per model. Do not extrapolate to other hosts.
