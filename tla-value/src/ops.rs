@@ -109,6 +109,34 @@ impl Value {
     fn is_subset_eq_unguarded(&self, other: &Value) -> VResult<Option<bool>> {
         match self {
             Value::Null => crate::value::npe(),
+            Value::Set(a) => {
+                let a_elems = a.normalized_elems()?;
+                if let Value::Set(b) = other {
+                    if b.is_normalized() {
+                        let b_elems = b.normalized_elems()?;
+                        return crate::source::guard(other, || {
+                            for elem in a_elems {
+                                if matches!(elem, Value::Null) {
+                                    break;
+                                }
+                                if !crate::set_enum::search_final(b_elems, elem, true)? {
+                                    return Ok(Some(false));
+                                }
+                            }
+                            Ok(Some(true))
+                        });
+                    }
+                }
+                for elem in a_elems {
+                    if matches!(elem, Value::Null) {
+                        break;
+                    }
+                    if !other.member(elem)? {
+                        return Ok(Some(false));
+                    }
+                }
+                return Ok(Some(true));
+            }
             Value::Interval(interval) => {
                 if let Value::Interval(wider) = other {
                     if wider.low <= interval.low && wider.high >= interval.high {

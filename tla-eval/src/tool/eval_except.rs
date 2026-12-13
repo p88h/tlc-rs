@@ -133,9 +133,16 @@ impl ToolInner {
                 if let Some(borrowed) = self.eval_borrowed(args[0], c, s0, s1, control)? {
                     match borrowed {
                         Value::Fcn(fcn) => {
-                            let k = self.eval_except_key(cmpts[0], c, s0, s1, control)?;
+                            let k_owned;
+                            let k = match self.eval_borrowed(cmpts[0], c, s0, s1, control)? {
+                                Some(v) => v,
+                                None => {
+                                    k_owned = self.eval_except_key(cmpts[0], c, s0, s1, control)?;
+                                    &k_owned
+                                }
+                            };
                             if fcn.intv.is_none() || matches!(k, Value::Int(_)) {
-                                match fcn_find_index(fcn, &k)? {
+                                match fcn_find_index(fcn, k)? {
                                     Some(i)
                                         if !fcn
                                             .with_value(i, |v| Ok(matches!(v, Value::Null)))? =>
@@ -157,8 +164,15 @@ impl ToolInner {
                             }
                         }
                         Value::Record(rcd) => {
-                            let k = self.eval_except_key(cmpts[0], c, s0, s1, control)?;
-                            if let Value::Str(tok) = k {
+                            let k_owned;
+                            let k = match self.eval_borrowed(cmpts[0], c, s0, s1, control)? {
+                                Some(v) => v,
+                                None => {
+                                    k_owned = self.eval_except_key(cmpts[0], c, s0, s1, control)?;
+                                    &k_owned
+                                }
+                            };
+                            if let Value::Str(tok) = *k {
                                 match rcd.find_field_index(tok) {
                                     Some(i)
                                         if !rcd
@@ -185,10 +199,24 @@ impl ToolInner {
                 }
             } else if cmpts.len() == 2 {
                 if let Some(Value::Fcn(fcn)) = self.eval_borrowed(args[0], c, s0, s1, control)? {
-                    let k1 = self.eval_except_key(cmpts[0], c, s0, s1, control)?;
+                    let k1_owned;
+                    let k1 = match self.eval_borrowed(cmpts[0], c, s0, s1, control)? {
+                        Some(v) => v,
+                        None => {
+                            k1_owned = self.eval_except_key(cmpts[0], c, s0, s1, control)?;
+                            &k1_owned
+                        }
+                    };
                     if fcn.intv.is_none() || matches!(k1, Value::Int(_)) {
-                        let k2 = self.eval_except_key(cmpts[1], c, s0, s1, control)?;
-                        let Some(i) = fcn_find_index(fcn, &k1)? else {
+                        let k2_owned;
+                        let k2 = match self.eval_borrowed(cmpts[1], c, s0, s1, control)? {
+                            Some(v) => v,
+                            None => {
+                                k2_owned = self.eval_except_key(cmpts[1], c, s0, s1, control)?;
+                                &k2_owned
+                            }
+                        };
+                        let Some(i) = fcn_find_index(fcn, k1)? else {
                             tla_msg::sink::print_warning(
                                 ec::TLC_EXCEPT_APPLIED_TO_UNKNOWN_FIELD,
                                 &[self.node_text(args[0])],
@@ -199,7 +227,7 @@ impl ToolInner {
                             Value::Fcn(inner_fcn)
                                 if inner_fcn.intv.is_none() || matches!(k2, Value::Int(_)) =>
                             {
-                                let Some(j) = fcn_find_index(inner_fcn, &k2)? else {
+                                let Some(j) = fcn_find_index(inner_fcn, k2)? else {
                                     return Ok(Step2::UnknownField);
                                 };
                                 if inner_fcn.with_value(j, |v| Ok(matches!(v, Value::Null)))? {
@@ -212,7 +240,7 @@ impl ToolInner {
                                 Ok(Step2::Done(fcn_copy_with(fcn, i, new_inner)))
                             }
                             Value::Record(inner_rcd) => {
-                                let Value::Str(tok) = k2 else {
+                                let Value::Str(tok) = *k2 else {
                                     return Ok(Step2::Fallback);
                                 };
                                 let Some(j) = inner_rcd.find_field_index(tok) else {
@@ -240,7 +268,7 @@ impl ToolInner {
                             }
                             Step2::Fallback => {
                                 let mut result = Value::Fcn(Arc::clone(fcn));
-                                let lhs = vec![k1, k2];
+                                let lhs = vec![k1.clone(), k2.clone()];
                                 match result.select(&lhs)? {
                                     None => tla_msg::sink::print_warning(
                                         ec::TLC_EXCEPT_APPLIED_TO_UNKNOWN_FIELD,

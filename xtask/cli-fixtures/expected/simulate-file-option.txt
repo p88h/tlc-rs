@@ -1,0 +1,11 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running Random Simulation with seed 1 with 1 worker on <CORES> cores with <HEAP>MB heap and <OFFHEAP>MB offheap memory [pid: <PID>] (<ENV>).
+Parsing file <SPECDIR>/Ok.tla
+Parsing file <STDLIB>/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Ok
+Starting... (<DATETIME>)
+Computed 1 initial states...
+Progress: 7 states checked.
+Finished in <DURATION> at (<DATETIME>)
+status exit:0

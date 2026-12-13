@@ -52,6 +52,7 @@ Teams find race conditions, deadlocks, livelocks, and business-rule bugs before 
 | **Chapter 6** | [`06-Java-TLC-Parity-And-Model-Checking-Benchmarks`](./06-Java-TLC-Parity-And-Model-Checking-Benchmarks) | [`06-Java-TLC-Parity-And-Model-Checking-Benchmarks-LLM`](./06-Java-TLC-Parity-And-Model-Checking-Benchmarks-LLM) | Inspect Java TLC 2.19 (`tla2tools.jar`) reference parity, `.cfg` directives, and TLA+ model-checking benchmarks (`tlc-rs` vs Java TLC). |
 | **Chapter 7** | [`07-Guided-Samples-For-Developers`](./07-Guided-Samples-For-Developers) | [`07-Guided-Samples-For-Developers-LLM`](./07-Guided-Samples-For-Developers-LLM) | Learn TLA+ and PlusCal without math background across nine dedicated per-sample code decompositions (`Sample-01` to `Sample-09`). |
 | **Chapter 8** | [`08-FuzzTLA-Differential-Parity-And-Benchmark-Strategy`](./08-FuzzTLA-Differential-Parity-And-Benchmark-Strategy) | [`08-FuzzTLA-Differential-Parity-And-Benchmark-Strategy-LLM`](./08-FuzzTLA-Differential-Parity-And-Benchmark-Strategy-LLM) | Differential FuzzTLA parity, generic checker integration, and fixed performance measurement contracts. |
+| **Chapter 9** | [`09-Domain-Map-And-Blast-Radius`](./09-Domain-Map-And-Blast-Radius) | [`09-Domain-Map-And-Blast-Radius-LLM`](./09-Domain-Map-And-Blast-Radius-LLM) | Interactive `v0.2.1` component map, Cargo dependencies, and blast-radius analysis. |
 
 ---
 
@@ -65,3 +66,4 @@ Teams find race conditions, deadlocks, livelocks, and business-rule bugs before 
 6. Open [`06-Java-TLC-Parity-And-Model-Checking-Benchmarks`](./06-Java-TLC-Parity-And-Model-Checking-Benchmarks) to audit Java TLC 2.19 parity and TLA+ model-checking benchmarks.
 7. Open [`07-Guided-Samples-For-Developers`](./07-Guided-Samples-For-Developers) if you are a developer learning TLA+ through step-by-step code samples.
 8. Open [`08-FuzzTLA-Differential-Parity-And-Benchmark-Strategy`](./08-FuzzTLA-Differential-Parity-And-Benchmark-Strategy) to plan differential hardening and fixed performance measurements.
+9. Open [`09-Domain-Map-And-Blast-Radius`](./09-Domain-Map-And-Blast-Radius) to inspect the `v0.2.1` component map and blast radius.

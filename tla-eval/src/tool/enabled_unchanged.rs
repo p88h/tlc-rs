@@ -1,6 +1,7 @@
 use tla_msg::ec;
 use tla_sema::graph::{Data, Nid};
-use tla_value::error::{fail, VResult};
+use tla_value::error::{fail, fail_params, VResult};
+use tla_value::Value;
 
 use crate::action::item_kind;
 use crate::context::Context;
@@ -9,9 +10,242 @@ use crate::opcode::*;
 use crate::state::{State, StateFun};
 use crate::tool::enabled::EnabledActs;
 use crate::tool::ToolInner;
-use crate::values::LazyValue;
+use crate::values::{FcnLambdaValue, LazyValue};
 
 impl ToolInner {
+    pub(super) fn enabled_let(
+        &self,
+        pred: Nid,
+        acts: EnabledActs<'_>,
+        c: &Context,
+        s0: &State,
+        s1: &StateFun,
+    ) -> VResult<Option<StateFun>> {
+        let Data::LetIn(let_in) = &self.sema.node(pred).data else {
+            unreachable!("LetInNode")
+        };
+        if !crate::callstack::recording_threads() && !crate::coverage::enabled() {
+            if let Some(info) = self.info(pred) {
+                if let Some(plan) = info.let_plan {
+                    if plan.all_zero_arg_pure {
+                        let s1_state = State::Fun(s1.clone());
+                        let mut c1 = c.clone();
+                        if plan.prefix_len > 0 {
+                            if info.let_strict_mask != 0 {
+                                self.bind_let_mask(
+                                    &let_in.op_defs,
+                                    info.let_strict_mask,
+                                    info.let_strict_mask,
+                                    0,
+                                    &mut c1,
+                                    s0,
+                                    Some(&s1_state),
+                                    eval_control::ENABLED,
+                                )?;
+                            }
+                            let body_args = &self.sema.op_appl(let_in.body).operands;
+                            let prefix = plan.prefix_len as usize;
+                            let rem_mask = info.let_pure_mask & !info.let_strict_mask;
+                            for &guard_node in body_args.iter().take(prefix) {
+                                let bval = self.eval_bool_fast(
+                                    guard_node,
+                                    &c1,
+                                    s0,
+                                    Some(&s1_state),
+                                    eval_control::ENABLED,
+                                )?;
+                                match bval {
+                                    Value::Bool(true) => {}
+                                    Value::Bool(false) => return Ok(None),
+                                    _ => {
+                                        return fail_params(
+                                            ec::TLC_EXPECTED_EXPRESSION_IN_COMPUTING,
+                                            &[
+                                                "ENABLED".to_string(),
+                                                "boolean".to_string(),
+                                                bval.text()?,
+                                                self.node_text(guard_node),
+                                            ],
+                                        );
+                                    }
+                                }
+                            }
+                            if prefix == body_args.len() {
+                                return self.enabled_acts(acts, s0, s1);
+                            }
+                            if rem_mask != 0 {
+                                self.bind_let_mask(
+                                    &let_in.op_defs,
+                                    rem_mask,
+                                    plan.post_strict_mask,
+                                    plan.skip_lazy_mask,
+                                    &mut c1,
+                                    s0,
+                                    Some(&s1_state),
+                                    eval_control::ENABLED,
+                                )?;
+                            }
+                            if prefix + 1 == body_args.len() {
+                                return self.enabled_node(body_args[prefix], acts, &c1, s0, s1);
+                            }
+                            let acts1 = EnabledActs::Slice {
+                                preds: &body_args[prefix + 1..],
+                                con: &c1,
+                                kind: 1,
+                                next: &acts,
+                            };
+                            return self.enabled_node(body_args[prefix], acts1, &c1, s0, s1);
+                        }
+                        self.bind_let_mask(
+                            &let_in.op_defs,
+                            info.let_pure_mask,
+                            info.let_strict_mask,
+                            plan.skip_lazy_mask,
+                            &mut c1,
+                            s0,
+                            Some(&s1_state),
+                            eval_control::ENABLED,
+                        )?;
+                        return self.enabled_node(let_in.body, acts, &c1, s0, s1);
+                    }
+                }
+            }
+        }
+        let mut c1 = c.clone();
+        for op_def in &let_in.op_defs {
+            if self.sema.arity(*op_def) == 0 {
+                let body = self.sema.op_def(*op_def).body;
+                let rhs = LazyValue::new(&self.handle(), body, c1.clone(), true);
+                c1 = c1.cons(*op_def, Obj::Value(rhs));
+            }
+        }
+        self.enabled_node(let_in.body, acts, &c1, s0, s1)
+    }
+
+    pub(super) fn enabled_be(
+        &self,
+        pred: Nid,
+        body: Nid,
+        acts: EnabledActs<'_>,
+        c: &Context,
+        s0: &State,
+        s1: &StateFun,
+    ) -> VResult<Option<StateFun>> {
+        let s1_state = State::Fun(s1.clone());
+        if let Some(plan) =
+            self.prepare_range_plan(pred, c, s0, Some(&s1_state), eval_control::ENABLED)?
+        {
+            let mut found = None;
+            plan.for_each(c, |c1| {
+                if let Some(s2) = self.enabled_node(body, acts, c1, s0, s1)? {
+                    found = Some(s2);
+                    return Ok(true);
+                }
+                Ok(false)
+            })?;
+            return Ok(found);
+        }
+        let mut contexts = self.contexts(pred, c, s0, Some(&s1_state), eval_control::ENABLED)?;
+        while let Some(c1) = contexts.next_context()? {
+            if let Some(s2) = self.enabled_node(body, acts, &c1, s0, s1)? {
+                return Ok(Some(s2));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn enabled_fa(
+        &self,
+        pred: Nid,
+        args: &[Nid],
+        acts: EnabledActs<'_>,
+        c: &Context,
+        s0: &State,
+        s1: &StateFun,
+    ) -> VResult<Option<StateFun>> {
+        let s1_state = State::Fun(s1.clone());
+        if let Some((body, c1)) =
+            self.try_direct_fcn_context(args, c, s0, Some(&s1_state), eval_control::ENABLED)?
+        {
+            return self.enabled_node(body, acts, &c1, s0, s1);
+        }
+        let mut fval = self.eval(
+            args[0],
+            c,
+            s0,
+            Some(&s1_state),
+            eval_control::set_keep_lazy(eval_control::ENABLED),
+        )?;
+        if let Some(fcn) = FcnLambdaValue::of(&fval) {
+            match fcn.cached_rcd() {
+                None => {
+                    let c1 = self.get_fcn_context(
+                        fcn,
+                        &fval,
+                        args,
+                        c,
+                        s0,
+                        Some(&s1_state),
+                        eval_control::ENABLED,
+                    )?;
+                    return self.enabled_node(fcn.body, acts, &c1, s0, s1);
+                }
+                Some(rcd) => fval = rcd,
+            }
+        }
+        if fval.is_applicable() {
+            let arg_val = self.eval(args[1], c, s0, Some(&s1_state), eval_control::ENABLED)?;
+            let bval = fval.apply_with(&arg_val, eval_control::ENABLED)?;
+            let Value::Bool(flag) = bval else {
+                return fail_params(
+                    ec::TLC_EXPECTED_EXPRESSION_IN_COMPUTING2,
+                    &[
+                        "ENABLED".to_string(),
+                        "boolean".to_string(),
+                        self.node_text(pred),
+                    ],
+                );
+            };
+            if !flag {
+                return Ok(None);
+            }
+        } else {
+            return fail(format!(
+                "In computing ENABLED, a non-function ({}) was applied as a function.\n{}",
+                fval.kind_string(),
+                self.node_text(pred)
+            ));
+        }
+        self.enabled_acts(acts, s0, s1)
+    }
+
+    pub(super) fn enabled_bool_fallback(
+        &self,
+        pred: Nid,
+        acts: EnabledActs<'_>,
+        c: &Context,
+        s0: &State,
+        s1: &StateFun,
+    ) -> VResult<Option<StateFun>> {
+        let s1_state = State::Fun(s1.clone());
+        let bval = self.eval_bool_fast(pred, c, s0, Some(&s1_state), eval_control::ENABLED)?;
+        let Value::Bool(flag) = bval else {
+            return fail_params(
+                ec::TLC_EXPECTED_EXPRESSION_IN_COMPUTING,
+                &[
+                    "ENABLED".to_string(),
+                    "boolean".to_string(),
+                    bval.text()?,
+                    self.node_text(pred),
+                ],
+            );
+        };
+        if flag {
+            return self.enabled_acts(acts, s0, s1);
+        }
+        Ok(None)
+    }
+
     pub(super) fn enabled_eq(
         &self,
         pred: Nid,
@@ -22,9 +256,16 @@ impl ToolInner {
         s1: &StateFun,
     ) -> VResult<Option<StateFun>> {
         let s1_state = State::Fun(s1.clone());
-        match self.get_primed_var(args[0], c, true) {
+        let var = self
+            .info(args[0])
+            .and_then(|info| info.primed_var_slot)
+            .filter(|(v, _)| !c.may_bind(*v))
+            .map(|(v, _)| v)
+            .or_else(|| self.get_primed_var(args[0], c, true));
+        match var {
             None => {
-                let bval = self.eval(pred, c, s0, Some(&s1_state), eval_control::ENABLED)?;
+                let bval =
+                    self.eval_bool_fast(pred, c, s0, Some(&s1_state), eval_control::ENABLED)?;
                 if !Self::bool_cast(&bval) {
                     return Ok(None);
                 }
@@ -59,9 +300,16 @@ impl ToolInner {
         s1: &StateFun,
     ) -> VResult<Option<StateFun>> {
         let s1_state = State::Fun(s1.clone());
-        match self.get_primed_var(args[0], c, true) {
+        let var = self
+            .info(args[0])
+            .and_then(|info| info.primed_var_slot)
+            .filter(|(v, _)| !c.may_bind(*v))
+            .map(|(v, _)| v)
+            .or_else(|| self.get_primed_var(args[0], c, true));
+        match var {
             None => {
-                let bval = self.eval(pred, c, s0, Some(&s1_state), eval_control::ENABLED)?;
+                let bval =
+                    self.eval_bool_fast(pred, c, s0, Some(&s1_state), eval_control::ENABLED)?;
                 if !Self::bool_cast(&bval) {
                     return Ok(None);
                 }
@@ -107,6 +355,9 @@ impl ToolInner {
         s1: &StateFun,
     ) -> VResult<Option<StateFun>> {
         crate::callstack::guard()?;
+        if !crate::callstack::recording_threads() {
+            return self.enabled_unchanged_impl(expr, acts, c, s0, s1);
+        }
         let _frame = crate::callstack::enter(expr);
         let result = self.enabled_unchanged_impl(expr, acts, c, s0, s1);
         if let Err(error) = &result {

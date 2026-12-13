@@ -3,12 +3,23 @@
 //! Derivado de `tlc2/tool/Action.java e tlc2/tool/impl/ActionItemList.java` do TLA+ Tools, tag v1.7.4 (commit 5a47802b). Licença MIT do original: veja
 //! NOTICE.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tla_intern::Tok;
 use tla_sema::graph::Nid;
 
 use crate::context::Context;
+
+static SHOW_PARAMS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_show_params(on: bool) {
+    SHOW_PARAMS.store(on, Ordering::Relaxed);
+}
+
+pub fn show_params() -> bool {
+    SHOW_PARAMS.load(Ordering::Relaxed)
+}
 
 /// `Action`: `pred` e `con` são o predicado e o contexto; `name` é o nome da definição de onde a
 /// ação veio (ou `UnnamedAction`); `op_def` a própria definição, se há.

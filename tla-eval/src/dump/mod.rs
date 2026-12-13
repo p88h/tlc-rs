@@ -7,7 +7,7 @@
 
 mod walk;
 
-pub use walk::action_location;
+pub use walk::{action_location, trace_location};
 
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};

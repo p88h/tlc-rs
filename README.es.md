@@ -85,7 +85,7 @@ curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/ins
 O descargue un paquete de lanzamiento y verifique `SHA256SUMS.txt` manualmente desde [**GitHub Releases**](https://github.com/samuraisatoshi/tlc-rs/releases/latest) (consulte [`wiki/01-Install-tlc-rs.md`](wiki/01-Install-tlc-rs.md)):
 
 ```sh
-TAG="v0.2.1"
+TAG="v0.3.0"
 TARGET="x86_64-unknown-linux-gnu"   # o aarch64-apple-darwin, x86_64-apple-darwin, aarch64-unknown-linux-gnu
 curl -fsSLO "https://github.com/samuraisatoshi/tlc-rs/releases/download/${TAG}/tlc-rs-${TAG}-${TARGET}.tar.gz"
 curl -fsSLO "https://github.com/samuraisatoshi/tlc-rs/releases/download/${TAG}/SHA256SUMS.txt"

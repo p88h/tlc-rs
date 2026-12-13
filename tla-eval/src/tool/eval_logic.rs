@@ -172,61 +172,39 @@ impl ToolInner {
                 Ok(Value::Bool(!arg1.equals(&arg2)?))
             }
             OPCODE_SUBSETEQ => {
-                let arg1 = self.eval(args[0], c, s0, s1, control)?;
-                let arg2 = self.eval(args[1], c, s0, s1, control)?;
+                let arg1_owned;
+                let arg1 = match self.eval_borrowed(args[0], c, s0, s1, control)? {
+                    Some(v) => v,
+                    None => {
+                        arg1_owned = self.eval(args[0], c, s0, s1, control)?;
+                        &arg1_owned
+                    }
+                };
+                let arg2_owned;
+                let arg2 = match self.eval_borrowed(args[1], c, s0, s1, control)? {
+                    Some(v) => v,
+                    None => {
+                        arg2_owned = self.eval(args[1], c, s0, s1, control)?;
+                        &arg2_owned
+                    }
+                };
                 if !arg1.is_enumerable() {
                     return fail(format!(
                         "Attempted to evaluate an expression of form S \\subseteq T, but S was not enumerable.\n{}",
                         self.node_text(expr)
                     ));
                 }
-                match arg1.is_subset_eq(&arg2)? {
+                match arg1.is_subset_eq(arg2)? {
                     Some(flag) => Ok(Value::Bool(flag)),
                     None => panic!("ClassCastException: o valor não é enumerável"),
                 }
             }
-            OPCODE_IN => {
-                if let Some(res) = self.try_eval_in_bitset(args[0], args[1], c, s0, s1, control)? {
-                    return Ok(Value::Bool(res));
-                }
-                if let Some(res) = self.try_eval_in_set_of_fcns(args[0], args[1], c, s0, s1, control)? {
-                    return Ok(Value::Bool(res));
-                }
-                if let Some(arg1) = self.eval_borrowed(args[0], c, s0, s1, control)? {
-                    if let Some(arg2) = self.eval_borrowed(args[1], c, s0, s1, control)? {
-                        return Ok(Value::Bool(arg2.member(arg1)?));
-                    }
-                    let arg2 = self.eval(args[1], c, s0, s1, control)?;
-                    return Ok(Value::Bool(arg2.member(arg1)?));
-                }
-                let arg1 = self.eval(args[0], c, s0, s1, control)?;
-                if let Some(arg2) = self.eval_borrowed(args[1], c, s0, s1, control)? {
-                    return Ok(Value::Bool(arg2.member(&arg1)?));
-                }
-                let arg2 = self.eval(args[1], c, s0, s1, control)?;
-                Ok(Value::Bool(arg2.member(&arg1)?))
-            }
-            OPCODE_NOTIN => {
-                if let Some(res) = self.try_eval_in_bitset(args[0], args[1], c, s0, s1, control)? {
-                    return Ok(Value::Bool(!res));
-                }
-                if let Some(res) = self.try_eval_in_set_of_fcns(args[0], args[1], c, s0, s1, control)? {
-                    return Ok(Value::Bool(!res));
-                }
-                if let Some(arg1) = self.eval_borrowed(args[0], c, s0, s1, control)? {
-                    if let Some(arg2) = self.eval_borrowed(args[1], c, s0, s1, control)? {
-                        return Ok(Value::Bool(!arg2.member(arg1)?));
-                    }
-                    let arg2 = self.eval(args[1], c, s0, s1, control)?;
-                    return Ok(Value::Bool(!arg2.member(arg1)?));
-                }
-                let arg1 = self.eval(args[0], c, s0, s1, control)?;
-                if let Some(arg2) = self.eval_borrowed(args[1], c, s0, s1, control)? {
-                    return Ok(Value::Bool(!arg2.member(&arg1)?));
-                }
-                let arg2 = self.eval(args[1], c, s0, s1, control)?;
-                Ok(Value::Bool(!arg2.member(&arg1)?))
-            }
+            OPCODE_IN => self
+                .eval_in_op(args[0], args[1], c, s0, s1, control)
+                .map(Value::Bool),
+            OPCODE_NOTIN => self
+                .eval_in_op(args[0], args[1], c, s0, s1, control)
+                .map(|hit| Value::Bool(!hit)),
             OPCODE_NOP => self.eval(args[0], c, s0, s1, control),
             OPCODE_PRIME => {
                 let next = self.require_state(s1);
@@ -324,125 +302,6 @@ impl ToolInner {
             )),
             _ => fail(format!("TLC BUG: could not evaluate this expression.\n{}", self.node_text(expr))),
         }
-    }
-
-    fn try_eval_in_bitset(
-        &self,
-        lhs_nid: Nid,
-        rhs_nid: Nid,
-        c: &Context,
-        s0: &State,
-        s1: Option<&State>,
-        control: i32,
-    ) -> VResult<Option<bool>> {
-        if crate::callstack::recording_threads() || crate::coverage::enabled() {
-            return Ok(None);
-        }
-        let Some(rhs_info) = self.info(rhs_nid) else {
-            return Ok(None);
-        };
-        let bs = if let Some(bs) = rhs_info.bit_set {
-            bs
-        } else if rhs_info.kind == tla_sema::ast::OP_APPL_KIND && rhs_info.opcode() == 0 {
-            let appl = self.sema.op_appl(rhs_nid);
-            if !appl.operands.is_empty() || c.may_bind(appl.operator) {
-                return Ok(None);
-            }
-            let Some(op_info) = self.info(appl.operator) else {
-                return Ok(None);
-            };
-            if op_info.kind == tla_sema::ast::VARIABLE_DECL_KIND {
-                return Ok(None);
-            }
-            let Some(bs) = op_info.bit_set else {
-                return Ok(None);
-            };
-            bs
-        } else {
-            return Ok(None);
-        };
-        let elem_owned;
-        let elem = match self.eval_borrowed(lhs_nid, c, s0, s1, control)? {
-            Some(v) => v,
-            None => {
-                elem_owned = self.eval(lhs_nid, c, s0, s1, control)?;
-                &elem_owned
-            }
-        };
-        Ok(bs.contains(elem))
-    }
-
-    #[inline]
-    pub(super) fn rhs_bit_set(
-        &self,
-        rhs_nid: Nid,
-        c: &Context,
-    ) -> Option<crate::tool::bitset::BitSet64> {
-        let rhs_info = self.info(rhs_nid)?;
-        if let Some(bs) = rhs_info.bit_set {
-            return Some(bs);
-        }
-        if rhs_info.kind == tla_sema::ast::OP_APPL_KIND && rhs_info.opcode() == 0 {
-            let appl = self.sema.op_appl(rhs_nid);
-            if !appl.operands.is_empty() || c.may_bind(appl.operator) {
-                return None;
-            }
-            let op_info = self.info(appl.operator)?;
-            if op_info.kind == tla_sema::ast::VARIABLE_DECL_KIND {
-                return None;
-            }
-            return op_info.bit_set;
-        }
-        None
-    }
-
-    fn try_eval_in_set_of_fcns(
-        &self,
-        lhs_nid: Nid,
-        rhs_nid: Nid,
-        c: &Context,
-        s0: &State,
-        s1: Option<&State>,
-        control: i32,
-    ) -> VResult<Option<bool>> {
-        if crate::callstack::recording_threads() || crate::coverage::enabled() {
-            return Ok(None);
-        }
-        let Some(rhs_info) = self.info(rhs_nid) else {
-            return Ok(None);
-        };
-        if rhs_info.opcode() != OPCODE_SOF {
-            return Ok(None);
-        }
-        let rhs_args = &self.sema.op_appl(rhs_nid).operands;
-        if rhs_args.len() != 2 {
-            return Ok(None);
-        }
-        let elem_owned;
-        let elem = match self.eval_borrowed(lhs_nid, c, s0, s1, control)? {
-            Some(v) => v,
-            None => {
-                elem_owned = self.eval(lhs_nid, c, s0, s1, control)?;
-                &elem_owned
-            }
-        };
-        let dom_owned;
-        let dom = match self.eval_borrowed(rhs_args[0], c, s0, s1, control)? {
-            Some(v) => v,
-            None => {
-                dom_owned = self.eval(rhs_args[0], c, s0, s1, control)?;
-                &dom_owned
-            }
-        };
-        let rng_owned;
-        let rng = match self.eval_borrowed(rhs_args[1], c, s0, s1, control)? {
-            Some(v) => v,
-            None => {
-                rng_owned = self.eval(rhs_args[1], c, s0, s1, control)?;
-                &rng_owned
-            }
-        };
-        tla_value::lazy::SetOfFcns::check_member_direct(elem, dom, rng).map(Some)
     }
 
     pub(super) fn try_unchanged_fast(

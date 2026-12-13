@@ -11,7 +11,12 @@ use crate::store::{FingerprintSet, OutDegree};
 
 /// A mensagem da parada por um limite de execução (card 019), fora da conta do limite de saída.
 pub fn limit_reached(hit: &tla_msg::limits::Hit) {
-    tla_msg::limits::unmetered(|| sink::println(&hit.message()));
+    tla_msg::limits::unmetered(|| {
+        sink::println(&hit.message());
+        if let Some(place) = tla_msg::slow::stuck() {
+            sink::println(&format!("Stopped inside: {place}."));
+        }
+    });
 }
 
 /// `TLC_COMPUTING_INIT`: o aviso de que os estados iniciais começam a ser calculados.

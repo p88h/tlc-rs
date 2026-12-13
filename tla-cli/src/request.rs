@@ -48,6 +48,7 @@ pub(crate) fn request_of(
             mode: if options.simulate {
                 tla_check::Mode::Simulate {
                     trace_num: options.trace_num,
+                    trace_file: options.trace_file.clone(),
                 }
             } else {
                 tla_check::Mode::ModelCheck

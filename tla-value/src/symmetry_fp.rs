@@ -3,9 +3,6 @@ use std::sync::Arc;
 use crate::enumerate::lazy_variants;
 use crate::error::VResult;
 use crate::fcn_rcd::FcnRcd;
-use crate::fingerprint::extend_string_value;
-use crate::fp64::Fp64;
-use crate::kind;
 use crate::model::ModelValue;
 use crate::perm::MVPerm;
 use crate::set_enum::SetEnum;
@@ -125,7 +122,7 @@ fn permute_if(value: &Value, perm: Option<&MVPerm>) -> VResult<Value> {
 fn definitely_fixed(value: &Value, perm: &MVPerm) -> bool {
     match value {
         Value::Bool(_) | Value::Int(_) | Value::Str(_) | Value::Interval(_) => true,
-        Value::Model(model) => perm.get(model).is_none(),
+        Value::Model(model) => !perm.moves_model(*model),
         _ => false,
     }
 }
@@ -263,6 +260,12 @@ pub fn compare_under_perms(
     }
     match (a, b) {
         (Value::Model(ma), Value::Model(mb)) => {
+            if ma.index == mb.index
+                && pa.is_none_or(|p| !p.moves_model(*ma))
+                && pb.is_none_or(|p| !p.moves_model(*mb))
+            {
+                return Ok(0);
+            }
             Ok(mapped_model(*ma, pa).val.compare(mapped_model(*mb, pb).val))
         }
         (Value::Model(_), _) => Ok(-1),
@@ -353,19 +356,47 @@ fn compare_fcns_under_perms(
     if let Some(base) = consecutive_mv_base(da) {
         let same_dom =
             std::ptr::eq(da.as_ptr(), db.as_ptr()) || consecutive_mv_base(db) == Some(base);
-        if same_dom
-            && pa.is_none_or(|p| p.stabilizes_range(base, len))
-            && pb.is_none_or(|p| p.stabilizes_range(base, len))
-        {
-            for i in 0..len {
-                let ia = pa.map_or(i, |p| p.inv_index(base + i) - base);
-                let ib = pb.map_or(i, |p| p.inv_index(base + i) - base);
-                let cmp = compare_under_perms(&va[ia], pa, &vb[ib], pb)?;
-                if cmp != 0 {
-                    return Ok(cmp);
+        if same_dom {
+            if pa.is_none_or(|p| p.fixes_range(base, len))
+                && pb.is_none_or(|p| p.fixes_range(base, len))
+            {
+                if Arc::ptr_eq(fa, fb) {
+                    for v in va {
+                        if let Value::Model(mv) = v {
+                            if pa.is_none_or(|p| !p.moves_model(*mv))
+                                && pb.is_none_or(|p| !p.moves_model(*mv))
+                            {
+                                continue;
+                            }
+                        }
+                        let cmp = compare_under_perms(v, pa, v, pb)?;
+                        if cmp != 0 {
+                            return Ok(cmp);
+                        }
+                    }
+                    return Ok(0);
                 }
+                for (a_val, b_val) in va.iter().zip(vb) {
+                    let cmp = compare_under_perms(a_val, pa, b_val, pb)?;
+                    if cmp != 0 {
+                        return Ok(cmp);
+                    }
+                }
+                return Ok(0);
             }
-            return Ok(0);
+            if pa.is_none_or(|p| p.stabilizes_range(base, len))
+                && pb.is_none_or(|p| p.stabilizes_range(base, len))
+            {
+                for i in 0..len {
+                    let ia = pa.map_or(i, |p| p.inv_index(base + i) - base);
+                    let ib = pb.map_or(i, |p| p.inv_index(base + i) - base);
+                    let cmp = compare_under_perms(&va[ia], pa, &vb[ib], pb)?;
+                    if cmp != 0 {
+                        return Ok(cmp);
+                    }
+                }
+                return Ok(0);
+            }
         }
     }
     let ord_a = sort_slice_indices(da, pa)?;
@@ -403,8 +434,27 @@ fn compare_sets_under_perms(
     if ea.is_empty() {
         return Ok(0);
     }
+    if Arc::ptr_eq(sa, sb)
+        && ea.iter().all(|v| {
+            pa.is_none_or(|p| definitely_fixed(v, p)) && pb.is_none_or(|p| definitely_fixed(v, p))
+        })
+    {
+        return Ok(0);
+    }
     let ord_a = sort_slice_indices(ea, pa)?;
     let ord_b = sort_slice_indices(eb, pb)?;
+    if matches!(
+        (&ord_a, &ord_b),
+        (IndexOrder::Identity, IndexOrder::Identity)
+    ) {
+        for (a, b) in ea.iter().zip(eb) {
+            let cmp = compare_under_perms(a, pa, b, pb)?;
+            if cmp != 0 {
+                return Ok(cmp);
+            }
+        }
+        return Ok(0);
+    }
     for i in 0..ea.len() {
         let cmp = compare_under_perms(&ea[ord_a.at(i)], pa, &eb[ord_b.at(i)], pb)?;
         if cmp != 0 {
@@ -414,71 +464,9 @@ fn compare_sets_under_perms(
     Ok(0)
 }
 
-pub fn fingerprint_under_perm(value: &Value, fp64: &Fp64, fp: u64, perm: &MVPerm) -> VResult<u64> {
-    match value {
-        Value::Bool(_) | Value::Int(_) | Value::Str(_) | Value::Interval(_) => {
-            value.fingerprint(fp64, fp)
-        }
-        Value::Model(model) => {
-            let mapped = perm.map_model(*model);
-            Ok(fp64.extend_byte_int(fp, kind::MODELVALUE, mapped.val.get() as i32))
-        }
-        Value::Tuple(tuple) => {
-            let mut fp = fp64.extend_byte_int(fp, kind::FCNRCDVALUE, tuple.elems.len() as i32);
-            for (i, elem) in tuple.elems.iter().enumerate() {
-                fp = fp64.extend_byte_int(fp, kind::INTVALUE, i as i32 + 1);
-                fp = fingerprint_under_perm(elem, fp64, fp, perm)?;
-            }
-            Ok(fp)
-        }
-        Value::Record(record) => {
-            let (names, values) = record.normalized_parts()?;
-            let mut fp = fp64.extend_byte_int(fp, kind::FCNRCDVALUE, names.len() as i32);
-            for (&name, item) in names.iter().zip(values) {
-                fp = tla_intern::with_text(name, |text| extend_string_value(fp64, fp, text))
-                    .unwrap_or_else(|| extend_string_value(fp64, fp, ""));
-                fp = fingerprint_under_perm(item, fp64, fp, perm)?;
-            }
-            Ok(fp)
-        }
-        Value::Fcn(fcn) => {
-            let (dom_opt, values) = fcn.normalized_parts()?;
-            let Some(dom) = dom_opt else {
-                return value.permute(perm)?.fingerprint(fp64, fp);
-            };
-            let len = values.len();
-            if let Some(base) = consecutive_mv_base(dom) {
-                if perm.stabilizes_range(base, len) {
-                    let mut fp = fp64.extend_byte_int(fp, kind::FCNRCDVALUE, len as i32);
-                    for (i, key) in dom.iter().enumerate() {
-                        let idx = perm.inv_index(base + i) - base;
-                        fp = key.fingerprint(fp64, fp)?;
-                        fp = fingerprint_under_perm(&values[idx], fp64, fp, perm)?;
-                    }
-                    return Ok(fp);
-                }
-            }
-            let ord = sort_slice_indices(dom, Some(perm))?;
-            let mut fp = fp64.extend_byte_int(fp, kind::FCNRCDVALUE, values.len() as i32);
-            for i in 0..values.len() {
-                let idx = ord.at(i);
-                fp = fingerprint_under_perm(&dom[idx], fp64, fp, perm)?;
-                fp = fingerprint_under_perm(&values[idx], fp64, fp, perm)?;
-            }
-            Ok(fp)
-        }
-        Value::Set(set) => {
-            let elems = set.normalized_elems()?;
-            let ord = sort_slice_indices(elems, Some(perm))?;
-            let mut fp = fp64.extend_byte_int(fp, kind::SETENUMVALUE, elems.len() as i32);
-            for i in 0..elems.len() {
-                fp = fingerprint_under_perm(&elems[ord.at(i)], fp64, fp, perm)?;
-            }
-            Ok(fp)
-        }
-        _ => value.permute(perm)?.fingerprint(fp64, fp),
-    }
-}
+#[path = "symmetry_fp_hash.rs"]
+mod hash;
+pub use hash::{fingerprint_slots_under_perm, fingerprint_under_perm};
 
 #[cfg(test)]
 #[path = "symmetry_fp_tests.rs"]

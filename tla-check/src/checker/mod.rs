@@ -35,7 +35,9 @@ use crate::store::{
 
 use crate::liveness::Counterexample;
 use init::InitEnd;
-use liveness::Liveness;
+pub(crate) use liveness::Liveness;
+
+pub(crate) use behavior::print_liveness_trace;
 
 /// Um estado na fila: o estado e a posição dele no traço (o `uid` do `TLCState`).
 #[derive(Clone)]

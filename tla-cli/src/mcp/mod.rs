@@ -164,7 +164,6 @@ fn parse_mode(raw: &str) -> Result<McpMode, String> {
 pub fn print_mcp_config(target: &HostTarget) -> i32 {
     let bin = std::env::current_exe()
         .ok()
-        .and_then(|p| p.canonicalize().ok())
         .map_or_else(|| "tlc-rs".to_string(), |p| p.display().to_string());
     let bin_sh = shell_arg(&bin);
     let bin_esc = json_escape(&bin);
@@ -173,7 +172,7 @@ pub fn print_mcp_config(target: &HostTarget) -> i32 {
         "# Claude Code CLI:\nclaude mcp add tlc-rs -- {bin_sh} --tlcrs-mcp\n\n# Claude Code (.mcp.json) / Claude Desktop (claude_desktop_config.json):\n{{\n  \"mcpServers\": {{\n    \"tlc-rs\": {{\n      \"command\": \"{bin_esc}\",\n      \"args\": [\"--tlcrs-mcp\"]\n    }}\n  }}\n}}"
     );
     let opencode = format!(
-        "# OpenCode CLI / Desktop (opencode.json):\n{{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"mcp\": {{\n    \"tlc-rs\": {{\n      \"type\": \"local\",\n      \"command\": [\"{bin_esc}\", \"--tlcrs-mcp\"],\n      \"enabled\": true\n    }}\n  }}\n}}"
+        "# OpenCode CLI / Desktop (opencode.json):\n{{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"mcp\": {{\n    \"servers\": {{\n      \"tlc-rs\": {{\n        \"type\": \"local\",\n        \"command\": [\"{bin_esc}\", \"--tlcrs-mcp\"]\n      }}\n    }}\n  }}\n}}"
     );
     let antigravity = format!(
         "# Antigravity (mcp_config.json):\n{{\n  \"mcpServers\": {{\n    \"tlc-rs\": {{\n      \"command\": \"{bin_esc}\",\n      \"args\": [\"--tlcrs-mcp\"]\n    }}\n  }}\n}}"

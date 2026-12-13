@@ -2,7 +2,7 @@
   "name": "tlc-rs",
   "displayName": "tlc-rs Formal Verification",
   "description": "Zero-JVM TLA+ and PlusCal model checker, SANY semantic preflight, ASD-STE100 5W2H diagnostics, and native Mermaid statecharts.",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "license": "MIT",
   "logo": "assets/logo.svg",
   "author": {

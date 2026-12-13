@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use tla_eval::lock::lock;
 
-use tla_eval::dump::action_location;
+use tla_eval::dump::trace_location;
 use tla_eval::state::{State, StateMut};
 use tla_eval::tool::{StateFunctor, Tool};
 use tla_value::error::VResult;
@@ -104,7 +104,7 @@ fn find_next(
             if matches {
                 return Ok(Some(Replayed {
                     state: successor,
-                    info: action_location(tool, action),
+                    info: trace_location(tool, action),
                 }));
             }
         }

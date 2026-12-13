@@ -28,15 +28,14 @@ No exclusion enters `golden/` without a command and a measured result.
 
 ## 3. Explicit Exit-`2` Refusals
 
-`tlc-rs` passes all `97` directed CLI cases in `xtask/cli-fixtures/cases.tsv` (`87` `same`, `7` `agent-help`, and `3` `help-refused`).
+`tlc-rs` passes all `100` directed CLI cases in `xtask/cli-fixtures/cases.tsv` (`90` `same`, `7` `agent-help`, and `3` `help-refused`).
 `-dfid` runs with `-dump`, `-checkpoint`, `-coverage`, `-continue`, and `-tool` (`cases.tsv:91-96`).
-`tlc-rs` refuses `5` unsupported runtime paths in writing on stderr with exit code `2`:
+`-simulate` checks temporal properties on each completed trace. It writes no trace file for a violating trace.
+`tlc-rs` refuses `3` unsupported runtime paths in writing on stderr with exit code `2`:
 
-1. `-simulate file=<prefix>` (`tla-cli/src/options/simulate.rs:28`).
-2. `-simulate` on a model with temporal `PROPERTY` formulas (`tla-check/src/run.rs:359`).
-3. `-dfid` combined with `-recover` (`tla-check/src/run.rs:335`).
-4. `--tlcrs-dump-mermaid` combined with `-dfid` or `-simulate` (`tla-check/src/run.rs:342`).
-5. `-generateSpecTE` when model checking finds an error (`tla-check/src/run.rs:401`).
+1. `-dfid` combined with `-recover` (`tla-check/src/run.rs:335`).
+2. `--tlcrs-dump-mermaid` combined with `-dfid` or `-simulate` (`tla-check/src/run.rs:342`).
+3. `-generateSpecTE` when model checking finds an error (`tla-check/src/run.rs:401`).
 
 ## 4. Corpus Naming Exclusion (`SKIPPED_GROUPS`)
 

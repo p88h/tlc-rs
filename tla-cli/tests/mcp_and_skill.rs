@@ -186,6 +186,19 @@ fn mcp_config_prints_claude_opencode_and_antigravity_snippets() {
 }
 
 #[test]
+fn opencode_config_uses_the_v2_servers_shape() {
+    let out = Command::new(bin())
+        .args(["--tlcrs-mcp-config", "opencode"])
+        .output()
+        .expect("mcp-config");
+    assert_eq!(out.status.code(), Some(0));
+    let txt = String::from_utf8_lossy(&out.stdout);
+    assert!(txt.contains("\"servers\": {"), "{txt}");
+    assert!(txt.contains("\"tlc-rs\": {"), "{txt}");
+    assert!(!txt.contains("\"enabled\""), "{txt}");
+}
+
+#[test]
 fn skill_tree_enforces_lazy_reader_budget_asd_ste100_and_host_independence() {
     let skill_dir = repo_root().join(".agents/skills/tlc-rs");
     let skill_md = skill_dir.join("SKILL.md");

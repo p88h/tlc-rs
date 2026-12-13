@@ -8,15 +8,45 @@ use crate::error::{fail, VResult};
 use crate::model::ModelValue;
 use crate::value::Value;
 
+#[inline(always)]
+fn compare_inline(a: &Value, b: &Value) -> VResult<i32> {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => Ok(if x < y { -1 } else { i32::from(x > y) }),
+        (Value::Model(x), Value::Model(y)) => Ok(x.val.compare(y.val)),
+        (Value::Str(x), Value::Str(y)) => Ok(x.compare(*y)),
+        (Value::Bool(x), Value::Bool(y)) => Ok(i32::from(*x) - i32::from(*y)),
+        _ => a.compare_to_fast(b),
+    }
+}
+
+#[inline(always)]
+fn equals_inline(a: &Value, b: &Value) -> VResult<bool> {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => Ok(x == y),
+        (Value::Model(x), Value::Model(y)) if x.ty == 0 || y.ty == 0 || x.ty == y.ty => {
+            Ok(x.val == y.val)
+        }
+        (Value::Str(x), Value::Str(y)) => Ok(x == y),
+        (Value::Bool(x), Value::Bool(y)) => Ok(x == y),
+        _ => a.equals_fast(b),
+    }
+}
+
 impl Value {
-    /// `compareTo(obj)`: negativo, zero ou positivo; erro se os tipos não se comparam. Um valor
-    /// de modelo é maior que qualquer outro valor que não seja de modelo, e o inverso vale para
-    /// as comparações a partir do valor de modelo.
+    #[inline]
     pub fn compare_to(&self, other: &Value) -> VResult<i32> {
         crate::source::guard(self, || self.compare_to_unguarded(other))
     }
 
-    /// `compare_to` sem o embrulho da exceção (`source::guard`).
+    #[inline]
+    pub(crate) fn compare_to_fast(&self, other: &Value) -> VResult<i32> {
+        if crate::source::is_recording() {
+            self.compare_to(other)
+        } else {
+            self.compare_to_unguarded(other)
+        }
+    }
+
     fn compare_to_unguarded(&self, other: &Value) -> VResult<i32> {
         match self {
             Value::Null => crate::value::npe(),
@@ -57,18 +87,35 @@ impl Value {
             }),
             Value::Undef => Ok(if matches!(other, Value::Undef) { 0 } else { 1 }),
             Value::Set(set) => {
-                let Some(other_set) = other.to_set_enum()? else {
-                    if matches!(other, Value::Model(_)) {
-                        return Ok(1);
+                let converted;
+                let other_set = match other {
+                    Value::Set(s) => s,
+                    _ => {
+                        if let Value::SetOfFcns(other_fcns) = other {
+                            if let Some(other_len) = other_fcns.fast_size_if_materializable()? {
+                                let elems = set.normalized_elems()?;
+                                let cmp = elems.len() as i32 - other_len as i32;
+                                if cmp != 0 {
+                                    return Ok(cmp);
+                                }
+                            }
+                        }
+                        let Some(other_val) = other.to_set_enum()? else {
+                            if matches!(other, Value::Model(_)) {
+                                return Ok(1);
+                            }
+                            return fail(format!(
+                                "Attempted to compare the set {} with the value:\n{}",
+                                self.ppr()?,
+                                other.ppr()?
+                            ));
+                        };
+                        let Value::Set(s) = other_val else {
+                            unreachable!("toSetEnum devolve um conjunto")
+                        };
+                        converted = s;
+                        &converted
                     }
-                    return fail(format!(
-                        "Attempted to compare the set {} with the value:\n{}",
-                        self.ppr()?,
-                        other.ppr()?
-                    ));
-                };
-                let Value::Set(other_set) = other_set else {
-                    unreachable!("toSetEnum devolve um conjunto")
                 };
                 let elems = set.normalized_elems()?;
                 let other_elems = other_set.normalized_elems()?;
@@ -77,7 +124,7 @@ impl Value {
                     return Ok(cmp);
                 }
                 for (a, b) in elems.iter().zip(other_elems) {
-                    let cmp = a.compare_to(b)?;
+                    let cmp = compare_inline(a, b)?;
                     if cmp != 0 {
                         return Ok(cmp);
                     }
@@ -99,19 +146,40 @@ impl Value {
                         std::cmp::Ordering::Greater => 1,
                     });
                 }
+                if let Value::SetOfFcns(other_fcns) = other {
+                    let own_len = interval.size()? as usize;
+                    if own_len <= crate::set_enum::set_bound() {
+                        if let Some(other_len) = other_fcns.fast_size_if_materializable()? {
+                            let cmp = own_len as i32 - other_len as i32;
+                            if cmp != 0 {
+                                return Ok(cmp);
+                            }
+                        }
+                    }
+                }
                 let as_set = self.to_set_enum()?.expect("um intervalo vira conjunto");
                 as_set.compare_to(other)
             }
             Value::Tuple(tuple) => {
-                let Some(Value::Tuple(other_tuple)) = other.to_tuple()? else {
-                    let as_fcn = self.to_fcn_rcd()?.expect("uma tupla vira função");
-                    return as_fcn.compare_to(other);
+                let converted;
+                let other_tuple = match other {
+                    Value::Tuple(t) => t,
+                    _ => match other.to_tuple()? {
+                        Some(Value::Tuple(t)) => {
+                            converted = t;
+                            &converted
+                        }
+                        _ => {
+                            let as_fcn = self.to_fcn_rcd()?.expect("uma tupla vira função");
+                            return as_fcn.compare_to(other);
+                        }
+                    },
                 };
                 let len = tuple.elems.len();
                 let mut cmp = len as i32 - other_tuple.elems.len() as i32;
                 if cmp == 0 {
                     for i in 0..len {
-                        cmp = tuple.elems[i].compare_to(&other_tuple.elems[i])?;
+                        cmp = compare_inline(&tuple.elems[i], &other_tuple.elems[i])?;
                         if cmp != 0 {
                             break;
                         }
@@ -120,18 +188,40 @@ impl Value {
                 Ok(cmp)
             }
             Value::Record(record) => {
-                let Some(Value::Record(other_record)) = other.to_rcd()? else {
-                    if matches!(other, Value::Model(_)) {
-                        return Ok(1);
-                    }
-                    return fail(format!(
-                        "Attempted to compare record:\n{}\nwith non-record\n{}",
-                        self.ppr()?,
-                        other.ppr()?
-                    ));
+                let converted;
+                let other_record = match other {
+                    Value::Record(r) => r,
+                    _ => match other.to_rcd()? {
+                        Some(Value::Record(r)) => {
+                            converted = r;
+                            &converted
+                        }
+                        _ => {
+                            if matches!(other, Value::Model(_)) {
+                                return Ok(1);
+                            }
+                            return fail(format!(
+                                "Attempted to compare record:\n{}\nwith non-record\n{}",
+                                self.ppr()?,
+                                other.ppr()?
+                            ));
+                        }
+                    },
                 };
                 let (names, values) = record.normalized_parts()?;
                 let (other_names, other_values) = other_record.normalized_parts()?;
+                if std::sync::Arc::ptr_eq(
+                    record.shared_names_arc(),
+                    other_record.shared_names_arc(),
+                ) {
+                    for (va, vb) in values.iter().zip(other_values) {
+                        let cmp = compare_inline(va, vb)?;
+                        if cmp != 0 {
+                            return Ok(cmp);
+                        }
+                    }
+                    return Ok(0);
+                }
                 let mut cmp = names.len() as i32 - other_names.len() as i32;
                 if cmp == 0 {
                     for ((&na, &nb), (va, vb)) in names
@@ -143,7 +233,7 @@ impl Value {
                         if cmp != 0 {
                             break;
                         }
-                        cmp = va.compare_to(vb)?;
+                        cmp = compare_inline(va, vb)?;
                         if cmp != 0 {
                             break;
                         }
@@ -160,12 +250,20 @@ impl Value {
         }
     }
 
-    /// `equals(obj)`: igualdade estrutural; erro se os tipos não se comparam.
+    #[inline]
     pub fn equals(&self, other: &Value) -> VResult<bool> {
         crate::source::guard(self, || self.equals_unguarded(other))
     }
 
-    /// `equals` sem o embrulho da exceção (`source::guard`).
+    #[inline]
+    pub(crate) fn equals_fast(&self, other: &Value) -> VResult<bool> {
+        if crate::source::is_recording() {
+            self.equals(other)
+        } else {
+            self.equals_unguarded(other)
+        }
+    }
+
     fn equals_unguarded(&self, other: &Value) -> VResult<bool> {
         match self {
             Value::Null => crate::value::npe(),
@@ -199,18 +297,34 @@ impl Value {
             Value::Model(model) => model_equals_model(model, self, other),
             Value::Undef => Ok(matches!(other, Value::Undef)),
             Value::Set(set) => {
-                let Some(other_set) = other.to_set_enum()? else {
-                    if let Value::Model(model) = other {
-                        return model_equals(model, self, other);
+                let converted;
+                let other_set = match other {
+                    Value::Set(s) => s,
+                    _ => {
+                        if let Value::SetOfFcns(other_fcns) = other {
+                            if let Some(other_len) = other_fcns.fast_size_if_materializable()? {
+                                let elems = set.normalized_elems()?;
+                                if elems.len() != other_len {
+                                    return Ok(false);
+                                }
+                            }
+                        }
+                        let Some(other_val) = other.to_set_enum()? else {
+                            if let Value::Model(model) = other {
+                                return model_equals(model, self, other);
+                            }
+                            return fail(format!(
+                                "Attempted to check equality of the set {} with the value:\n{}",
+                                self.ppr()?,
+                                other.ppr()?
+                            ));
+                        };
+                        let Value::Set(s) = other_val else {
+                            unreachable!("toSetEnum devolve um conjunto")
+                        };
+                        converted = s;
+                        &converted
                     }
-                    return fail(format!(
-                        "Attempted to check equality of the set {} with the value:\n{}",
-                        self.ppr()?,
-                        other.ppr()?
-                    ));
-                };
-                let Value::Set(other_set) = other_set else {
-                    unreachable!("toSetEnum devolve um conjunto")
                 };
                 let elems = set.normalized_elems()?;
                 let other_elems = other_set.normalized_elems()?;
@@ -218,7 +332,7 @@ impl Value {
                     return Ok(false);
                 }
                 for (a, b) in elems.iter().zip(other_elems) {
-                    if !a.equals(b)? {
+                    if !equals_inline(a, b)? {
                         return Ok(false);
                     }
                 }
@@ -237,39 +351,63 @@ impl Value {
                 as_set.equals(other)
             }
             Value::Tuple(tuple) => {
-                let Some(Value::Tuple(other_tuple)) = other.to_tuple()? else {
-                    let as_fcn = self.to_fcn_rcd()?.expect("uma tupla vira função");
-                    return as_fcn.equals(other);
+                let converted;
+                let other_tuple = match other {
+                    Value::Tuple(t) => t,
+                    _ => match other.to_tuple()? {
+                        Some(Value::Tuple(t)) => {
+                            converted = t;
+                            &converted
+                        }
+                        _ => {
+                            let as_fcn = self.to_fcn_rcd()?.expect("uma tupla vira função");
+                            return as_fcn.equals(other);
+                        }
+                    },
                 };
                 let len = tuple.elems.len();
                 if len != other_tuple.elems.len() {
                     return Ok(false);
                 }
                 for i in 0..len {
-                    if !tuple.elems[i].equals(&other_tuple.elems[i])? {
+                    if !equals_inline(&tuple.elems[i], &other_tuple.elems[i])? {
                         return Ok(false);
                     }
                 }
                 Ok(true)
             }
             Value::Record(record) => {
-                let Some(Value::Record(other_record)) = other.to_rcd()? else {
-                    if let Value::Model(model) = other {
-                        return model_equals(model, self, other);
-                    }
-                    return fail(format!(
-                        "Attempted to check equality of record:\n{}\nwith non-record\n{}",
-                        self.ppr()?,
-                        other.ppr()?
-                    ));
+                let converted;
+                let other_record = match other {
+                    Value::Record(r) => r,
+                    _ => match other.to_rcd()? {
+                        Some(Value::Record(r)) => {
+                            converted = r;
+                            &converted
+                        }
+                        _ => {
+                            if let Value::Model(model) = other {
+                                return model_equals(model, self, other);
+                            }
+                            return fail(format!(
+                                "Attempted to check equality of record:\n{}\nwith non-record\n{}",
+                                self.ppr()?,
+                                other.ppr()?
+                            ));
+                        }
+                    },
                 };
                 let (names, values) = record.normalized_parts()?;
                 let (other_names, other_values) = other_record.normalized_parts()?;
-                if names != other_names {
+                if !std::sync::Arc::ptr_eq(
+                    record.shared_names_arc(),
+                    other_record.shared_names_arc(),
+                ) && names != other_names
+                {
                     return Ok(false);
                 }
                 for (a, b) in values.iter().zip(other_values) {
-                    if !a.equals(b)? {
+                    if !equals_inline(a, b)? {
                         return Ok(false);
                     }
                 }

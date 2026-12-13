@@ -160,12 +160,14 @@ fn generate_spec_te_turns_on_the_tool_protocol_like_the_jar() {
 
 #[test]
 fn the_simulator_arguments_are_read_like_the_jar_does() {
-    let simulate = run("-simulate num=3 Ok.tla");
+    let simulate = run("-simulate num=3,file=/w/trace Ok.tla");
     assert!(simulate.simulate);
     assert_eq!(simulate.trace_num, Some(3));
+    assert_eq!(simulate.trace_file.as_deref(), Some("/w/trace"));
     // Sem `num=`, o jar gera traças para sempre (`Long.MAX_VALUE`).
     let endless = run("-simulate Ok.tla");
     assert!(endless.simulate && endless.trace_num.is_none());
+    assert_eq!(endless.trace_file, None);
     // Os argumentos só entram quando há mais um argumento depois, como no `handleParameters`:
     // no fim da linha, `num=3` vira um segundo arquivo de entrada.
     assert_eq!(
@@ -173,15 +175,9 @@ fn the_simulator_arguments_are_read_like_the_jar_does() {
         "Error: more than one input files: Ok and num=3"
     );
     assert!(!run("-modelcheck Ok.tla").simulate);
-    // `file=` pede um arquivo por traça, que o binário não escreve.
-    let unsupported = |line: &str| match parse_line(line) {
-        Parsed::Unsupported(list) => list,
-        other => panic!("{line}: esperava Unsupported, veio {other:?}"),
-    };
-    assert_eq!(
-        unsupported("-simulate num=1,file=x Ok.tla"),
-        ["-simulate file="]
-    );
+    let file_first = run("-simulate file=/w/first,num=2 Ok.tla");
+    assert_eq!(file_first.trace_num, Some(2));
+    assert_eq!(file_first.trace_file.as_deref(), Some("/w/first"));
 }
 
 #[test]

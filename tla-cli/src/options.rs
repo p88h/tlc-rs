@@ -64,6 +64,7 @@ pub struct RunOptions {
     pub simulate: bool,
     /// `-simulate num=N`: o número de traças.
     pub trace_num: Option<i64>,
+    pub trace_file: Option<String>,
     /// `-dfid N`: a busca em profundidade com aprofundamento iterativo até o nível `N`
     /// (`TLCGlobals.DFIDMax`); sem a opção, a busca em largura.
     pub dfid: Option<i32>,
@@ -200,6 +201,7 @@ pub fn parse_in(args: &[String], lookup: &dyn Fn(&str) -> Option<String>) -> Par
         depth: None,
         simulate: false,
         trace_num: None,
+        trace_file: None,
         dfid: None,
         cleanup: false,
         difftrace: false,
@@ -262,6 +264,7 @@ struct Reader<'a> {
     depth: Option<i32>,
     simulate: bool,
     trace_num: Option<i64>,
+    trace_file: Option<String>,
     dfid: Option<i32>,
     cleanup: bool,
     difftrace: bool,
@@ -342,6 +345,7 @@ impl Reader<'_> {
             depth: self.depth,
             simulate: self.simulate,
             trace_num: self.trace_num,
+            trace_file: self.trace_file,
             dfid: self.dfid,
             cleanup: self.cleanup,
             difftrace: self.difftrace,
@@ -371,10 +375,6 @@ impl Reader<'_> {
             self.index += 1;
         }
         value
-    }
-
-    fn unsupported(&mut self, text: impl Into<String>) {
-        self.unsupported.push(text.into());
     }
 
     fn option(&mut self, option: &str) -> Result<(), Stop> {

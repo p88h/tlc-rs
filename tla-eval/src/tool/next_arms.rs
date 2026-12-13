@@ -45,13 +45,11 @@ impl ToolInner {
         nss: Next,
     ) -> VResult<()> {
         let body = self.sema.op_appl(pred).operands[0];
-        let s1_ref = s1.clone();
-        let visited =
-            self.for_each_range_value(pred, c, s0, Some(&s1_ref), eval_control::CLEAR, |c1| {
+        if let Some(plan) = self.prepare_range_plan(pred, c, s0, Some(s1), eval_control::CLEAR)? {
+            plan.for_each(c, |c1| {
                 self.get_next_states_node(action, body, acts, c1, s0, s1, nss)?;
                 Ok(false)
             })?;
-        if visited.is_some() {
             return Ok(());
         }
         let mut contexts = self.contexts(pred, c, s0, Some(s1), eval_control::CLEAR)?;
@@ -127,6 +125,11 @@ impl ToolInner {
         nss: Next,
     ) -> VResult<()> {
         let args = &self.sema.op_appl(pred).operands;
+        if let Some((body, c1)) =
+            self.try_direct_fcn_context(args, c, s0, Some(s1), eval_control::CLEAR)?
+        {
+            return self.get_next_states_node(action, body, acts, &c1, s0, s1, nss);
+        }
         let mut fval = self.eval(args[0], c, s0, Some(s1), eval_control::KEEP_LAZY)?;
         if let Some(fcn) = FcnLambdaValue::of(&fval) {
             match fcn.cached_rcd() {
@@ -487,41 +490,7 @@ impl ToolInner {
         s1: &mut State,
         nss: Next,
     ) -> VResult<()> {
-        if let Some(info) = self.info(pred) {
-            let op = info.opcode();
-            if op == OPCODE_NOTEQ {
-                let args = &self.sema.op_appl(pred).operands;
-                if let Some(l) =
-                    self.eval_borrowed(args[0], c, s0, Some(s1), eval_control::CLEAR)?
-                {
-                    if let Some(r) =
-                        self.eval_borrowed(args[1], c, s0, Some(s1), eval_control::CLEAR)?
-                    {
-                        return if !l.equals(r)? {
-                            self.get_next_states_acts(action, acts, s0, s1, nss)
-                        } else {
-                            Ok(())
-                        };
-                    }
-                }
-            } else if op == OPCODE_NOTIN {
-                let args = &self.sema.op_appl(pred).operands;
-                if let Some(l) =
-                    self.eval_borrowed(args[0], c, s0, Some(s1), eval_control::CLEAR)?
-                {
-                    if let Some(bs) = self.rhs_bit_set(args[1], c) {
-                        if let Some(hit) = bs.contains(l) {
-                            return if !hit {
-                                self.get_next_states_acts(action, acts, s0, s1, nss)
-                            } else {
-                                Ok(())
-                            };
-                        }
-                    }
-                }
-            }
-        }
-        let bval = self.eval(pred, c, s0, Some(s1), eval_control::CLEAR)?;
+        let bval = self.eval_bool_fast(pred, c, s0, Some(s1), eval_control::CLEAR)?;
         let Value::Bool(flag) = bval else {
             return fail_params(
                 ec::TLC_EXPECTED_EXPRESSION_IN_COMPUTING,

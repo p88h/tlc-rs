@@ -1,33 +1,28 @@
-//! A impressão digital de 64 bits: um polinômio irredutível de grau 64 sobre GF(2) e a tabela de restos por byte, com as extensões por byte, caractere, inteiro, inteiro longo e cadeia.
-//!
-//! Derivado de `tlc2/util/FP64.java` do TLA+ Tools, tag v1.7.4 (commit 5a47802b). Licença MIT do original: veja
-//! NOTICE.
+use std::sync::OnceLock;
 
 use crate::generated::fp64_polys::POLYS;
 
-/// O bit mais alto: o polinômio `1` na representação do original.
 const ONE: u64 = 0x8000_0000_0000_0000;
-/// O bit mais baixo: o coeficiente de `x^63`.
 const X63: u64 = 1;
 
-/// `FP64` depois de `Init(poly)`: o polinômio que serve de semente e a tabela `ByteModTable_7`.
-/// No original isso é estado estático; aqui é um valor, que quem calcula impressões digitais
-/// recebe.
+#[derive(Clone, Copy)]
+struct StrFpEntry {
+    zero_fp: u64,
+    byte_len: u32,
+}
+
 pub struct Fp64 {
     irred_poly: u64,
-    /// `tables[0]` is `ByteModTable_7`; the others serve the wide steps.
     tables: [[u64; 256]; 8],
+    str_cache: OnceLock<Box<[StrFpEntry]>>,
 }
 
 impl Fp64 {
-    /// `FP64.Init(int n)`: o polinômio de índice `n` de `Polys`; `None` fora da tabela.
     pub fn from_index(n: usize) -> Option<Fp64> {
         POLYS.get(n).map(|&poly| Fp64::from_poly(poly))
     }
 
-    /// `FP64.Init(long poly)`.
     pub fn from_poly(poly: u64) -> Fp64 {
-        // potências de x até a máxima necessária: 127 - 7 * 8 = 71
         let mut power_table = [0u64; 72];
         let mut t = ONE;
         for entry in power_table.iter_mut() {
@@ -45,7 +40,6 @@ impl Fp64 {
             }
             *entry = v;
         }
-        // tables[k] is tables[0] followed by k zero-byte steps; the wide steps use them
         for k in 1..8 {
             let (done, rest) = tables.split_at_mut(k);
             for (j, entry) in rest[0].iter_mut().enumerate() {
@@ -56,45 +50,72 @@ impl Fp64 {
         Fp64 {
             irred_poly: poly,
             tables,
+            str_cache: OnceLock::new(),
         }
     }
 
-    /// `FP64.New()`: a impressão digital da sequência vazia.
+    pub fn freeze_interned(&self) {
+        let _ = self.str_cache.get_or_init(|| {
+            let snap = tla_intern::snapshot();
+            let mut entries = Vec::with_capacity(snap.len());
+            for (_, text) in &snap {
+                let (zero_fp, byte_len) = if text.is_ascii() {
+                    let bytes = text.as_bytes();
+                    (
+                        self.extend_ascii_str(0, crate::kind::STRINGVALUE, bytes),
+                        (5 + bytes.len()) as u32,
+                    )
+                } else {
+                    let utf16_len = text.encode_utf16().count();
+                    let fp = self.extend_byte_int(0, crate::kind::STRINGVALUE, utf16_len as i32);
+                    (self.extend_str(fp, text), (5 + utf16_len) as u32)
+                };
+                entries.push(StrFpEntry { zero_fp, byte_len });
+            }
+            entries.into_boxed_slice()
+        });
+    }
+
+    #[inline(always)]
     pub fn new_fp(&self) -> u64 {
         self.irred_poly
     }
 
-    /// `FP64.getIrredPoly()`.
+    #[inline(always)]
     pub fn irred_poly(&self) -> u64 {
         self.irred_poly
     }
 
-    /// A extensão por um byte: o corpo comum de todas as sobrecargas de `FP64.Extend`.
+    #[inline(always)]
     fn step(&self, fp: u64, byte: u8) -> u64 {
-        (fp >> 8) ^ self.tables[0][usize::from(byte ^ fp as u8)]
+        self.slice::<1>(fp, u64::from(byte))
     }
 
-    /// `FP64.Extend(long fp, byte b)`.
+    #[inline(always)]
     pub fn extend_byte(&self, fp: u64, b: u8) -> u64 {
         self.step(fp, b)
     }
 
-    /// `FP64.Extend(long fp, char c)`: só o byte baixo do caractere entra.
+    #[inline(always)]
+    pub fn extend_byte_byte(&self, fp: u64, kind: u8, b: u8) -> u64 {
+        self.slice::<2>(fp, u64::from(kind) | (u64::from(b) << 8))
+    }
+
+    #[inline(always)]
     pub fn extend_char(&self, fp: u64, c: u16) -> u64 {
         self.step(fp, c as u8)
     }
 
-    /// `FP64.Extend(long fp, int x)`: os quatro bytes, do mais baixo ao mais alto.
+    #[inline(always)]
     pub fn extend_int(&self, fp: u64, x: i32) -> u64 {
         self.slice::<4>(fp, u64::from(x as u32))
     }
 
-    /// `FP64.Extend(long fp, long x)`: os oito bytes, do mais baixo ao mais alto.
+    #[inline(always)]
     pub fn extend_long(&self, fp: u64, x: i64) -> u64 {
         self.slice::<8>(fp, x as u64)
     }
 
-    /// `FP64.Extend(long fp, String s)`: cada unidade UTF-16 da cadeia, pelo byte baixo.
     pub fn extend_str(&self, fp: u64, s: &str) -> u64 {
         let mut fp = fp;
         let mut word = 0u64;
@@ -114,7 +135,30 @@ impl Fp64 {
         fp
     }
 
-    /// The same as extending by each byte of `bytes`, eight bytes per table step.
+    #[inline]
+    pub fn extend_string_value(&self, fp: u64, text: &str) -> u64 {
+        if text.is_ascii() {
+            return self.extend_ascii_str(fp, crate::kind::STRINGVALUE, text.as_bytes());
+        }
+        let fp = self.extend_byte_int(
+            fp,
+            crate::kind::STRINGVALUE,
+            text.encode_utf16().count() as i32,
+        );
+        self.extend_str(fp, text)
+    }
+
+    #[inline]
+    pub fn extend_str_tok(&self, fp: u64, tok: tla_intern::Tok) -> u64 {
+        if let Some(entries) = self.str_cache.get() {
+            if let Some(entry) = entries.get(tok.get().wrapping_sub(1) as usize) {
+                return self.extend_zeros(fp, entry.byte_len) ^ entry.zero_fp;
+            }
+        }
+        tla_intern::with_text(tok, |text| self.extend_string_value(fp, text))
+            .unwrap_or_else(|| self.extend_string_value(fp, ""))
+    }
+
     #[inline]
     pub fn extend_bytes(&self, fp: u64, bytes: &[u8]) -> u64 {
         let mut fp = fp;
@@ -155,8 +199,6 @@ impl Fp64 {
         }
     }
 
-    /// Estende `fp` com `kind::STRINGVALUE`, o comprimento `bytes.len()` e os bytes ASCII de uma
-    /// cadeia, combinando o cabeçalho de 5 bytes com os primeiros até 3 caracteres num único passo.
     #[inline]
     pub fn extend_ascii_str(&self, fp: u64, kind: u8, bytes: &[u8]) -> u64 {
         let len = bytes.len();
@@ -188,15 +230,37 @@ impl Fp64 {
         }
     }
 
-    /// A kind byte and then an int, the most common pair in a state: five bytes in one step.
+    #[inline(always)]
     pub fn extend_byte_int(&self, fp: u64, kind: u8, x: i32) -> u64 {
         self.slice::<5>(fp, u64::from(kind) | (u64::from(x as u32) << 8))
     }
 
-    /// Extends `fp` by the low `N` bytes of `x`, low byte first, in one table step (`N` is 1 to 8).
-    /// The step is linear, so it equals `N` single-byte steps; `tables[k]` is the zero-byte step `k` times.
+    #[inline]
+    fn extend_zeros(&self, mut fp: u64, mut len: u32) -> u64 {
+        while len >= 8 {
+            fp = self.slice::<8>(fp, 0);
+            len -= 8;
+        }
+        match len {
+            0 => fp,
+            1 => self.slice::<1>(fp, 0),
+            2 => self.slice::<2>(fp, 0),
+            3 => self.slice::<3>(fp, 0),
+            4 => self.slice::<4>(fp, 0),
+            5 => self.slice::<5>(fp, 0),
+            6 => self.slice::<6>(fp, 0),
+            7 => self.slice::<7>(fp, 0),
+            _ => unreachable!(),
+        }
+    }
+
     #[inline(always)]
     fn slice<const N: usize>(&self, fp: u64, x: u64) -> u64 {
+        self.slice_table::<N>(fp, x)
+    }
+
+    #[inline(always)]
+    fn slice_table<const N: usize>(&self, fp: u64, x: u64) -> u64 {
         let y = fp ^ x;
         let mut out = fp.checked_shr(8 * N as u32).unwrap_or(0);
         for i in 0..N {
@@ -204,156 +268,13 @@ impl Fp64 {
         }
         out
     }
+
+    #[cfg(test)]
+    fn step_table(&self, fp: u64, byte: u8) -> u64 {
+        (fp >> 8) ^ self.tables[0][usize::from(byte ^ fp as u8)]
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn fp64() -> Fp64 {
-        Fp64::from_index(0).expect("o polinômio 0 existe")
-    }
-
-    #[test]
-    fn the_fingerprint_of_nothing_is_the_seed_polynomial() {
-        assert_eq!(fp64().new_fp(), 0x9114_98ae_0e66_bad6);
-    }
-
-    #[test]
-    fn an_index_outside_the_table_has_no_polynomial() {
-        assert!(Fp64::from_index(131).is_none());
-        assert!(Fp64::from_index(130).is_some());
-    }
-
-    #[test]
-    fn extending_by_an_int_is_extending_by_its_four_bytes_low_first() {
-        let fp64 = fp64();
-        let by_bytes = [0x78u8, 0x56, 0x34, 0x12]
-            .iter()
-            .fold(fp64.new_fp(), |fp, &b| fp64.extend_byte(fp, b));
-        assert_eq!(fp64.extend_int(fp64.new_fp(), 0x1234_5678), by_bytes);
-    }
-
-    #[test]
-    fn a_char_enters_by_its_low_byte_only() {
-        let fp64 = fp64();
-        assert_eq!(
-            fp64.extend_char(fp64.new_fp(), 0x0141),
-            fp64.extend_char(fp64.new_fp(), 0x0041)
-        );
-    }
-
-    #[test]
-    fn a_string_is_its_utf16_units() {
-        let fp64 = fp64();
-        let by_units = "aé😀"
-            .encode_utf16()
-            .fold(fp64.new_fp(), |fp, unit| fp64.extend_char(fp, unit));
-        assert_eq!(fp64.extend_str(fp64.new_fp(), "aé😀"), by_units);
-    }
-
-    /// The byte path is the reference: it is the rule measured against the jar values.
-    fn by_bytes(fp64: &Fp64, mut fp: u64, bytes: &[u8]) -> u64 {
-        for &byte in bytes {
-            fp = fp64.extend_byte(fp, byte);
-        }
-        fp
-    }
-
-    /// xorshift64: a fixed stream, so a failure repeats.
-    struct Rng(u64);
-
-    impl Rng {
-        fn next(&mut self) -> u64 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 7;
-            self.0 ^= self.0 << 17;
-            self.0
-        }
-
-        fn bytes(&mut self, len: usize) -> Vec<u8> {
-            (0..len).map(|_| (self.next() >> 24) as u8).collect()
-        }
-    }
-
-    #[test]
-    fn wide_steps_equal_the_byte_path_for_every_length_up_to_64_and_every_start_state() {
-        let fp64 = fp64();
-        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
-        for len in 0..=64 {
-            for prefix in 0..16 {
-                let start = by_bytes(&fp64, fp64.new_fp(), &rng.bytes(prefix));
-                let data = rng.bytes(len);
-                assert_eq!(
-                    fp64.extend_bytes(start, &data),
-                    by_bytes(&fp64, start, &data),
-                    "length {len} after a prefix of {prefix} bytes"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn wide_steps_equal_the_byte_path_on_random_inputs_up_to_4_kib() {
-        let fp64 = fp64();
-        let mut rng = Rng(0xD1B5_4A32_D192_ED03);
-        for _ in 0..4000 {
-            let start = rng.next();
-            let len = (rng.next() % 4097) as usize;
-            let data = rng.bytes(len);
-            assert_eq!(
-                fp64.extend_bytes(start, &data),
-                by_bytes(&fp64, start, &data)
-            );
-        }
-    }
-
-    #[test]
-    fn the_empty_input_leaves_the_fingerprint_alone() {
-        let fp64 = fp64();
-        assert_eq!(fp64.extend_bytes(fp64.new_fp(), &[]), fp64.new_fp());
-        assert_eq!(fp64.extend_str(fp64.new_fp(), ""), fp64.new_fp());
-    }
-
-    #[test]
-    fn int_long_and_kind_with_int_equal_the_byte_path_from_any_state() {
-        let fp64 = fp64();
-        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
-        for _ in 0..20_000 {
-            let start = rng.next();
-            let int = rng.next() as i32;
-            let long = rng.next() as i64;
-            let kind = (rng.next() >> 8) as u8;
-            assert_eq!(
-                fp64.extend_int(start, int),
-                by_bytes(&fp64, start, &int.to_le_bytes())
-            );
-            assert_eq!(
-                fp64.extend_long(start, long),
-                by_bytes(&fp64, start, &long.to_le_bytes())
-            );
-            let mut five = vec![kind];
-            five.extend_from_slice(&int.to_le_bytes());
-            assert_eq!(
-                fp64.extend_byte_int(start, kind, int),
-                by_bytes(&fp64, start, &five)
-            );
-        }
-    }
-
-    #[test]
-    fn a_string_of_any_length_equals_its_units_by_the_byte_path() {
-        let fp64 = fp64();
-        let mut rng = Rng(0x94D0_49BB_1331_11EB);
-        for len in 0..=40 {
-            let text: String = (0..len)
-                .map(|_| char::from_u32(0x20 + (rng.next() % 0x2000) as u32).unwrap_or('?'))
-                .collect();
-            let start = rng.next();
-            let by_units = text
-                .encode_utf16()
-                .fold(start, |fp, unit| fp64.extend_char(fp, unit));
-            assert_eq!(fp64.extend_str(start, &text), by_units, "length {len}");
-        }
-    }
-}
+#[path = "fp64_tests.rs"]
+mod tests;

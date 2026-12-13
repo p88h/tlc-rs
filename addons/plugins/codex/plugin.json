@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
   "name": "tlc-rs",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Zero-JVM TLA+ and PlusCal formal verification, SANY semantic preflight, and ASD-STE100 5W2H counterexample synthesis.",
   "extensions": {
     "com.openai": {

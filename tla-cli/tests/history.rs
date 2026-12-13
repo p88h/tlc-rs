@@ -236,7 +236,7 @@ fn usage_errors_help_and_the_runs_command_are_not_recorded() {
     for args in [
         vec!["--tlcrs-history", "-bogus", "Finite.tla"],
         vec!["--tlcrs-history", "-h"],
-        vec!["--tlcrs-history", "-simulate", "num=1,file=x", "Finite.tla"],
+        vec!["--tlcrs-history", "-simulate", "num=abc", "Finite.tla"],
     ] {
         world.run(&args);
     }

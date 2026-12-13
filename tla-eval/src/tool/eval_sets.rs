@@ -4,6 +4,7 @@
 //! NOTICE.
 
 use tla_msg::ec;
+use tla_msg::slow::Watch;
 use tla_sema::graph::Nid;
 use tla_value::error::{fail, fail_params, VResult};
 use tla_value::set_enum::check_room;
@@ -15,7 +16,6 @@ use crate::obj::Obj;
 use crate::opcode::*;
 use crate::state::State;
 use crate::tool::ToolInner;
-use crate::values::{PredVars, SetPredValue};
 
 impl ToolInner {
     /// O valor booleano de uma avaliação, ou o erro "esperava um valor booleano".
@@ -38,6 +38,11 @@ impl ToolInner {
         s1: Option<&State>,
         control: i32,
     ) -> VResult<Value> {
+        if !crate::callstack::recording_threads() && !crate::coverage::enabled() {
+            if let Some(lit) = self.info(expr).and_then(|info| info.literal.as_ref()) {
+                return Ok(lit.clone());
+            }
+        }
         let appl = self.sema.op_appl(expr);
         let args = &appl.operands;
         match opcode {
@@ -96,7 +101,9 @@ impl ToolInner {
             }
             OPCODE_BE => {
                 let body = args[0];
+                let mut watch = Watch::new("exists quantifier");
                 if let Some(found) = self.for_each_range_value(expr, c, s0, s1, control, |c1| {
+                    watch.tick(|| None, || self.sema.location(expr).to_string());
                     let bval = self.eval(body, c1, s0, s1, control)?;
                     self.expect_bool(&bval, expr)
                 })? {
@@ -104,6 +111,7 @@ impl ToolInner {
                 }
                 let mut contexts = self.contexts(expr, c, s0, s1, control)?;
                 while let Some(c1) = contexts.next_context()? {
+                    watch.tick(|| None, || self.sema.location(expr).to_string());
                     let bval = self.eval(body, &c1, s0, s1, control)?;
                     if self.expect_bool(&bval, expr)? {
                         return Ok(Value::Bool(true));
@@ -113,8 +121,10 @@ impl ToolInner {
             }
             OPCODE_BF => {
                 let body = args[0];
+                let mut watch = Watch::new("forall quantifier");
                 if let Some(stopped) =
                     self.for_each_range_value(expr, c, s0, s1, control, |c1| {
+                        watch.tick(|| None, || self.sema.location(expr).to_string());
                         let bval = self.eval(body, c1, s0, s1, control)?;
                         Ok(!self.expect_bool(&bval, expr)?)
                     })?
@@ -123,6 +133,7 @@ impl ToolInner {
                 }
                 let mut contexts = self.contexts(expr, c, s0, s1, control)?;
                 while let Some(c1) = contexts.next_context()? {
+                    watch.tick(|| None, || self.sema.location(expr).to_string());
                     let bval = self.eval(body, &c1, s0, s1, control)?;
                     if !self.expect_bool(&bval, expr)? {
                         return Ok(Value::Bool(false));
@@ -166,11 +177,6 @@ impl ToolInner {
                 Ok(set_source(expr, Value::set_of_tuples(sets)))
             }
             OPCODE_SE => {
-                if !crate::callstack::recording_threads() && !crate::coverage::enabled() {
-                    if let Some(lit) = self.info(expr).and_then(|info| info.literal.as_ref()) {
-                        return Ok(lit.clone());
-                    }
-                }
                 let mut vals = Vec::with_capacity(args.len());
                 for arg in args {
                     let value = self.eval(*arg, c, s0, s1, control)?;
@@ -182,8 +188,10 @@ impl ToolInner {
             OPCODE_SOA => {
                 let mut vals = Vec::new();
                 let body = args[0];
+                let mut watch = Watch::new("set map");
                 if self
                     .for_each_range_value(expr, c, s0, s1, control, |c1| {
+                        watch.tick(|| None, || self.sema.location(expr).to_string());
                         let val = self.eval(body, c1, s0, s1, control)?;
                         check_room(vals.len())?;
                         vals.push(val);
@@ -195,6 +203,7 @@ impl ToolInner {
                 }
                 let mut contexts = self.contexts(expr, c, s0, s1, control)?;
                 while let Some(c1) = contexts.next_context()? {
+                    watch.tick(|| None, || self.sema.location(expr).to_string());
                     let val = self.eval(body, &c1, s0, s1, control)?;
                     check_room(vals.len())?;
                     vals.push(val);
@@ -216,68 +225,7 @@ impl ToolInner {
                 let rhs = self.eval(args[1], c, s0, s1, control)?;
                 Ok(set_source(expr, Value::set_of_fcns(lhs, rhs)))
             }
-            OPCODE_SSO => {
-                let pred = args[0];
-                let in_expr = appl.ranges[0];
-                let in_val = self.eval(in_expr, c, s0, s1, control)?;
-                let is_tuple = appl.tuple_ors.as_ref().expect("filtro limitado")[0];
-                let bvars = appl
-                    .bounded_bound_symbols
-                    .as_ref()
-                    .expect("filtro limitado")[0]
-                    .clone();
-                if in_val.is_reducible() {
-                    let mut vals = Vec::new();
-                    let mut enum_set = in_val.elements()?.expect("enumerável");
-                    while let Some(elem) = enum_set.next_element()? {
-                        let mut c1 = c.clone();
-                        if is_tuple {
-                            let Value::Tuple(tuple) = &elem else {
-                                panic!("ClassCastException: o elemento não é uma tupla");
-                            };
-                            for (i, var) in bvars.iter().enumerate() {
-                                let Some(value) = tuple.elems.get(i) else {
-                                    panic!("ArrayIndexOutOfBoundsException: Index {i} out of bounds for length {}", tuple.elems.len());
-                                };
-                                c1 = c1.cons(*var, Obj::Value(value.clone()));
-                            }
-                        } else {
-                            c1 = c1.cons(bvars[0], Obj::Value(elem.clone()));
-                        }
-                        let bval = self.eval(pred, &c1, s0, s1, control)?;
-                        let Value::Bool(keep) = bval else {
-                            return fail(format!(
-                                "Attempted to evaluate an expression of form {{x \\in S : P(x)}} when P was {}.\n{}",
-                                bval.kind_string(),
-                                self.node_text(pred)
-                            ));
-                        };
-                        if keep {
-                            check_room(vals.len())?;
-                            vals.push(elem);
-                        }
-                    }
-                    return Ok(set_source(expr, Value::set(vals, in_val.is_normalized())));
-                }
-                let vars = if is_tuple {
-                    PredVars::Tuple(bvars)
-                } else {
-                    PredVars::One(bvars[0])
-                };
-                Ok(set_source(
-                    expr,
-                    SetPredValue::new(
-                        &self.handle(),
-                        vars,
-                        in_val,
-                        pred,
-                        c.clone(),
-                        s0,
-                        s1,
-                        control,
-                    ),
-                ))
-            }
+            OPCODE_SSO => self.eval_sso_op(expr, c, s0, s1, control),
             OPCODE_SUBSET => {
                 let arg = self.eval(args[0], c, s0, s1, control)?;
                 Ok(set_source(expr, Value::subset(arg)))
@@ -287,44 +235,130 @@ impl ToolInner {
                 Value::union_of(arg).map(|value| set_source(expr, value))
             }
             OPCODE_SETDIFF => {
-                let arg1 = self.eval(args[0], c, s0, s1, control)?;
-                let arg2 = self.eval(args[1], c, s0, s1, control)?;
+                let arg1_owned;
+                let arg1 = match self.eval_borrowed(args[0], c, s0, s1, control)? {
+                    Some(v) => v,
+                    None => {
+                        arg1_owned = self.eval(args[0], c, s0, s1, control)?;
+                        &arg1_owned
+                    }
+                };
+                if arg1.is_reducible()
+                    && !crate::callstack::recording_threads()
+                    && !crate::coverage::enabled()
+                    && self
+                        .info(args[1])
+                        .is_some_and(|info| info.opcode() == OPCODE_SE)
+                {
+                    let rhs_ops = &self.sema.op_appl(args[1]).operands;
+                    if rhs_ops.len() == 1 {
+                        let elem_owned;
+                        let elem = match self.eval_borrowed(rhs_ops[0], c, s0, s1, control)? {
+                            Some(v) => v,
+                            None => {
+                                elem_owned = self.eval(rhs_ops[0], c, s0, s1, control)?;
+                                &elem_owned
+                            }
+                        };
+                        return arg1
+                            .reducible_diff_singleton(elem)
+                            .map(|value| set_source(expr, value));
+                    }
+                }
+                let arg2_owned;
+                let arg2 = match self.eval_borrowed(args[1], c, s0, s1, control)? {
+                    Some(v) => v,
+                    None => {
+                        arg2_owned = self.eval(args[1], c, s0, s1, control)?;
+                        &arg2_owned
+                    }
+                };
                 if arg1.is_reducible() {
                     return arg1
-                        .reducible_diff(&arg2)
+                        .reducible_diff(arg2)
                         .map(|value| set_source(expr, value));
                 }
-                Ok(set_source(expr, Value::diff(arg1, arg2)))
+                Ok(set_source(expr, Value::diff(arg1.clone(), arg2.clone())))
             }
             OPCODE_CAP => {
-                let arg1 = self.eval(args[0], c, s0, s1, control)?;
-                let arg2 = self.eval(args[1], c, s0, s1, control)?;
+                let arg1_owned;
+                let arg1 = match self.eval_borrowed(args[0], c, s0, s1, control)? {
+                    Some(v) => v,
+                    None => {
+                        arg1_owned = self.eval(args[0], c, s0, s1, control)?;
+                        &arg1_owned
+                    }
+                };
+                let arg2_owned;
+                let arg2 = match self.eval_borrowed(args[1], c, s0, s1, control)? {
+                    Some(v) => v,
+                    None => {
+                        arg2_owned = self.eval(args[1], c, s0, s1, control)?;
+                        &arg2_owned
+                    }
+                };
                 if arg1.is_reducible() {
                     return arg1
-                        .reducible_cap(&arg2)
+                        .reducible_cap(arg2)
                         .map(|value| set_source(expr, value));
                 }
                 if arg2.is_reducible() {
                     return arg2
-                        .reducible_cap(&arg1)
+                        .reducible_cap(arg1)
                         .map(|value| set_source(expr, value));
                 }
-                Ok(set_source(expr, Value::cap(arg1, arg2)))
+                Ok(set_source(expr, Value::cap(arg1.clone(), arg2.clone())))
             }
             OPCODE_CUP => {
-                let arg1 = self.eval(args[0], c, s0, s1, control)?;
-                let arg2 = self.eval(args[1], c, s0, s1, control)?;
+                let arg1_owned;
+                let arg1 = match self.eval_borrowed(args[0], c, s0, s1, control)? {
+                    Some(v) => v,
+                    None => {
+                        arg1_owned = self.eval(args[0], c, s0, s1, control)?;
+                        &arg1_owned
+                    }
+                };
+                if arg1.is_reducible()
+                    && !crate::callstack::recording_threads()
+                    && !crate::coverage::enabled()
+                    && self
+                        .info(args[1])
+                        .is_some_and(|info| info.opcode() == OPCODE_SE)
+                {
+                    let rhs_ops = &self.sema.op_appl(args[1]).operands;
+                    if rhs_ops.len() == 1 {
+                        let elem_owned;
+                        let elem = match self.eval_borrowed(rhs_ops[0], c, s0, s1, control)? {
+                            Some(v) => v,
+                            None => {
+                                elem_owned = self.eval(rhs_ops[0], c, s0, s1, control)?;
+                                &elem_owned
+                            }
+                        };
+                        return arg1
+                            .reducible_cup_singleton(elem)
+                            .map(|value| set_source(expr, value));
+                    }
+                }
+                let arg2_owned;
+                let arg2 = match self.eval_borrowed(args[1], c, s0, s1, control)? {
+                    Some(v) => v,
+                    None => {
+                        arg2_owned = self.eval(args[1], c, s0, s1, control)?;
+                        &arg2_owned
+                    }
+                };
                 if arg1.is_reducible() {
                     return arg1
-                        .reducible_cup(&arg2)
+                        .reducible_cup(arg2)
                         .map(|value| set_source(expr, value));
                 }
                 if arg2.is_reducible() {
                     return arg2
-                        .reducible_cup(&arg1)
+                        .reducible_cup(arg1)
                         .map(|value| set_source(expr, value));
                 }
-                Ok(set_source(expr, Value::cup(arg1, arg2)))
+                Ok(set_source(expr, Value::cup(arg1.clone(), arg2.clone())))
             }
             _ => unreachable!("o despachante só manda operadores de conjunto"),
         }

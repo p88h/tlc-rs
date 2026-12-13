@@ -118,6 +118,22 @@ impl CheckBits {
                 .is_some_and(|&word| ((word >> (index % 64)) & 1) != 0),
         }
     }
+
+    #[inline]
+    pub(crate) fn low_word(&self) -> u64 {
+        match self {
+            CheckBits::Inline(word) => *word,
+            CheckBits::Heap(words) => words.first().copied().unwrap_or(0),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn as_words(&self) -> &[u64] {
+        match self {
+            CheckBits::Inline(word) => std::slice::from_ref(word),
+            CheckBits::Heap(words) => words,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -172,6 +188,47 @@ impl CheckMask {
             }
             (CheckMask::Multi(masks), CheckBits::Inline(word)) => (*word & masks[0]) == 0,
             (CheckMask::Multi(masks), CheckBits::Heap(words)) => masks
+                .iter()
+                .zip(words.iter())
+                .all(|(&mask, &word)| (word & mask) == 0),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn passes_u64(&self, word: u64) -> bool {
+        match self {
+            CheckMask::Inline(mask) => (word & *mask) == *mask,
+            CheckMask::Multi(_) => false,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn passes_none_u64(&self, word: u64) -> bool {
+        match self {
+            CheckMask::Inline(mask) => (word & *mask) == 0,
+            CheckMask::Multi(masks) => (word & masks[0]) == 0,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn passes_words(&self, words: &[u64]) -> bool {
+        match self {
+            CheckMask::Inline(mask) => (words.first().copied().unwrap_or(0) & *mask) == *mask,
+            CheckMask::Multi(masks) => {
+                words.len() >= masks.len()
+                    && masks
+                        .iter()
+                        .zip(words.iter())
+                        .all(|(&mask, &word)| (word & mask) == mask)
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn passes_none_words(&self, words: &[u64]) -> bool {
+        match self {
+            CheckMask::Inline(mask) => (words.first().copied().unwrap_or(0) & *mask) == 0,
+            CheckMask::Multi(masks) => masks
                 .iter()
                 .zip(words.iter())
                 .all(|(&mask, &word)| (word & mask) == 0),

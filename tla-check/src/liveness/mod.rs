@@ -3,6 +3,14 @@
 pub mod ast_to_live;
 pub mod be_graph;
 pub mod bt_graph;
+pub(crate) mod compact_bits;
+pub(crate) mod compact_check;
+pub mod compact_graph;
+pub(crate) mod compact_product;
+#[cfg(test)]
+mod compact_tests;
+pub(crate) mod compact_trace;
+pub(crate) mod compact_view;
 pub mod live_check;
 pub mod live_expr;
 pub mod pem;

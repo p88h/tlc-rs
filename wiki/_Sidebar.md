@@ -11,6 +11,7 @@
 6. [Java TLC Parity & TLA+ Benchmarks](./06-Java-TLC-Parity-And-Model-Checking-Benchmarks)
 7. [Guided Samples (Junior-Friendly)](./07-Guided-Samples-For-Developers)
 8. [FuzzTLA Parity & Benchmark Strategy](./08-FuzzTLA-Differential-Parity-And-Benchmark-Strategy)
+9. [Domain Map & Blast Radius](./09-Domain-Map-And-Blast-Radius)
 
 #### Guided Samples (Step-by-Step)
 * [S01 — Two-Phase Commit](./Sample-01-Two-Phase-Commit)
@@ -32,6 +33,7 @@
 6. [06 — Java TLC Parity & TLA+ Benchmarks (LLM)](./06-Java-TLC-Parity-And-Model-Checking-Benchmarks-LLM)
 7. [07 — Guided Samples Router (LLM)](./07-Guided-Samples-For-Developers-LLM)
 8. [08 — FuzzTLA Parity & Benchmark Strategy (LLM)](./08-FuzzTLA-Differential-Parity-And-Benchmark-Strategy-LLM)
+9. [09 — Domain Map & Blast Radius (LLM)](./09-Domain-Map-And-Blast-Radius-LLM)
 * [S01 (LLM)](./Sample-01-Two-Phase-Commit-LLM) · [S02 (LLM)](./Sample-02-Payment-Escrow-Dead-Code-LLM) · [S03 (LLM)](./Sample-03-Broken-Mutex-Race-Condition-LLM)
 * [S04 (LLM)](./Sample-04-Dining-Philosophers-Deadlock-LLM) · [S05 (LLM)](./Sample-05-Unfair-Channel-Livelock-LLM) · [S06 (LLM)](./Sample-06-Unbounded-Queue-Resource-Limits-LLM)
 * [S07 (LLM)](./Sample-07-Tax-Reform-Pricing-Engine-LLM) · [S08 (LLM)](./Sample-08-Engine-Self-Verification-LLM) · [S09 (LLM)](./Sample-09-PlusCal-Token-Bucket-LLM)

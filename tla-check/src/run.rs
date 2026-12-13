@@ -60,6 +60,7 @@ pub enum Mode {
     Simulate {
         /// `num=N`: o número de traças; sem ele, o jar gera traças para sempre.
         trace_num: Option<i64>,
+        trace_file: Option<String>,
     },
 }
 
@@ -351,21 +352,23 @@ fn process_unlimited(request: &ProcessRequest) -> Outcome {
             if request.options.coverage.is_some() {
                 tool.install_coverage();
             }
-            if let Mode::Simulate { trace_num } = request.options.mode {
-                if !lock(&tool.spec).temporals.is_empty() {
-                    // O jar checa a propriedade temporal de cada traça (`LiveCheck1`); o binário
-                    // ainda não porta essa checagem, e simulá-la pela metade seria pior.
-                    return Outcome::Refused(
-                        "Error: tlc-rs does not support -simulate on a model with temporal properties (TLC 2.19 checks each simulated trace against them).".to_string(),
-                    );
-                }
+            if let Mode::Simulate {
+                trace_num,
+                trace_file,
+            } = &request.options.mode
+            {
+                let liveness = match crate::checker::Liveness::new(&tool) {
+                    Ok(liveness) => liveness,
+                    Err(error) => return Outcome::Finished(report::escaped(&error)),
+                };
                 tla_msg::telemetry::state().set_stage(tla_msg::telemetry::Stage::Simulate);
-                let settings = crate::simulator::Settings::from_options(
-                    trace_num,
+                let mut settings = crate::simulator::Settings::from_options(
+                    *trace_num,
                     request.options.depth,
                     request.options.aril,
                 );
-                let code = crate::simulator::simulate(
+                settings.trace_file = trace_file.clone();
+                let code = crate::simulator::simulate_with_liveness(
                     &tool,
                     deadlock,
                     request.options.continuation,
@@ -373,6 +376,7 @@ fn process_unlimited(request: &ProcessRequest) -> Outcome {
                     request.options.difftrace,
                     settings,
                     request.options.seed,
+                    liveness,
                 );
                 return Outcome::Finished(code);
             }

@@ -28,7 +28,7 @@ HOW_MUCH=modes=3,proven_invariants=5
 | :--- | :--- | :--- |
 | Claude Code / Antigravity | `<PROJECT>/.mcp.json` | `{"mcpServers": {"tlc-rs": {"command": "tlc-rs", "args": [...]}}}` |
 | Cursor | `<PROJECT>/.cursor/mcp.json` | `{"mcpServers": {"tlc-rs": {"command": "tlc-rs", "args": [...]}}}` |
-| OpenCode | `<PROJECT>/opencode.json` | `{"mcp": {"tlc-rs": {"type": "local", "command": ["tlc-rs", ...], "enabled": true}}}` |
+| OpenCode | `<PROJECT>/opencode.json` | `{"mcp": {"servers": {"tlc-rs": {"type": "local", "command": ["tlc-rs", ...]}}}}` |
 | OpenAI Codex | `<PROJECT>/.codex/config.toml` | `[mcp_servers.tlc-rs]\ncommand = "tlc-rs"\nargs = [...]` |
 | Portable Skill | `<PROJECT>/.agents/skills/tlc-rs/SKILL.md` | `<= 45` lines router + `references/*` (`<= 75` lines each) |
 

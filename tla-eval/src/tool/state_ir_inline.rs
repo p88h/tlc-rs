@@ -93,6 +93,60 @@ pub(super) fn eval_quant(
                 _ => None,
             }
         }
+        QuantIr::SetDiff(lhs_ir, rhs_ir) => {
+            let lhs = lhs_ir.eval_ref(env)?.into_owned();
+            let rhs = rhs_ir.eval_ref(env)?.into_owned();
+            match &lhs {
+                Value::Set(set) => {
+                    let elems = set.normalized_elems().ok()?;
+                    let mut short: Option<bool> = None;
+                    for elem in elems {
+                        if matches!(elem, Value::Null) {
+                            env.regs[r] = Value::Null;
+                            return None;
+                        }
+                        if rhs.member(elem).ok()? || short.is_some() {
+                            continue;
+                        }
+                        env.regs[r] = elem.clone();
+                        let res = body.eval(env)?;
+                        if forall && !res {
+                            short = Some(false);
+                        } else if !forall && res {
+                            short = Some(true);
+                        }
+                    }
+                    env.regs[r] = Value::Null;
+                    Some(short.unwrap_or(forall))
+                }
+                Value::Interval(intv) => {
+                    if intv.low > intv.high {
+                        return Some(forall);
+                    }
+                    let mut short: Option<bool> = None;
+                    let mut cur = intv.low;
+                    loop {
+                        let elem = Value::Int(cur);
+                        if !rhs.member(&elem).ok()? && short.is_none() {
+                            env.regs[r] = elem;
+                            let res = body.eval(env)?;
+                            if forall && !res {
+                                short = Some(false);
+                            } else if !forall && res {
+                                short = Some(true);
+                            }
+                        }
+                        if cur == intv.high {
+                            break;
+                        }
+                        cur = cur.checked_add(1)?;
+                    }
+                    env.regs[r] = Value::Null;
+                    Some(short.unwrap_or(forall))
+                }
+                _ => None,
+            }
+        }
     }
 }
 

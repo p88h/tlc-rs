@@ -13,6 +13,8 @@ use crate::value::Value;
 pub struct MVPerm {
     elems: Vec<Option<ModelValue>>,
     inv: Vec<u16>,
+    moved_mask: u64,
+    has_high_moves: bool,
     count: usize,
     bijective: bool,
 }
@@ -23,6 +25,8 @@ impl MVPerm {
         MVPerm {
             elems: vec![None; len],
             inv: (0..len as u16).collect(),
+            moved_mask: 0,
+            has_high_moves: false,
             count: 0,
             bijective: true,
         }
@@ -43,9 +47,42 @@ impl MVPerm {
     }
 
     #[inline]
+    pub fn moves_model(&self, key: ModelValue) -> bool {
+        let idx = key.index as usize;
+        if idx < 64 {
+            (self.moved_mask & (1u64 << idx)) != 0
+        } else {
+            self.has_high_moves && self.elems.get(idx).and_then(|slot| *slot).is_some()
+        }
+    }
+
+    #[inline]
+    pub fn fixes_range(&self, base: usize, len: usize) -> bool {
+        if len == 0 {
+            return true;
+        }
+        if base + len <= 64 {
+            let mask = if len == 64 {
+                u64::MAX
+            } else {
+                ((1u64 << len) - 1) << base
+            };
+            return (self.moved_mask & mask) == 0;
+        }
+        if !self.has_high_moves && base >= 64 {
+            return true;
+        }
+        let end = (base + len).min(self.elems.len());
+        self.elems[base.min(end)..end].iter().all(Option::is_none)
+    }
+
+    #[inline]
     pub fn stabilizes_range(&self, base: usize, len: usize) -> bool {
         if !self.bijective || base + len > self.inv.len() {
             return false;
+        }
+        if self.fixes_range(base, len) {
+            return true;
         }
         let lo = base as u16;
         let hi = (base + len) as u16;
@@ -59,10 +96,17 @@ impl MVPerm {
 
     #[inline]
     pub fn map_model(&self, key: ModelValue) -> ModelValue {
-        self.elems
-            .get(key.index as usize)
-            .and_then(|slot| *slot)
-            .unwrap_or(key)
+        let idx = key.index as usize;
+        if idx < 64 {
+            if (self.moved_mask & (1u64 << idx)) == 0 {
+                return key;
+            }
+            return self.elems.get(idx).and_then(|slot| *slot).unwrap_or(key);
+        }
+        if !self.has_high_moves {
+            return key;
+        }
+        self.elems.get(idx).and_then(|slot| *slot).unwrap_or(key)
     }
 
     fn refresh_bijective(&mut self) {
@@ -116,8 +160,14 @@ impl MVPerm {
     /// comparação é o `equals` dos valores de modelo, que recusa valores de tipos diferentes.
     pub fn put(&mut self, key: &ModelValue, value: &ModelValue) -> VResult<()> {
         let same = Value::Model(*key).equals(&Value::Model(*value))?;
-        if !same && self.elems[key.index as usize].is_none() {
-            self.elems[key.index as usize] = Some(*value);
+        let idx = key.index as usize;
+        if !same && self.elems[idx].is_none() {
+            self.elems[idx] = Some(*value);
+            if idx < 64 {
+                self.moved_mask |= 1u64 << idx;
+            } else {
+                self.has_high_moves = true;
+            }
             self.count += 1;
             self.refresh_bijective();
         }
@@ -128,6 +178,11 @@ impl MVPerm {
         if self.elems[index].is_none() {
             if let Some(value) = value {
                 self.elems[index] = Some(value);
+                if index < 64 {
+                    self.moved_mask |= 1u64 << index;
+                } else {
+                    self.has_high_moves = true;
+                }
                 self.count += 1;
                 self.refresh_bijective();
             }

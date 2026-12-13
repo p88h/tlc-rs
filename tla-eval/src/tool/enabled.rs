@@ -12,7 +12,7 @@ use crate::obj::Obj;
 use crate::opcode::*;
 use crate::state::{State, StateFun};
 use crate::tool::ToolInner;
-use crate::values::{FcnLambdaValue, LazyValue, MethodValue};
+use crate::values::{LazyValue, MethodValue};
 
 #[derive(Clone, Copy)]
 pub(super) enum EnabledActs<'a> {
@@ -141,6 +141,9 @@ impl ToolInner {
         s1: &StateFun,
     ) -> VResult<Option<StateFun>> {
         crate::callstack::guard()?;
+        if !crate::callstack::recording_threads() {
+            return self.enabled_impl(pred, acts, c, s0, s1);
+        }
         let _frame = crate::callstack::enter(pred);
         let result = self.enabled_impl(pred, acts, c, s0, s1);
         if let Err(error) = &result {
@@ -157,22 +160,13 @@ impl ToolInner {
         s0: &State,
         s1: &StateFun,
     ) -> VResult<Option<StateFun>> {
-        match self.sema.kind(pred) {
+        let kind = match self.info(pred) {
+            Some(info) => info.kind,
+            None => self.sema.kind(pred),
+        };
+        match kind {
             OP_APPL_KIND => self.enabled_appl_impl(pred, acts, c, s0, s1),
-            LET_IN_KIND => {
-                let Data::LetIn(let_in) = &self.sema.node(pred).data else {
-                    unreachable!("LetInNode")
-                };
-                let mut c1 = c.clone();
-                for op_def in &let_in.op_defs {
-                    if self.sema.arity(*op_def) == 0 {
-                        let body = self.sema.op_def(*op_def).body;
-                        let rhs = LazyValue::new(&self.handle(), body, c1.clone(), true);
-                        c1 = c1.cons(*op_def, Obj::Value(rhs));
-                    }
-                }
-                self.enabled_node(let_in.body, acts, &c1, s0, s1)
-            }
+            LET_IN_KIND => self.enabled_let(pred, acts, c, s0, s1),
             SUBST_IN_KIND | AP_SUBST_IN_KIND => {
                 let (substs, body) = match &self.sema.node(pred).data {
                     Data::SubstIn(subst) | Data::ApSubstIn(subst) => (&subst.substs, subst.body),
@@ -232,8 +226,22 @@ impl ToolInner {
         let args = &appl.operands;
         let alen = args.len();
         let op_node = appl.operator;
-        let mut opcode = self.op_code_of(op_node);
+        let mut opcode = match self.info(pred) {
+            Some(info) => info.opcode(),
+            None => self.op_code_of(op_node),
+        };
         if opcode == 0 {
+            if !c.may_bind(op_node) {
+                if let Some(op_info) = self.info(op_node) {
+                    if op_info.kind == USER_DEFINED_OP_KIND
+                        && op_info.tail.is_none()
+                        && self.op_code_of(op_node) == 0
+                    {
+                        let c1 = self.get_op_context(op_node, args, c, true);
+                        return self.enabled_node(op_info.op_body, acts, &c1, s0, s1);
+                    }
+                }
+            }
             let val = self.lookup_in_state(op_node, c, s0, false);
             if let Obj::Node(node) = &val {
                 if self.is_op_def(*node) {
@@ -307,18 +315,7 @@ impl ToolInner {
                 };
                 self.enabled_node(args[0], acts1, c, s0, s1)
             }
-            OPCODE_BE => {
-                let body = args[0];
-                let s1_state = State::Fun(s1.clone());
-                let mut contexts =
-                    self.contexts(pred, c, s0, Some(&s1_state), eval_control::ENABLED)?;
-                while let Some(c1) = contexts.next_context()? {
-                    if let Some(s2) = self.enabled_node(body, acts, &c1, s0, s1)? {
-                        return Ok(Some(s2));
-                    }
-                }
-                Ok(None)
-            }
+            OPCODE_BE => self.enabled_be(pred, args[0], acts, c, s0, s1),
             OPCODE_BF => {
                 let body = args[0];
                 let s1_state = State::Fun(s1.clone());
@@ -396,58 +393,7 @@ impl ToolInner {
                 }
                 Ok(None)
             }
-            OPCODE_FA => {
-                let s1_state = State::Fun(s1.clone());
-                let mut fval = self.eval(
-                    args[0],
-                    c,
-                    s0,
-                    Some(&s1_state),
-                    eval_control::set_keep_lazy(eval_control::ENABLED),
-                )?;
-                if let Some(fcn) = FcnLambdaValue::of(&fval) {
-                    match fcn.cached_rcd() {
-                        None => {
-                            let c1 = self.get_fcn_context(
-                                fcn,
-                                &fval,
-                                args,
-                                c,
-                                s0,
-                                Some(&s1_state),
-                                eval_control::ENABLED,
-                            )?;
-                            return self.enabled_node(fcn.body, acts, &c1, s0, s1);
-                        }
-                        Some(rcd) => fval = rcd,
-                    }
-                }
-                if fval.is_applicable() {
-                    let arg_val =
-                        self.eval(args[1], c, s0, Some(&s1_state), eval_control::ENABLED)?;
-                    let bval = fval.apply_with(&arg_val, eval_control::ENABLED)?;
-                    let Value::Bool(flag) = bval else {
-                        return fail_params(
-                            ec::TLC_EXPECTED_EXPRESSION_IN_COMPUTING2,
-                            &[
-                                "ENABLED".to_string(),
-                                "boolean".to_string(),
-                                self.node_text(pred),
-                            ],
-                        );
-                    };
-                    if !flag {
-                        return Ok(None);
-                    }
-                } else {
-                    return fail(format!(
-                        "In computing ENABLED, a non-function ({}) was applied as a function.\n{}",
-                        fval.kind_string(),
-                        self.node_text(pred)
-                    ));
-                }
-                self.enabled_acts(acts, s0, s1)
-            }
+            OPCODE_FA => self.enabled_fa(pred, args, acts, c, s0, s1),
             OPCODE_ITE => {
                 let s1_state = State::Fun(s1.clone());
                 let guard = self.eval(args[0], c, s0, Some(&s1_state), eval_control::ENABLED)?;
@@ -523,25 +469,7 @@ impl ToolInner {
             )),
             OPCODE_IN => self.enabled_in(pred, args, acts, c, s0, s1),
             OPCODE_NOP => self.enabled_node(args[0], acts, c, s0, s1),
-            _ => {
-                let s1_state = State::Fun(s1.clone());
-                let bval = self.eval(pred, c, s0, Some(&s1_state), eval_control::ENABLED)?;
-                let Value::Bool(flag) = bval else {
-                    return fail_params(
-                        ec::TLC_EXPECTED_EXPRESSION_IN_COMPUTING,
-                        &[
-                            "ENABLED".to_string(),
-                            "boolean".to_string(),
-                            bval.text()?,
-                            self.node_text(pred),
-                        ],
-                    );
-                };
-                if flag {
-                    return self.enabled_acts(acts, s0, s1);
-                }
-                Ok(None)
-            }
+            _ => self.enabled_bool_fallback(pred, acts, c, s0, s1),
         }
     }
 }

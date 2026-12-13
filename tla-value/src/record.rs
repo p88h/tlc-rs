@@ -208,10 +208,11 @@ impl Record {
         self.read_values(|values| read(&values[index]))
     }
 
-    /// Normaliza o registro e empresta as fatias de nomes e valores de uma só vez.
     #[inline]
     pub fn normalized_parts(&self) -> VResult<(&[Tok], &[Value])> {
-        self.normalize()?;
+        if !self.norm.load(Ordering::Acquire) {
+            self.normalize_slow()?;
+        }
         let names = self
             .names
             .frozen()
@@ -226,15 +227,17 @@ impl Record {
             .unwrap_or_default()
     }
 
-    /// `normalize()`: ordena os campos pelo número de internação do nome; erro se um nome repete.
-    /// Os nomes abertos são compartilhados entre cópias: quem os ordena segura a trava deles do
-    /// começo ao fim, e outra thread que normaliza uma cópia espera e vê os nomes já ordenados
-    /// (CD-TLARS-108, ST-0077). A marca de normalizado sai com `Release`.
+    #[inline]
     pub fn normalize(&self) -> VResult<()> {
         if self.norm.load(Ordering::Acquire) {
             return Ok(());
         }
-        // nomes selados já estão ordenados e sem repetição: os laços não mudariam nada
+        self.normalize_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn normalize_slow(&self) -> VResult<()> {
         if !self.names.is_sealed() {
             if let Some(sorted) = self.names.edit(|names| self.sort_in_place(names)) {
                 sorted?;

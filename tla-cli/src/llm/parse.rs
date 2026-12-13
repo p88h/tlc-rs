@@ -151,7 +151,10 @@ pub fn build(
     }
     for line in &captured.stderr {
         let trimmed = line.trim();
-        if !trimmed.is_empty() && error_line.is_none() {
+        if !trimmed.is_empty()
+            && error_line.is_none()
+            && !trimmed.starts_with(tla_msg::slow::NOTICE_PREFIX)
+        {
             error_line = Some(sanitize(trimmed.trim_start_matches("Error: ")));
         }
     }
@@ -176,14 +179,16 @@ pub fn build(
         .map(|s| s.action.clone())
         .unwrap_or_else(|| "-".to_string());
 
+    let stuck = tla_msg::slow::stuck();
     let why_text = build_why(
         what_code,
         error_line.as_deref(),
         limit,
         &dead_actions,
         queue,
+        stuck.as_deref(),
     );
-    let how_text = build_how(what_code, ctx, &dead_actions, &where_spec);
+    let how_text = build_how(what_code, ctx, &dead_actions, &where_spec, stuck.is_some());
     let spec_dir = std::path::Path::new(&ctx.spec)
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -331,7 +336,11 @@ fn build_why(
     limit: Option<&str>,
     dead_actions: &[String],
     queue: u64,
+    stuck: Option<&str>,
 ) -> String {
+    if let (true, Some(place)) = (what_code == "LIMIT_STOPPED", stuck) {
+        return clip(&format!("Limit reached inside a {}.", sanitize(place)), 220);
+    }
     if what_code == "EARLY_EXIT_INCOMPLETE" {
         return format!(
             "Search stopped early via TLCSet exit with {queue} unexplored state(s) remaining on queue."
@@ -364,9 +373,16 @@ fn build_how(
     ctx: &RunContext,
     dead_actions: &[String],
     where_spec: &str,
+    slow_eval: bool,
 ) -> String {
     let q_cfg = shell_arg(&ctx.cfg);
     let q_spec = shell_arg(&ctx.spec);
+    if what_code == "LIMIT_STOPPED" && slow_eval {
+        return format!(
+            "Reduce the constants or the set at the place in WHY. Or raise --tlcrs-max-time and replay with: tlc-rs -workers 1 -fp {} -seed {} -config {q_cfg} {q_spec}",
+            ctx.fp_index, ctx.seed
+        );
+    }
     if what_code == "PAUSED_CHECKPOINT" {
         if let Some(dir) = &ctx.checkpoint_dir {
             let q_dir = shell_arg(&dir.display().to_string());
@@ -426,6 +442,7 @@ fn is_untrusted_spec_line(line: &str) -> bool {
         "Starting SANY",
         "SANY finished",
         "Starting...",
+        "Stopped inside: ",
         "Computing initial states",
         "Computed ",
         "Finished ",

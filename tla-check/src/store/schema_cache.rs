@@ -1,13 +1,16 @@
+// obsidian-vault/01-Architecture/FRONTIER-STORE.md
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tla_intern::Tok;
+use tla_value::model::ModelValue;
 use tla_value::shared::SharedList;
 use tla_value::Value;
 
 const MAX_GLOBAL_SCHEMAS: usize = 4_096;
 const PTR_CACHE_SLOTS: usize = 64;
+const MODEL_CACHE_SLOTS: usize = 64;
 const MAX_LOCAL_ARC_REFS: usize = 2_048;
 const MAX_POOLED_BUFS: usize = 8;
 const MAX_POOLED_BUF_CAP: usize = 256 * 1024;
@@ -36,12 +39,14 @@ impl AtomKey {
 }
 
 type FcnSchemaStore = Vec<(Box<[AtomKey]>, Box<[Value]>)>;
+type ModelKey = (u32, u16, u16);
 
 #[derive(Debug)]
 pub struct SchemaBook {
     id: u64,
     rcd_names: Mutex<Vec<Box<[Tok]>>>,
     fcn_domains: Mutex<FcnSchemaStore>,
+    models: Mutex<Vec<ModelKey>>,
 }
 
 impl Default for SchemaBook {
@@ -56,6 +61,7 @@ impl SchemaBook {
             id: NEXT_BOOK_ID.fetch_add(1, Ordering::Relaxed),
             rcd_names: Mutex::new(Vec::new()),
             fcn_domains: Mutex::new(Vec::new()),
+            models: Mutex::new(Vec::new()),
         }
     }
 
@@ -137,6 +143,50 @@ impl SchemaBook {
         };
         TLS_FCN_DEC.with(|cell| cell.borrow_mut().put(self.id, idx, Arc::clone(&fresh)));
         fresh
+    }
+
+    #[inline]
+    pub fn intern_model(&self, m: &ModelValue) -> Option<u32> {
+        let key = (m.val.get(), m.index, m.ty);
+        if let Some(hit) = TLS_MODEL_ENC.with(|cell| cell.borrow().lookup(self.id, key)) {
+            return Some(hit);
+        }
+        let id = {
+            let mut guard = self.models.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(pos) = guard.iter().position(|&k| k == key) {
+                pos as u32
+            } else if guard.len() < MAX_GLOBAL_SCHEMAS {
+                let pos = guard.len() as u32;
+                guard.push(key);
+                pos
+            } else {
+                return None;
+            }
+        };
+        TLS_MODEL_ENC.with(|cell| cell.borrow_mut().insert(self.id, key, id));
+        Some(id)
+    }
+
+    #[inline]
+    pub fn resolve_model(&self, id: u32) -> ModelValue {
+        let idx = id as usize;
+        if let Some((tok, index, ty)) = TLS_MODEL_DEC.with(|cell| cell.borrow().get(self.id, idx)) {
+            return ModelValue {
+                val: Tok::from_raw(tok),
+                index,
+                ty,
+            };
+        }
+        let key = {
+            let guard = self.models.lock().unwrap_or_else(|e| e.into_inner());
+            guard[idx]
+        };
+        TLS_MODEL_DEC.with(|cell| cell.borrow_mut().put(self.id, idx, key));
+        ModelValue {
+            val: Tok::from_raw(key.0),
+            index: key.1,
+            ty: key.2,
+        }
     }
 }
 
@@ -232,6 +282,86 @@ impl<T> IdDecodeCache<T> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ModelSlot {
+    book_id: u64,
+    key: ModelKey,
+    id: u32,
+}
+
+struct ModelEncCache {
+    slots: [ModelSlot; MODEL_CACHE_SLOTS],
+}
+
+impl ModelEncCache {
+    const fn new() -> Self {
+        Self {
+            slots: [ModelSlot {
+                book_id: 0,
+                key: (0, 0, 0),
+                id: u32::MAX,
+            }; MODEL_CACHE_SLOTS],
+        }
+    }
+
+    #[inline]
+    fn slot_idx(key: ModelKey) -> usize {
+        ((key.0.wrapping_mul(2_654_435_761) >> 26) as usize
+            ^ (key.1 as usize)
+            ^ ((key.2 as usize) << 3))
+            & (MODEL_CACHE_SLOTS - 1)
+    }
+
+    #[inline]
+    fn lookup(&self, book_id: u64, key: ModelKey) -> Option<u32> {
+        let slot = &self.slots[Self::slot_idx(key)];
+        if slot.book_id == book_id && slot.id != u32::MAX && slot.key == key {
+            Some(slot.id)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, book_id: u64, key: ModelKey, id: u32) {
+        let idx = Self::slot_idx(key);
+        self.slots[idx] = ModelSlot { book_id, key, id };
+    }
+}
+
+struct ModelDecCache {
+    book_id: u64,
+    items: Vec<Option<ModelKey>>,
+}
+
+impl ModelDecCache {
+    const fn new() -> Self {
+        Self {
+            book_id: 0,
+            items: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn get(&self, book_id: u64, idx: usize) -> Option<ModelKey> {
+        if self.book_id != book_id {
+            return None;
+        }
+        self.items.get(idx).copied().flatten()
+    }
+
+    fn put(&mut self, book_id: u64, idx: usize, key: ModelKey) {
+        if self.book_id != book_id {
+            self.book_id = book_id;
+            self.items.clear();
+        }
+        if self.items.len() <= idx {
+            self.items.resize(idx + 1, None);
+        }
+        self.items[idx] = Some(key);
+    }
+}
+
 type FallbackRcdVec = Vec<(Vec<Tok>, Arc<SharedList<Tok>>)>;
 type FallbackDomVec = Vec<(Vec<AtomKey>, Arc<SharedList<Value>>)>;
 
@@ -240,9 +370,20 @@ thread_local! {
     static TLS_FCN_ENC: RefCell<PtrEncodeCache<Value>> = const { RefCell::new(PtrEncodeCache::new()) };
     static TLS_RCD_DEC: RefCell<IdDecodeCache<Tok>> = const { RefCell::new(IdDecodeCache::new()) };
     static TLS_FCN_DEC: RefCell<IdDecodeCache<Value>> = const { RefCell::new(IdDecodeCache::new()) };
+    static TLS_MODEL_ENC: RefCell<ModelEncCache> = const { RefCell::new(ModelEncCache::new()) };
+    static TLS_MODEL_DEC: RefCell<ModelDecCache> = const { RefCell::new(ModelDecCache::new()) };
     static TLS_SLAB_BUFS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+    static TLS_REC_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static TLS_FALLBACK_RCD: RefCell<FallbackRcdVec> = const { RefCell::new(Vec::new()) };
     static TLS_FALLBACK_DOM: RefCell<FallbackDomVec> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn with_record_scratch<R>(f: impl FnOnce(&mut Vec<u8>) -> R) -> R {
+    TLS_REC_SCRATCH.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        buf.clear();
+        f(&mut buf)
+    })
 }
 
 pub fn fallback_rcd_schema(names: Vec<Tok>) -> Arc<SharedList<Tok>> {

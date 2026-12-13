@@ -1,0 +1,29 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running Random Simulation with seed 1 with 1 worker on <CORES> cores with <HEAP>MB heap and <OFFHEAP>MB offheap memory [pid: <PID>] (<ENV>).
+Parsing file <SPECDIR>/SimulateTemporal.tla
+Parsing file <STDLIB>/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module SimulateTemporal
+Starting... (<DATETIME>)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computed 1 initial states...
+Error: Temporal properties were violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+x = 0
+
+State 2: <Next line 5, col 9 to line 5, col 24 of module SimulateTemporal>
+x = 1
+
+State 3: <Next line 5, col 9 to line 5, col 24 of module SimulateTemporal>
+x = 2
+
+Back to state 1: <Next line 5, col 9 to line 5, col 24 of module SimulateTemporal>
+
+The number of states generated: 6
+Simulation using seed 1 and aril 0
+Progress: 6 states checked.
+Finished in <DURATION> at (<DATETIME>)
+status exit:13

@@ -88,17 +88,18 @@ Replace `/abs/path/to/project` with your repository's canonical absolute path:
    {
      "$schema": "https://opencode.ai/config.json",
      "mcp": {
-       "tlc-rs": {
-         "type": "local",
-         "command": [
-           "tlc-rs",
-           "--tlcrs-mcp",
-           "--tlcrs-mcp-root",
-           "/abs/path/to/project",
-           "--tlcrs-mcp-mode",
-           "readonly"
-         ],
-         "enabled": true
+       "servers": {
+         "tlc-rs": {
+           "type": "local",
+           "command": [
+             "tlc-rs",
+             "--tlcrs-mcp",
+             "--tlcrs-mcp-root",
+             "/abs/path/to/project",
+             "--tlcrs-mcp-mode",
+             "readonly"
+           ]
+         }
        }
      }
    }

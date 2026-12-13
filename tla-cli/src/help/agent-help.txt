@@ -34,7 +34,7 @@ TOPICS
   refused (exit 2):   none of the options (only some forms and combinations; topic refused-options)
   limits (off by default):   --tlcrs-max-time, --tlcrs-max-output, --tlcrs-max-memory, --tlcrs-max-disk and the variables TLCRS_MAX_TIME, TLCRS_MAX_OUTPUT, TLCRS_MAX_MEMORY, TLCRS_MAX_DISK
   history of runs (off by default):   --tlcrs-history, --tlcrs-home, --tlcrs-history-keep, --tlcrs-history-max-size, the variables TLCRS_HISTORY, TLCRS_HOME, TLCRS_HISTORY_KEEP, TLCRS_HISTORY_MAX_SIZE, and the command --tlcrs-runs with list, show, clean, query, summary, stop, pause and watch
-  llm and engineer reports (off by default):   --tlcrs-llm, --tlcrs-explain, --tlcrs-report-html, --tlcrs-trace-json, --tlcrs-mermaid, --tlcrs-dump-mermaid, --tlcrs-dump-mermaid-max and the variables TLCRS_LLM, TLCRS_EXPLAIN, TLCRS_REPORT_HTML, TLCRS_TRACE_JSON, TLCRS_MERMAID, TLCRS_DUMP_MERMAID, TLCRS_DUMP_MERMAID_MAX
+  llm and engineer reports (off by default):   --tlcrs-llm, --tlcrs-explain, --tlcrs-report-html, --tlcrs-trace-json, --tlcrs-mermaid, --tlcrs-dump-mermaid, --tlcrs-dump-mermaid-max, --tlcrs-action-params and the variables TLCRS_LLM, TLCRS_EXPLAIN, TLCRS_REPORT_HTML, TLCRS_TRACE_JSON, TLCRS_MERMAID, TLCRS_DUMP_MERMAID, TLCRS_DUMP_MERMAID_MAX, TLCRS_ACTION_PARAMS
   static preflight and PlusCal (off by default):   --tlcrs-pcal, --tlcrs-sany, --tlcrs-translate and the variable TLCRS_TRANSLATE
   native MCP server (off by default):   --tlcrs-mcp, --tlcrs-mcp-config
   impact on the machine (off by default):   --tlcrs-priority and the variable TLCRS_PRIORITY
@@ -50,7 +50,7 @@ OPTIONS TLC 2.19 HAS AND THIS PROGRAM ALSO RUNS
   -generateSpecTE             turns on the Toolbox protocol and the SpecTE notice; the SpecTE pair itself is refused (exit 2) when the run ends with an error trace
   -lncheck <strategy>         liveness checking strategy: final and seqfinal check once, at the end; anything else keeps the periodic check
   -recover <dir>              resumes the search from a checkpoint that -checkpoint wrote in <dir> (a checkpoint of TLC 2.19 itself is refused, exit 2)
-  -simulate [num=N]           random simulation instead of the breadth-first search; -depth sets the length of each trace and -seed the draw, and without num= it never ends
+  -simulate [num=N,file=F]   random simulation instead of the breadth-first search; -depth sets the length of each trace and -seed the draw, and without num= it never ends; file=F writes each successful trace as F_<worker>_<trace>; temporal properties are checked on each trace
   -tool                       the Toolbox protocol: every message between @!@!@STARTMSG and @!@!@ENDMSG
   -userFile <file>            writes the output of TLC.Print and TLC.PrintT to <file> (created or truncated) instead of standard output; a path that cannot be opened is a usage error
 
@@ -189,7 +189,6 @@ A missing module or configuration file ends with an error message and a non-zero
 
 @topic refused-options
 No option of TLC 2.19's help is refused anymore: every one of them is run (the options with a mode of their own are listed in the OPTIONS section of topic general, the others have a topic each). The topic stays for the forms that tlc-rs still refuses, in writing: standard error, exit code 2, nothing is checked. A usage error (exit code 1) on the same line is reported first.
-  -simulate file=<file>          a trace file for the simulation is not written
   -dfid with -dump, -checkpoint, -recover, -coverage, -continue or -tool
 Refusal text on standard error: "Error: tlc-rs does not support <what was asked> (TLC 2.19 accepts it)." followed by "tlc-rs refuses instead of ignoring: no model checking was done."
 Refusals are tracked as work to do.
@@ -211,7 +210,7 @@ Refusals are tracked as work to do.
 
 @topic refused-models
 Models are not refused for temporal properties or for carrying a PlusCal algorithm. A configuration that names a temporal property is checked (liveness and fairness), and a module with --algorithm is read from the TLA+ translation already in the file, as TLC does; nothing is translated.
-What is still refused with exit code 2 (standard error, nothing is checked) is a request tlc-rs does not reproduce yet: an argument form of an option (such as -simulate file=) or a combination (such as -dfid with -tool), and the message names it (topic refused-options). No option of TLC 2.19's help is refused. A refused run never writes the success line, so it is never reported as valid (topic verdict).
+What is still refused with exit code 2 (standard error, nothing is checked) is a combination (such as -dfid with -tool) that tlc-rs does not reproduce yet, and the message names it (topic refused-options). No option of TLC 2.19's help is refused. A refused run never writes the success line, so it is never reported as valid (topic verdict).
 
 @topic -h
 -h, -help, --help
@@ -392,6 +391,12 @@ Bare --tlcrs-dump-mermaid (or =on, =stdout, =-) writes the diagram to standard o
 Sets the maximum number of distinct reachable state nodes rendered by --tlcrs-dump-mermaid (default 200, range 1 to 100000).
 When the reachable state space exceeds <N> distinct states, model checking still explores all states for an exact verdict and appends a Mermaid truncation note reporting the omitted state and edge counts.
 
+@topic --tlcrs-action-params
+--tlcrs-action-params[=on|off]   (or TLCRS_ACTION_PARAMS=1 or 0)
+Off by default. Shows the parameter values of each action in the headers of an error trace, as newer TLC builds do: State 2: <Step(p1) line 6, col 12 to line 6, col 42 of module M>.
+Values are joined by "," without spaces and printed as TLC prints a value; an action without parameters keeps the default header. Also applies to Back to state lines and to the action fields of --tlcrs-llm, --tlcrs-explain, --tlcrs-trace-json, --tlcrs-mermaid and --tlcrs-report-html.
+With the option off, output is byte for byte the same as TLC 2.19. The search, the state counts and the exit code do not change.
+
 @topic --tlcrs-pcal
 tlc-rs --tlcrs-pcal [--check | --stdout | --report-labels] <Spec>[.tla]
 Standalone PlusCal translator without JVM. Reads <Spec>.tla and updates the BEGIN/END TRANSLATION block atomically (exit code 0), or inserts a new block with chksum(pcal) and chksum(tla).
@@ -438,6 +443,7 @@ Defaults to all when no host argument is given. Exit code 0.
 @alias TLCRS_MERMAID --tlcrs-mermaid
 @alias TLCRS_DUMP_MERMAID --tlcrs-dump-mermaid
 @alias TLCRS_DUMP_MERMAID_MAX --tlcrs-dump-mermaid-max
+@alias TLCRS_ACTION_PARAMS --tlcrs-action-params
 @alias TLCRS_TRANSLATE --tlcrs-translate
 
 # Synonyms (card CD-TLARS-028): words that lead to a topic by the loose match of --help-llm.
@@ -566,3 +572,6 @@ Defaults to all when no host argument is given. Exit code 0.
 @synonym dump-mermaid --tlcrs-dump-mermaid
 @synonym state-graph --tlcrs-dump-mermaid
 @synonym commutativity --tlcrs-sany
+@synonym parameters --tlcrs-action-params
+@synonym params --tlcrs-action-params
+@synonym actor --tlcrs-action-params

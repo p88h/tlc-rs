@@ -46,7 +46,7 @@ HOW_MUCH=steps=4,outputs=7,mcp_tools=5,deps=0
 | **Preflight** | `--tlcrs-sany [-config <Cfg>] [-nowarning] <Spec>` / `--tlcrs-pcal [--check\|--stdout\|--report-labels] <Spec>` / `--tlcrs-translate` (`TLCRS_TRANSLATE=1`) | Zero-JVM PlusCal + SANY (`< 2 ms`); emits `ACTION_READS`, `ACTION_WRITES`, and `INDEPENDENT_PAIRS`. |
 | **Resource Caps** | `--tlcrs-max-time <60s\|10m\|2h>` (`TLCRS_MAX_TIME`), `--tlcrs-max-memory <2GiB>` (`TLCRS_MAX_MEMORY`), `--tlcrs-max-output <10MiB>` (`TLCRS_MAX_OUTPUT`), `--tlcrs-max-disk <1GiB\|10%>` (`TLCRS_MAX_DISK`) | Halts cleanly with partial totals (`exit=4`, `WHAT=LIMIT_STOPPED`, `proof=no`). |
 | **History & Live** | `--tlcrs-history` (`TLCRS_HISTORY=1`), `--tlcrs-home <abs_dir>` (`TLCRS_HOME`), `--tlcrs-runs list\|show\|summary\|query\|pause\|stop\|watch\|clean`, `--tlcrs-priority normal\|low\|background` | `query` emits `DECISION=KEEP\|PAUSE\|STOP\|STOP_OR_PAUSE`; `pause` writes checkpoint (`-recover <dir>`). |
-| **Classic TLC** | `-config <Cfg>`, `-workers <N\|auto>`, `-coverage <min>`, `-deadlock`, `-dfid <depth>`, `-simulate [num=N] -depth <D> -seed <S>`, `-checkpoint <min>`, `-recover <dir>`, `-dump [dot] <file>`, `-difftrace`, `-terse`, `-view` | `-deadlock` disables deadlock errors; `-coverage 1` populates `dead_actions` and `dead_count`. |
+| **Classic TLC** | `-config <Cfg>`, `-workers <N\|auto>`, `-coverage <min>`, `-deadlock`, `-dfid <depth>`, `-simulate [num=N,file=F] -depth <D> -seed <S>`, `-checkpoint <min>`, `-recover <dir>`, `-dump [dot] <file>`, `-difftrace`, `-terse`, `-view` | `-deadlock` disables deadlock errors; `file=F` writes successful trace modules; temporal properties are checked per trace; `-coverage 1` populates `dead_actions` and `dead_count`. |
 
 ## 5. MCP Tools (`tlc-rs --tlcrs-mcp [--tlcrs-mcp-root <ABS_DIR>] [--tlcrs-mcp-mode full|stateless|readonly]`)
 
@@ -54,7 +54,7 @@ HOW_MUCH=steps=4,outputs=7,mcp_tools=5,deps=0
 | :--- | :--- | :--- |
 | `tlcrs_sany_check` | `{spec*, config?}` | `{tool, exit, ok, action_reads, action_writes, independent_pairs, report_5w2h, stderr}` |
 | `tlcrs_pcal_translate` | `{spec*, check_only?: bool}` (`check_only:true` required in `readonly`) | `{tool, exit, ok, report_5w2h, stderr}` |
-| `tlcrs_check_run` | `{spec*, config?, translate_pcal?: bool, workers?: 1..64 (auto default), max_time?: "60s", max_memory?: "2GiB", coverage?: true, recover_from?, async_run?: bool, home?}` | Sync: `{tool, exit, ok, proof, report_5w2h, trace, mermaid, stderr}` \| Async (`full` only): `{tool, async, run_id, home}` |
+| `tlcrs_check_run` | `{spec*, config?, translate_pcal?: bool, action_params?: bool, workers?: 1..64 (auto default), max_time?: "60s", max_memory?: "2GiB", coverage?: true, recover_from?, async_run?: bool, home?}` | Sync: `{tool, exit, ok, proof, report_5w2h, trace, mermaid, stderr}` \| Async (`full` only): `{tool, async, run_id, home}` |
 | `tlcrs_runs_query` | `{run_id?, home?}` (`full` mode only) | `{tool, exit, ok, report_5w2h}` |
 | `tlcrs_runs_control` | `{action*: "pause"\|"stop"\|"list", run_id?, home?}` (`full` mode only) | `{tool, action, exit, ok, stdout, stderr}` |
 

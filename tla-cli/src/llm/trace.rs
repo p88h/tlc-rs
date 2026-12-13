@@ -136,7 +136,7 @@ pub fn parse_state_header(line: &str) -> Option<(usize, String, String)> {
     if inner == "Initial predicate" {
         return Some((num, "<Init>".to_string(), "-".to_string()));
     }
-    if let Some((name, loc)) = inner.split_once(" line ") {
+    if let Some((name, loc)) = split_location(inner) {
         let line_num = loc.split(',').next().unwrap_or("0").trim();
         let col_num = loc
             .split("col ")
@@ -151,6 +151,31 @@ pub fn parse_state_header(line: &str) -> Option<(usize, String, String)> {
         ));
     }
     Some((num, clean_field(inner), "-".to_string()))
+}
+
+pub fn split_location(inner: &str) -> Option<(&str, &str)> {
+    inner
+        .rmatch_indices(" line ")
+        .map(|(at, marker)| (&inner[..at], &inner[at + marker.len()..]))
+        .find(|(_, loc)| is_location(loc))
+}
+
+fn is_location(loc: &str) -> bool {
+    let number = |text: &str| -> Option<usize> {
+        let digits = text.chars().take_while(char::is_ascii_digit).count();
+        (digits > 0).then_some(digits)
+    };
+    let mut rest = loc;
+    for marker in [", col ", " to line ", ", col ", " of module "] {
+        let Some(digits) = number(rest) else {
+            return false;
+        };
+        let Some(next) = rest[digits..].strip_prefix(marker) else {
+            return false;
+        };
+        rest = next;
+    }
+    !rest.is_empty() && !rest.contains(' ')
 }
 
 pub fn clean_field(value: &str) -> String {

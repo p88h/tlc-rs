@@ -7,15 +7,21 @@ mod bitset;
 mod checks;
 mod compiled;
 mod compiled_build;
+mod const_fold;
+#[cfg(test)]
+mod const_fold_tests;
 mod contexts;
+mod direct_fcn;
 mod enabled;
 mod enabled_unchanged;
 mod eval;
 mod eval_appl;
 mod eval_except;
 mod eval_funcs;
+mod eval_in;
 mod eval_logic;
 mod eval_sets;
+mod eval_sso;
 mod init;
 pub mod ir_stats;
 mod lookup;
@@ -23,11 +29,15 @@ mod next;
 mod next_appl;
 mod next_arms;
 mod next_unchanged;
+pub(crate) mod pred_cache;
+mod quant_cache;
+mod range_plan;
 mod range_quant;
 mod resolved;
 mod state_fp;
 mod state_ir;
 mod state_ir_compile;
+mod state_ir_ext;
 mod state_ir_inline;
 mod strict_analysis;
 
@@ -104,8 +114,8 @@ pub struct SpecData {
     pub config: ModelConfig,
     /// `unprocessedDefns`: a tabela de definições antes de as constantes serem pré-avaliadas.
     pub unprocessed_defns: HashMap<Tok, Obj>,
-    /// `processedDefs`: as definições em que `processConstants` já entrou.
     pub processed_defs: HashSet<Nid>,
+    pub pre_evaluated_ops: HashSet<Nid>,
 }
 
 /// Os dados do avaliador.

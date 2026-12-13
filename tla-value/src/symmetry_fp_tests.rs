@@ -1,4 +1,5 @@
 use super::*;
+use crate::fp64::Fp64;
 
 fn fresh() -> tla_intern::Exclusive {
     let gate = tla_intern::exclusive();

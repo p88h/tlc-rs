@@ -1,0 +1,1162 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Domain Map — tlc-rs-v0-2-1</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  :root{
+    --bg: #f6f7f9;
+    --bg-canvas: #eef0f4;
+    --panel: #ffffff;
+    --panel-border: #dde1e8;
+    --fg: #14171c;
+    --fg-dim: #5b6270;
+    --fg-faint: #8b91a0;
+    --accent: #0e7c86;
+    --accent-soft: rgba(14,124,134,.12);
+    --grid: #d7dbe2;
+
+    --edge-calls: #9aa3b2;
+    --edge-implements: #0e7c86;
+    --edge-imports: #b5895a;
+
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", "Roboto Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg: #0d0f14;
+      --bg-canvas: #10131a;
+      --panel: #161a22;
+      --panel-border: #262c38;
+      --fg: #e7e9ee;
+      --fg-dim: #9aa1b0;
+      --fg-faint: #616a7a;
+      --accent: #29c2cc;
+      --accent-soft: rgba(41,194,204,.14);
+      --grid: #1d222c;
+
+      --edge-calls: #454d5e;
+      --edge-implements: #29c2cc;
+      --edge-imports: #a97a45;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg: #0d0f14; --bg-canvas: #10131a; --panel: #161a22; --panel-border: #262c38;
+    --fg: #e7e9ee; --fg-dim: #9aa1b0; --fg-faint: #616a7a; --accent: #29c2cc; --accent-soft: rgba(41,194,204,.14);
+    --grid: #1d222c;
+    --edge-calls: #454d5e; --edge-implements: #29c2cc; --edge-imports: #a97a45;
+  }
+  :root[data-theme="light"]{
+    --bg: #f6f7f9; --bg-canvas: #eef0f4; --panel: #ffffff; --panel-border: #dde1e8;
+    --fg: #14171c; --fg-dim: #5b6270; --fg-faint: #8b91a0; --accent: #0e7c86; --accent-soft: rgba(14,124,134,.12);
+    --grid: #d7dbe2;
+    --edge-calls: #9aa3b2; --edge-implements: #0e7c86; --edge-imports: #b5895a;
+  }
+
+  *{ box-sizing: border-box; }
+  html,body{ height: 100%; }
+  body{
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: var(--sans);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+
+  header{
+    display: flex; align-items: baseline; gap: .9rem;
+    padding: .85rem 1.1rem; border-bottom: 1px solid var(--panel-border);
+    background: var(--panel); flex-shrink: 0; flex-wrap: wrap;
+  }
+  header h1{
+    font-family: var(--mono); font-size: 1rem; font-weight: 600; margin: 0;
+    letter-spacing: -.01em; white-space: nowrap;
+  }
+  header .path{
+    color: var(--fg-faint); font-family: var(--mono); font-size: .78rem;
+  }
+  header .stats{
+    margin-left: auto; display: flex; gap: 1.1rem; font-family: var(--mono);
+    font-size: .78rem; color: var(--fg-dim); font-variant-numeric: tabular-nums;
+  }
+  header .stats b{ color: var(--fg); font-weight: 600; }
+
+  .toolbar{
+    display: flex; align-items: center; gap: 1.4rem; padding: .55rem 1.1rem;
+    border-bottom: 1px solid var(--panel-border); background: var(--panel);
+    flex-shrink: 0; flex-wrap: wrap; font-size: .76rem;
+  }
+  .legend-group{ display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+  .legend-label{ color: var(--fg-faint); text-transform: uppercase; letter-spacing: .06em; font-size: .66rem; margin-right: .15rem; }
+  .chip{
+    display: inline-flex; align-items: center; gap: .4rem; padding: .28rem .55rem;
+    border-radius: 5px; border: 1px solid var(--panel-border); background: transparent;
+    color: var(--fg-dim); cursor: pointer; font-family: var(--sans); font-size: .74rem;
+    transition: opacity .12s ease, background .12s ease;
+    user-select: none;
+  }
+  .chip:hover{ background: var(--accent-soft); }
+  .chip.off{ opacity: .35; }
+  .chip .dot{ width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+  .chip .line{ width: 14px; height: 2px; flex-shrink: 0; }
+  .chip .dash{ width: 14px; height: 2px; flex-shrink: 0; background-image: linear-gradient(90deg, currentColor 50%, transparent 50%); background-size: 5px 2px; }
+
+  .live-search{ display: flex; align-items: center; gap: .4rem; margin-left: auto; position: relative; }
+  .live-search input[type="text"]{
+    font-family: var(--sans); font-size: .78rem; padding: .3rem .55rem; width: 220px;
+    border: 1px solid var(--panel-border); border-radius: 5px; background: var(--bg); color: var(--fg);
+  }
+  .live-search select{
+    font-family: var(--sans); font-size: .74rem; padding: .28rem .4rem;
+    border: 1px solid var(--panel-border); border-radius: 5px; background: var(--bg); color: var(--fg-dim);
+  }
+  .live-search button, .snippet-form button{
+    font-family: var(--sans); font-size: .74rem; padding: .3rem .6rem; cursor: pointer;
+    border: 1px solid var(--panel-border); border-radius: 5px; background: transparent; color: var(--fg-dim);
+  }
+  .live-search button:hover, .snippet-form button:hover{ background: var(--accent-soft); color: var(--fg); }
+  #search-results{
+    position: absolute; top: calc(100% + 4px); right: 0; width: 380px; max-height: 360px; overflow-y: auto;
+    background: var(--panel); border: 1px solid var(--panel-border); border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.18); z-index: 6; display: none; padding: .4rem;
+  }
+  #search-results.open{ display: block; }
+  #search-results .result-row{
+    padding: .5rem .4rem; border-bottom: 1px solid var(--panel-border); cursor: pointer; font-size: .76rem;
+  }
+  #search-results .result-row:last-child{ border-bottom: none; }
+  #search-results .result-row:hover{ background: var(--accent-soft); }
+  #search-results .result-title{ font-family: var(--mono); color: var(--fg); font-size: .74rem; }
+  #search-results .result-score{ color: var(--fg-faint); font-size: .66rem; margin-left: .4rem; }
+  #search-results .result-snippet{
+    color: var(--fg-dim); font-size: .72rem; margin-top: .2rem; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  #search-results .empty{ color: var(--fg-faint); font-size: .76rem; padding: .5rem; }
+  .snippet-form{ display: flex; align-items: center; gap: .35rem; }
+  .snippet-form input{
+    font-family: var(--mono); font-size: .74rem; padding: .3rem .4rem; border: 1px solid var(--panel-border);
+    border-radius: 5px; background: var(--bg); color: var(--fg);
+  }
+  .snippet-form input.path{ width: 220px; }
+  .snippet-form input.line{ width: 52px; }
+  .snippet-lines{ font-family: var(--mono); font-size: .78rem; white-space: pre; overflow-x: auto; }
+  .snippet-lines .ln{ color: var(--fg-faint); user-select: none; margin-right: .8rem; }
+
+  main{ flex: 1; position: relative; overflow: hidden; background: var(--bg-canvas); }
+  canvas{ display: block; width: 100%; height: 100%; cursor: grab; }
+  canvas.dragging{ cursor: grabbing; }
+
+  .hint{
+    position: absolute; left: 1.1rem; bottom: 1rem; font-size: .72rem; color: var(--fg-faint);
+    font-family: var(--sans); pointer-events: none; line-height: 1.5;
+  }
+
+  #tooltip{
+    position: absolute; pointer-events: none; background: var(--panel);
+    border: 1px solid var(--panel-border); border-radius: 8px; padding: .6rem .75rem;
+    font-size: .78rem; max-width: 320px; box-shadow: 0 8px 24px rgba(0,0,0,.18);
+    display: none; z-index: 5;
+  }
+  #tooltip .t-pkg{ font-family: var(--mono); font-weight: 600; font-size: .8rem; color: var(--fg); word-break: break-all; }
+  #tooltip .t-meta{ color: var(--fg-dim); margin-top: .3rem; font-variant-numeric: tabular-nums; }
+  #tooltip .t-group{ display: inline-flex; align-items: center; gap: .35rem; margin-top: .35rem; color: var(--fg-faint); font-size: .72rem; }
+  #tooltip .t-dot{ width: 8px; height: 8px; border-radius: 50%; }
+
+  #panel{
+    position: absolute; top: 0; right: 0; bottom: 0; width: 300px;
+    background: var(--panel); border-left: 1px solid var(--panel-border);
+    padding: 1.1rem; overflow-y: auto; transform: translateX(100%);
+    transition: transform .18s ease; z-index: 4;
+  }
+  #panel.open{ transform: translateX(0); }
+  #panel h2{ font-family: var(--mono); font-size: .95rem; margin: 0 0 .15rem; word-break: break-all; }
+  #panel .close{
+    position: absolute; top: .8rem; right: .8rem; background: none; border: none;
+    color: var(--fg-faint); font-size: 1.1rem; cursor: pointer; line-height: 1;
+    padding: .2rem .4rem;
+  }
+  #panel .close:hover{ color: var(--fg); }
+  #panel .sub{ color: var(--fg-faint); font-size: .74rem; margin-bottom: 1rem; }
+  #panel .section-label{
+    text-transform: uppercase; letter-spacing: .06em; font-size: .66rem;
+    color: var(--fg-faint); margin: 1rem 0 .5rem;
+  }
+  #panel .rel-row{
+    display: flex; justify-content: space-between; gap: .5rem; padding: .35rem 0;
+    border-bottom: 1px solid var(--panel-border); font-size: .78rem;
+  }
+  #panel .rel-row.clickable{ cursor: pointer; }
+  #panel .rel-row.clickable:hover{ background: var(--accent-soft); }
+  #panel .rel-row .name{ font-family: var(--mono); color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #panel .rel-row .w{ color: var(--fg-faint); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  #panel .rel-row .kind{ font-size: .66rem; color: var(--fg-faint); margin-left: .4rem; }
+  #panel .badge{
+    display: inline-block; font-size: .6rem; text-transform: uppercase; letter-spacing: .04em;
+    padding: .1rem .35rem; border-radius: 4px; margin-right: .4rem; flex-shrink: 0;
+    background: var(--accent-soft); color: var(--accent);
+  }
+  #panel .git-trigger{
+    display: block; width: 100%; margin-top: 1rem; padding: .5rem .6rem;
+    border: 1px solid var(--panel-border); border-radius: 6px; background: transparent;
+    color: var(--fg-dim); font-family: var(--sans); font-size: .76rem; cursor: pointer;
+    text-align: left;
+  }
+  #panel .git-trigger:hover{ background: var(--accent-soft); color: var(--fg); }
+  #panel .omitted-note{ color: var(--fg-faint); font-size: .68rem; margin-top: .35rem; }
+
+  .modal-overlay{
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,.45);
+    z-index: 10; align-items: center; justify-content: center;
+  }
+  .modal-overlay.open{ display: flex; }
+  .modal-box{
+    background: var(--panel); border: 1px solid var(--panel-border); border-radius: 10px;
+    width: min(720px, 92vw); max-height: 82vh; overflow-y: auto; padding: 1.4rem 1.6rem;
+    box-shadow: 0 20px 60px rgba(0,0,0,.35); position: relative;
+  }
+  .modal-box .close{
+    position: absolute; top: .9rem; right: 1rem; background: none; border: none;
+    color: var(--fg-faint); font-size: 1.2rem; cursor: pointer; line-height: 1;
+  }
+  .modal-box .close:hover{ color: var(--fg); }
+  .modal-box h3{ font-family: var(--mono); font-size: 1rem; margin: 0 0 1rem; padding-right: 1.5rem; }
+  .modal-doc-body{ font-size: .85rem; line-height: 1.6; }
+  .modal-doc-body h1, .modal-doc-body h2, .modal-doc-body h3{ font-family: var(--mono); margin: 1.1rem 0 .5rem; }
+  .modal-doc-body p{ margin: .5rem 0; }
+  .modal-doc-body code{ font-family: var(--mono); background: var(--accent-soft); padding: .1rem .3rem; border-radius: 3px; }
+  .modal-doc-body pre{ background: var(--bg-canvas); padding: .7rem; border-radius: 6px; overflow-x: auto; }
+  .modal-doc-body pre code{ background: none; padding: 0; }
+  .modal-doc-body ul, .modal-doc-body ol{ padding-left: 1.4rem; }
+  .git-graph{ font-family: var(--mono); font-size: .78rem; }
+  .git-commit{ display: flex; gap: .6rem; padding: .35rem 0; border-bottom: 1px solid var(--panel-border); align-items: baseline; }
+  .git-commit .hash{ color: var(--accent); flex-shrink: 0; }
+  .git-commit .date{ color: var(--fg-faint); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .git-commit .author{ color: var(--fg-dim); flex-shrink: 0; }
+  .git-commit .msg{ color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .git-commit .merge-marker{ color: var(--fg-faint); }
+
+  a:focus-visible, button:focus-visible, .chip:focus-visible{
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .chip.on{ background: var(--accent-soft); color: var(--fg); border-color: var(--accent); }
+  #blast-controls select{
+    font-family: var(--sans); font-size: .74rem; padding: .28rem .4rem;
+    border: 1px solid var(--panel-border); border-radius: 5px; background: var(--bg); color: var(--fg-dim);
+  }
+  #blast-summary{ font-family: var(--mono); font-size: .72rem; color: var(--fg-dim); }
+  @media (prefers-reduced-motion: reduce){
+    #panel{ transition: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1 id="page-title">domain-map · tlc-rs-v0-2-1</h1>
+  <a class="path" id="breadcrumb" href="#" style="display:none">← topologia do grupo</a>
+  <span class="path" id="page-subtitle">release v0.2.1 · componentes agregados por crate · dependências Cargo</span>
+  <div class="stats">
+    <span><b id="stat-nodes">0</b> <span id="stat-nodes-label">componentes</span></span>
+    <span><b id="stat-edges">0</b> relações</span>
+    <span id="stat-entities-wrap"><b id="stat-entities">0</b> entidades</span>
+  </div>
+</header>
+
+<div class="toolbar">
+  <div class="legend-group" id="blast-controls">
+    <span class="legend-label">blast radius</span>
+    <button class="chip" id="blast-toggle" aria-pressed="false">off</button>
+    <select id="blast-depth" aria-label="Profundidade">
+      <option value="1">1 salto</option>
+      <option value="2" selected>2 saltos</option>
+      <option value="3">3 saltos</option>
+    </select>
+    <select id="blast-direction" aria-label="Direção">
+      <option value="both">ambas</option>
+      <option value="out">saída</option>
+      <option value="in">entrada</option>
+    </select>
+    <span id="blast-summary"></span>
+  </div>
+  <div class="legend-group" id="group-legend">
+    <span class="legend-label">grupo</span>
+  </div>
+  <div class="legend-group" id="kind-legend">
+    <span class="legend-label">tipo de relação</span>
+  </div>
+  <div class="live-search" id="live-search" style="display:none">
+    <select id="search-mode">
+      <option value="rag">rag.search</option>
+      <option value="domainmap">domainmap.query</option>
+    </select>
+    <input type="text" id="search-input" placeholder="buscar…" />
+    <button id="search-btn">buscar</button>
+    <button id="snippet-toggle-btn">rag.snippet</button>
+    <div id="search-results"></div>
+  </div>
+</div>
+<div class="toolbar" id="snippet-toolbar" style="display:none">
+  <div class="snippet-form">
+    <span class="legend-label">rag.snippet</span>
+    <input type="text" class="path" id="snippet-path" placeholder="path relativo ao workspace" />
+    <input type="number" class="line" id="snippet-start" placeholder="início" />
+    <input type="number" class="line" id="snippet-end" placeholder="fim" />
+    <button id="snippet-fetch-btn">ver trecho</button>
+  </div>
+</div>
+
+<main>
+  <canvas id="cv"></canvas>
+  <div id="tooltip"></div>
+  <div class="hint">arraste o fundo para mover · scroll para zoom · arraste um nó pra fixar · clique num nó pros detalhes</div>
+  <aside id="panel">
+    <button class="close" id="panel-close" aria-label="Fechar">✕</button>
+    <h2 id="panel-title"></h2>
+    <div class="sub" id="panel-sub"></div>
+    <div class="section-label" id="panel-members-label" style="display:none">Pacotes no cluster</div>
+    <div id="panel-members"></div>
+    <div class="section-label" id="panel-out-label">Depende de (chamadas saem daqui)</div>
+    <div id="panel-out"></div>
+    <div class="section-label" id="panel-in-label">Consumido por (chamadas chegam aqui)</div>
+    <div id="panel-in"></div>
+    <div class="section-label" id="panel-docs-label" style="display:none">Documentado em</div>
+    <div id="panel-docs"></div>
+    <button class="git-trigger" id="panel-git-trigger" style="display:none">Ver histórico git →</button>
+    <button class="git-trigger" id="panel-open-workspace" style="display:none">Abrir workspace →</button>
+  </aside>
+</main>
+
+<div class="modal-overlay" id="doc-modal">
+  <div class="modal-box">
+    <button class="close" data-close-modal="doc-modal" aria-label="Fechar">✕</button>
+    <h3 id="doc-modal-title"></h3>
+    <div class="modal-doc-body" id="doc-modal-body"></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="git-modal">
+  <div class="modal-box">
+    <button class="close" data-close-modal="git-modal" aria-label="Fechar">✕</button>
+    <h3 id="git-modal-title"></h3>
+    <div class="git-graph" id="git-modal-body"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+const DATA = {"nodes":[{"id":".github","pkg":".github","label":".github","count":142,"group":".github"},{"id":"addons","pkg":"addons","label":"addons","count":28,"group":"addons"},{"id":"examples","pkg":"examples","label":"examples","count":3,"group":"examples"},{"id":"tla-check","pkg":"tla-check","label":"tla-check","count":892,"group":"tla-check"},{"id":"tla-cli","pkg":"tla-cli","label":"tla-cli","count":919,"group":"tla-cli"},{"id":"tla-eval","pkg":"tla-eval","label":"tla-eval","count":940,"group":"tla-eval"},{"id":"tla-intern","pkg":"tla-intern","label":"tla-intern","count":39,"group":"tla-intern"},{"id":"tla-msg","pkg":"tla-msg","label":"tla-msg","count":133,"group":"tla-msg"},{"id":"tla-pcal","pkg":"tla-pcal","label":"tla-pcal","count":462,"group":"tla-pcal"},{"id":"tla-seal","pkg":"tla-seal","label":"tla-seal","count":55,"group":"tla-seal"},{"id":"tla-sema","pkg":"tla-sema","label":"tla-sema","count":562,"group":"tla-sema"},{"id":"tla-syntax","pkg":"tla-syntax","label":"tla-syntax","count":386,"group":"tla-syntax"},{"id":"tla-value","pkg":"tla-value","label":"tla-value","count":727,"group":"tla-value"},{"id":"xtask","pkg":"xtask","label":"xtask","count":1879,"group":"xtask"}],"edges":[{"source":"tla-check","target":"tla-intern","kind":"depends","weight":1},{"source":"tla-check","target":"tla-msg","kind":"depends","weight":1},{"source":"tla-check","target":"tla-value","kind":"depends","weight":1},{"source":"tla-check","target":"tla-sema","kind":"depends","weight":1},{"source":"tla-check","target":"tla-eval","kind":"depends","weight":1},{"source":"tla-cli","target":"tla-check","kind":"depends","weight":1},{"source":"tla-cli","target":"tla-eval","kind":"depends","weight":1},{"source":"tla-cli","target":"tla-intern","kind":"depends","weight":1},{"source":"tla-cli","target":"tla-msg","kind":"depends","weight":1},{"source":"tla-cli","target":"tla-pcal","kind":"depends","weight":1},{"source":"tla-cli","target":"tla-seal","kind":"depends","weight":1},{"source":"tla-cli","target":"tla-sema","kind":"depends","weight":1},{"source":"tla-cli","target":"tla-value","kind":"depends","weight":1},{"source":"tla-eval","target":"tla-intern","kind":"depends","weight":1},{"source":"tla-eval","target":"tla-msg","kind":"depends","weight":1},{"source":"tla-eval","target":"tla-value","kind":"depends","weight":1},{"source":"tla-eval","target":"tla-sema","kind":"depends","weight":1},{"source":"tla-eval","target":"tla-syntax","kind":"depends","weight":1},{"source":"tla-sema","target":"tla-intern","kind":"depends","weight":1},{"source":"tla-sema","target":"tla-msg","kind":"depends","weight":1},{"source":"tla-sema","target":"tla-pcal","kind":"depends","weight":1},{"source":"tla-sema","target":"tla-syntax","kind":"depends","weight":1},{"source":"tla-syntax","target":"tla-intern","kind":"depends","weight":1},{"source":"tla-value","target":"tla-intern","kind":"depends","weight":1},{"source":"tla-value","target":"tla-msg","kind":"depends","weight":1},{"source":"xtask","target":"tla-syntax","kind":"depends","weight":1},{"source":"xtask","target":"tla-sema","kind":"depends","weight":1},{"source":"xtask","target":"tla-intern","kind":"depends","weight":1},{"source":"xtask","target":"tla-msg","kind":"depends","weight":1},{"source":"xtask","target":"tla-value","kind":"depends","weight":1},{"source":"xtask","target":"tla-eval","kind":"depends","weight":1},{"source":"xtask","target":"tla-seal","kind":"depends","weight":1},{"source":"xtask","target":"tla-check","kind":"depends","weight":1},{"source":"xtask","target":"tla-pcal","kind":"depends","weight":1}]};
+// GROUP_MODE: true renders the workspace-topology level (nodes are
+// workspaces — orchestrator + components), false renders the current
+// single-workspace package-level view. BASE_PATH is this page's own URL
+// path, used to build the navigation link between the two levels (drill
+// down: package node -> that workspace's own package view; breadcrumb:
+// package view -> back to the group's topology).
+const GROUP_MODE = false;
+const BASE_PATH = "/ui/domainmap-graph";
+const WORKSPACE_ID = "tlc-rs-v0-2-1";
+// LIVE_MODE: true when served same-origin by asb-core (GET /ui/domainmap-graph
+// — the /ui/ prefix already bypasses RequireToken, same as the SPA), false for
+// the domainmap.view-export disk artifact. The live-search panel (rag.search /
+// rag.snippet / domainmap.query) only renders in LIVE_MODE: a file:// export
+// has no same-origin server to fetch() against, and asb-core has no CORS
+// handling anywhere (deliberately — see CD-DOMAINMAP-WORKSPACE-TOPOLOGY scope
+// doc), so those calls would only work in LIVE_MODE regardless.
+const LIVE_MODE = false;
+// ASB_TOKEN is injected server-side, JSON-encoded to prevent script-context
+// breakout (same rationale as webui/spa_handler.go's injectToken — this page
+// sets no CSP header of its own, so no nonce dance is needed here). null
+// when ASB_API_TOKEN is unset or the request qualified for the loopback
+// bypass, in which case fetch() calls simply omit the Authorization header.
+const ASB_TOKEN = null;
+
+// Relation kinds are a small, known, bounded set (unlike node groups below) —
+// they keep the original fixed CSS-var color scheme, just widened to cover
+// every domainmap.RelationKind PLUS the 3 workspace-topology edge kinds
+// (structural/contract/deploy-consumer, CD-DOMAINMAP-WORKSPACE-TOPOLOGY),
+// bucketed into the 3 existing visual styles.
+const KIND_META = {
+  calls:      { label: "calls",      varName: "--edge-calls",      style: "line" },
+  implements: { label: "implements", varName: "--edge-implements", style: "line" },
+  extends:    { label: "extends",    varName: "--edge-implements", style: "line" },
+  embeds:     { label: "embeds",     varName: "--edge-implements", style: "line" },
+  imports:    { label: "imports",    varName: "--edge-imports",    style: "dash" },
+  depends:    { label: "depends",    varName: "--edge-imports",    style: "dash" },
+  references: { label: "references", varName: "--edge-imports",   style: "dash" },
+  structural:      { label: "estrutural (grupo)",   varName: "--edge-calls",      style: "line" },
+  contract:        { label: "contrato",             varName: "--edge-implements", style: "line" },
+  "deploy-consumer": { label: "deploy consumer (heurística)", varName: "--edge-imports", style: "dash" },
+};
+
+// Node groups (cluster_depth-truncated package prefixes) are an open set
+// whose membership and cardinality depend on the workspace being exported —
+// unlike KIND_META above, there is no fixed name→color map possible. Color
+// is a deterministic hash over a generic categorical palette instead.
+const PALETTE = [
+  "#4c6ef5","#d9720a","#0e7c86","#a63d8f","#5a8f29","#c23b3b",
+  "#2b8fd1","#e0a800","#6f5bd6","#1f9e6d","#cf5b8e","#8b6b3d",
+  "#3f7fbf","#b0459a",
+];
+function hashString(s){
+  let h = 0;
+  for (let i = 0; i < s.length; i++){ h = (h * 31 + s.charCodeAt(i)) | 0; }
+  return Math.abs(h);
+}
+function groupColor(g){ return PALETTE[hashString(g) % PALETTE.length]; }
+
+// Cluster foci: derived from whichever groups are actually present in DATA
+// (arbitrary cardinality — the prototype's 8 hardcoded project groups become
+// N generic path-prefix groups), evenly spaced on a circle in stable sorted
+// order so a given dataset always lays out the same way between exports.
+const CLUSTER_ORDER = [...new Set(DATA.nodes.map(n => n.group))].sort();
+const CLUSTER_RADIUS = 460;
+const foci = {};
+CLUSTER_ORDER.forEach((g, i) => {
+  const angle = (i / CLUSTER_ORDER.length) * Math.PI * 2 - Math.PI / 2;
+  foci[g] = { x: Math.cos(angle) * CLUSTER_RADIUS, y: Math.sin(angle) * CLUSTER_RADIUS };
+});
+function focusOf(group){ return foci[group] || { x: 0, y: 0 }; }
+
+const root = document.documentElement;
+function cssVar(name){ return getComputedStyle(root).getPropertyValue(name).trim(); }
+
+const canvas = document.getElementById("cv");
+const ctx = canvas.getContext("2d");
+const tooltip = document.getElementById("tooltip");
+const panel = document.getElementById("panel");
+
+let W = 0, H = 0, DPR = Math.max(1, window.devicePixelRatio || 1);
+function resize(){
+  const rect = canvas.parentElement.getBoundingClientRect();
+  W = rect.width; H = rect.height;
+  canvas.width = W * DPR; canvas.height = H * DPR;
+  canvas.style.width = W + "px"; canvas.style.height = H + "px";
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resize);
+
+// ---- graph state ----
+const nodes = DATA.nodes.map(n => {
+  const f = (foci[n.group] || { x: 0, y: 0 });
+  return {
+  ...n,
+  x: f.x + (Math.random() - 0.5) * 220,
+  y: f.y + (Math.random() - 0.5) * 220,
+  vx: 0, vy: 0,
+  r: Math.max(5, Math.sqrt(n.count) * 1.35),
+  fixed: false,
+  visible: true,
+};});
+const nodeById = new Map(nodes.map(n => [n.id, n]));
+const edges = DATA.edges.map(e => ({ ...e }));
+
+document.getElementById("stat-nodes").textContent = nodes.length;
+document.getElementById("stat-edges").textContent = edges.length;
+
+if (GROUP_MODE) {
+  document.getElementById("page-title").textContent = "domain-map · topologia do grupo";
+  document.getElementById("page-subtitle").textContent = "workspaces do grupo · estrutural / contrato / deploy-consumer";
+  document.getElementById("stat-nodes-label").textContent = "workspaces";
+  document.getElementById("stat-entities-wrap").style.display = "none";
+} else {
+  document.getElementById("stat-entities").textContent = nodes.reduce((a,n)=>a+n.count,0).toLocaleString("pt-BR");
+  const bc = document.getElementById("breadcrumb");
+  bc.style.display = "inline";
+  bc.href = BASE_PATH + "?group=1";
+}
+
+// adjacency for hover/click highlight + side panel
+const outAdj = new Map(), inAdj = new Map();
+nodes.forEach(n => { outAdj.set(n.id, []); inAdj.set(n.id, []); });
+edges.forEach(e => {
+  outAdj.get(e.source).push(e);
+  inAdj.get(e.target).push(e);
+});
+
+// group visibility toggles
+const groupOff = new Set();
+const kindOff = new Set();
+
+// ---- legend UI ----
+const groupLegend = document.getElementById("group-legend");
+const presentGroups = [...new Set(nodes.map(n => n.group))].sort();
+presentGroups.forEach(g => {
+  const color = groupColor(g);
+  const chip = document.createElement("button");
+  chip.className = "chip";
+  chip.innerHTML = `<span class="dot" style="background:${color}"></span>${g}`;
+  chip.addEventListener("click", () => {
+    if (groupOff.has(g)) groupOff.delete(g); else groupOff.add(g);
+    chip.classList.toggle("off", groupOff.has(g));
+    nodes.forEach(n => { if (n.group === g) n.visible = !groupOff.has(g); });
+  });
+  groupLegend.appendChild(chip);
+});
+
+const kindLegend = document.getElementById("kind-legend");
+const presentKinds = [...new Set(edges.map(e => e.kind))];
+presentKinds.forEach(k => {
+  const meta = KIND_META[k] || { label: k, varName: "--edge-calls", style: "line" };
+  const chip = document.createElement("button");
+  chip.className = "chip";
+  const mark = meta.style === "dash"
+    ? `<span class="dash" style="color:var(${meta.varName})"></span>`
+    : `<span class="line" style="background:var(${meta.varName})"></span>`;
+  chip.innerHTML = `${mark}${meta.label}`;
+  chip.addEventListener("click", () => {
+    if (kindOff.has(k)) kindOff.delete(k); else kindOff.add(k);
+    chip.classList.toggle("off", kindOff.has(k));
+  });
+  kindLegend.appendChild(chip);
+});
+
+// ---- simple force simulation (O(n^2), fine at this scale) ----
+const REPEL = 2600;
+const SPRING_LEN = 90;
+const SPRING_K = 0.02;
+const CENTER_K = 0.006;
+const FOCUS_K = 0.018;
+const DAMPING = 0.86;
+let alpha = 1;
+
+function step(){
+  if (alpha < 0.02) return;
+  const visibleNodes = nodes.filter(n => n.visible);
+  for (const a of visibleNodes){
+    if (a.fixed) continue;
+    let fx = 0, fy = 0;
+    for (const b of visibleNodes){
+      if (a === b) continue;
+      let dx = a.x - b.x, dy = a.y - b.y;
+      let distSq = dx*dx + dy*dy;
+      if (distSq < 1) distSq = 1;
+      const dist = Math.sqrt(distSq);
+      const force = REPEL / distSq;
+      fx += (dx / dist) * force;
+      fy += (dy / dist) * force;
+    }
+    fx += -a.x * CENTER_K;
+    fy += -a.y * CENTER_K;
+    const f = focusOf(a.group);
+    fx += (f.x - a.x) * FOCUS_K;
+    fy += (f.y - a.y) * FOCUS_K;
+    a.vx = (a.vx + fx * alpha) * DAMPING;
+    a.vy = (a.vy + fy * alpha) * DAMPING;
+  }
+  for (const e of edges){
+    const a = nodeById.get(e.source), b = nodeById.get(e.target);
+    if (!a.visible || !b.visible) continue;
+    let dx = b.x - a.x, dy = b.y - a.y;
+    const dist = Math.max(1, Math.sqrt(dx*dx + dy*dy));
+    const targetLen = SPRING_LEN + Math.min(60, a.r + b.r);
+    const diff = (dist - targetLen) * SPRING_K;
+    const fx = (dx / dist) * diff, fy = (dy / dist) * diff;
+    if (!a.fixed){ a.vx += fx * alpha; a.vy += fy * alpha; }
+    if (!b.fixed){ b.vx -= fx * alpha; b.vy -= fy * alpha; }
+  }
+  for (const n of visibleNodes){
+    if (n.fixed) continue;
+    n.x += n.vx; n.y += n.vy;
+  }
+  alpha *= 0.985;
+}
+
+// ---- camera (pan/zoom) ----
+let camX = 0, camY = 0, zoom = 1;
+let dragging = false, dragNode = null, panStart = null, camStart = null;
+let hoverNode = null;
+let pinnedNode = null;
+
+function toWorld(px, py){
+  return { x: (px - W/2) / zoom + camX, y: (py - H/2) / zoom + camY };
+}
+function toScreen(wx, wy){
+  return { x: (wx - camX) * zoom + W/2, y: (wy - camY) * zoom + H/2 };
+}
+function nodeAt(px, py){
+  const w = toWorld(px, py);
+  let best = null, bestD = Infinity;
+  for (const n of nodes){
+    if (!n.visible) continue;
+    const dx = n.x - w.x, dy = n.y - w.y;
+    const d = Math.sqrt(dx*dx + dy*dy);
+    if (d <= n.r + 3 && d < bestD){ best = n; bestD = d; }
+  }
+  return best;
+}
+
+let hoverCluster = null;
+let pinnedCluster = null;
+const CLUSTER_HIT_R = 150;
+function clusterAt(px, py){
+  const w = toWorld(px, py);
+  for (const g of CLUSTER_ORDER){
+    if (!nodes.some(n => n.group === g)) continue;
+    const f = focusOf(g);
+    const dx = f.x - w.x, dy = f.y - w.y;
+    if (Math.sqrt(dx*dx + dy*dy) <= CLUSTER_HIT_R) return g;
+  }
+  return null;
+}
+function clusterMembers(g){ return nodes.filter(n => n.group === g); }
+
+canvas.addEventListener("mousedown", (ev) => {
+  const rect = canvas.getBoundingClientRect();
+  const px = ev.clientX - rect.left, py = ev.clientY - rect.top;
+  const n = nodeAt(px, py);
+  if (n){
+    dragNode = n; n.fixed = true; alpha = Math.max(alpha, 0.3);
+    canvas.classList.add("dragging");
+  } else {
+    dragging = true;
+    panStart = { x: ev.clientX, y: ev.clientY };
+    camStart = { x: camX, y: camY };
+    canvas.classList.add("dragging");
+  }
+});
+window.addEventListener("mousemove", (ev) => {
+  const rect = canvas.getBoundingClientRect();
+  const px = ev.clientX - rect.left, py = ev.clientY - rect.top;
+  if (dragNode){
+    const w = toWorld(px, py);
+    dragNode.x = w.x; dragNode.y = w.y;
+    return;
+  }
+  if (dragging){
+    camX = camStart.x - (ev.clientX - panStart.x) / zoom;
+    camY = camStart.y - (ev.clientY - panStart.y) / zoom;
+    return;
+  }
+  const n = nodeAt(px, py);
+  hoverNode = n;
+  if (n){
+    hoverCluster = null;
+    tooltip.style.display = "block";
+    tooltip.style.left = (px + 16) + "px";
+    tooltip.style.top = (py + 12) + "px";
+    tooltip.innerHTML = `
+      <div class="t-pkg">${n.pkg}</div>
+      <div class="t-meta">${n.count.toLocaleString("pt-BR")} entidades · ${outAdj.get(n.id).length} saindo · ${inAdj.get(n.id).length} chegando</div>
+      <div class="t-group"><span class="t-dot" style="background:${groupColor(n.group)}"></span>${n.group}</div>
+    `;
+    return;
+  }
+  const g = clusterAt(px, py);
+  hoverCluster = g;
+  if (g){
+    const members = clusterMembers(g);
+    const memberIds = new Set(members.map(m => m.id));
+    let crossOut = 0, crossIn = 0;
+    for (const e of edges){
+      const aIn = memberIds.has(e.source), bIn = memberIds.has(e.target);
+      if (aIn && !bIn) crossOut++;
+      else if (bIn && !aIn) crossIn++;
+    }
+    const totalEntities = members.reduce((a,m)=>a+m.count,0);
+    tooltip.style.display = "block";
+    tooltip.style.left = (px + 16) + "px";
+    tooltip.style.top = (py + 12) + "px";
+    tooltip.innerHTML = `
+      <div class="t-pkg">${g}</div>
+      <div class="t-meta">${members.length} pacotes · ${totalEntities.toLocaleString("pt-BR")} entidades · ${crossOut} saindo · ${crossIn} chegando</div>
+      <div class="t-group"><span class="t-dot" style="background:${groupColor(g)}"></span>cluster</div>
+    `;
+  } else {
+    tooltip.style.display = "none";
+  }
+});
+window.addEventListener("mouseup", () => {
+  if (dragNode) dragNode = null;
+  dragging = false;
+  canvas.classList.remove("dragging");
+});
+canvas.addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const px = ev.clientX - rect.left, py = ev.clientY - rect.top;
+  const before = toWorld(px, py);
+  const factor = Math.exp(-ev.deltaY * 0.0012);
+  zoom = Math.min(6, Math.max(0.15, zoom * factor));
+  const after = toWorld(px, py);
+  camX += (before.x - after.x);
+  camY += (before.y - after.y);
+}, { passive: false });
+
+canvas.addEventListener("click", (ev) => {
+  const rect = canvas.getBoundingClientRect();
+  const px = ev.clientX - rect.left, py = ev.clientY - rect.top;
+  const n = nodeAt(px, py);
+  if (n){
+    if (blastMode){ blastRoot = n; computeBlast(); }
+    openPanel(n); pinnedNode = n; pinnedCluster = null; return;
+  }
+  const g = clusterAt(px, py);
+  if (g){ openClusterPanel(g); pinnedCluster = g; pinnedNode = null; return; }
+  if (blastRoot){ clearBlast(); }
+  pinnedNode = null; pinnedCluster = null;
+  panel.classList.remove("open");
+});
+
+document.getElementById("panel-close").addEventListener("click", () => {
+  panel.classList.remove("open");
+  pinnedNode = null;
+  pinnedCluster = null;
+});
+
+// ---- doc/git modal plumbing (shared by both modals) ----
+function closeModal(id){ document.getElementById(id).classList.remove("open"); }
+document.querySelectorAll("[data-close-modal]").forEach(btn => {
+  btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+});
+document.querySelectorAll(".modal-overlay").forEach(overlay => {
+  overlay.addEventListener("click", (ev) => { if (ev.target === overlay) overlay.classList.remove("open"); });
+});
+window.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  document.querySelectorAll(".modal-overlay.open").forEach(o => o.classList.remove("open"));
+});
+
+let panelNode = null;
+
+function renderDocsSection(n){
+  const docs = n.docs || [];
+  const label = document.getElementById("panel-docs-label");
+  const body = document.getElementById("panel-docs");
+  if (!docs.length){ label.style.display = "none"; body.innerHTML = ""; return; }
+  label.style.display = "block";
+  body.innerHTML = docs.map((d, i) => `
+    <div class="rel-row clickable" data-doc-index="${i}">
+      <span class="name"><span class="badge">${d.type}</span>${d.title}</span>
+    </div>`).join("") + (n.docs_omitted ? `<div class="omitted-note">+${n.docs_omitted} omitido(s) pelo cap</div>` : "");
+  body.querySelectorAll("[data-doc-index]").forEach(row => {
+    row.addEventListener("click", () => {
+      const d = docs[Number(row.dataset.docIndex)];
+      document.getElementById("doc-modal-title").textContent = d.title;
+      document.getElementById("doc-modal-body").innerHTML = d.html;
+      document.getElementById("doc-modal").classList.add("open");
+    });
+  });
+}
+
+function renderGitTrigger(n){
+  const btn = document.getElementById("panel-git-trigger");
+  if (!n.git || !n.git.commits || !n.git.commits.length){ btn.style.display = "none"; return; }
+  btn.style.display = "block";
+  btn.onclick = () => openGitModal(n);
+}
+
+function openGitModal(n){
+  document.getElementById("git-modal-title").textContent = `histórico git — ${n.pkg}`;
+  const commits = n.git.commits;
+  const byHash = new Map(commits.map(c => [c.hash, c]));
+  const html = commits.map(c => {
+    const isMerge = c.parents && c.parents.length > 1;
+    const marker = isMerge ? `<span class="merge-marker">⑂</span>` : "●";
+    return `<div class="git-commit">
+      <span>${marker}</span>
+      <span class="hash">${c.hash.slice(0,7)}</span>
+      <span class="date">${c.date}</span>
+      <span class="author">${c.author}</span>
+      <span class="msg" title="${c.message}">${c.message}</span>
+    </div>`;
+  }).join("") + (n.git.omitted ? `<div class="omitted-note">+${n.git.omitted} commit(s) omitido(s) pelo cap</div>` : "");
+  document.getElementById("git-modal-body").innerHTML = html || `<div class="omitted-note">sem histórico</div>`;
+  document.getElementById("git-modal").classList.add("open");
+}
+
+function openPanel(n){
+  panelNode = n;
+  document.getElementById("panel-title").textContent = n.pkg;
+  document.getElementById("panel-sub").textContent = GROUP_MODE
+    ? `workspace · ${n.group}`
+    : `${n.count.toLocaleString("pt-BR")} entidades · ${n.group}`;
+  document.getElementById("panel-members-label").style.display = "none";
+  document.getElementById("panel-members").innerHTML = "";
+  document.getElementById("panel-out-label").textContent = "Depende de (chamadas saem daqui)";
+  document.getElementById("panel-in-label").textContent = "Consumido por (chamadas chegam aqui)";
+
+  const outs = [...outAdj.get(n.id)].sort((a,b) => b.weight - a.weight);
+  const ins = [...inAdj.get(n.id)].sort((a,b) => b.weight - a.weight);
+
+  const rowHTML = (e, otherId) => {
+    const other = nodeById.get(otherId);
+    return `<div class="rel-row">
+      <span class="name" title="${other.pkg}">${other.label}</span>
+      <span><span class="kind">${e.kind}</span><span class="w">${e.weight}×</span></span>
+    </div>`;
+  };
+  document.getElementById("panel-out").innerHTML = outs.length
+    ? outs.map(e => rowHTML(e, e.target)).join("")
+    : `<div class="rel-row" style="color:var(--fg-faint)">nenhuma</div>`;
+  document.getElementById("panel-in").innerHTML = ins.length
+    ? ins.map(e => rowHTML(e, e.source)).join("")
+    : `<div class="rel-row" style="color:var(--fg-faint)">nenhuma</div>`;
+
+  const openWsBtn = document.getElementById("panel-open-workspace");
+  if (GROUP_MODE) {
+    openWsBtn.style.display = "block";
+    openWsBtn.onclick = () => { window.location.href = BASE_PATH + "?workspace_id=" + encodeURIComponent(n.id); };
+  } else {
+    openWsBtn.style.display = "none";
+    renderDocsSection(n);
+    renderGitTrigger(n);
+  }
+
+  panel.classList.add("open");
+}
+
+function openClusterPanel(g){
+  panelNode = null;
+  document.getElementById("panel-docs-label").style.display = "none";
+  document.getElementById("panel-docs").innerHTML = "";
+  document.getElementById("panel-git-trigger").style.display = "none";
+
+  const members = clusterMembers(g).sort((a,b) => b.count - a.count);
+  const memberIds = new Set(members.map(m => m.id));
+  const totalEntities = members.reduce((a,m) => a + m.count, 0);
+
+  document.getElementById("panel-title").textContent = g;
+  document.getElementById("panel-sub").textContent =
+    `${members.length} pacotes · ${totalEntities.toLocaleString("pt-BR")} entidades`;
+
+  document.getElementById("panel-members-label").style.display = "block";
+  document.getElementById("panel-members").innerHTML = members.map(m => `
+    <div class="rel-row">
+      <span class="name" title="${m.pkg}">${m.label}</span>
+      <span class="w">${m.count.toLocaleString("pt-BR")}</span>
+    </div>`).join("");
+
+  // Boundary relations aggregated by the OTHER cluster they cross into —
+  // internal (within-cluster) edges are excluded, since those already show
+  // up per-package in the members list above.
+  const outByCluster = new Map(), inByCluster = new Map();
+  for (const e of edges){
+    const aIn = memberIds.has(e.source), bIn = memberIds.has(e.target);
+    if (aIn && !bIn){
+      const og = nodeById.get(e.target).group;
+      outByCluster.set(og, (outByCluster.get(og) || 0) + e.weight);
+    } else if (bIn && !aIn){
+      const og = nodeById.get(e.source).group;
+      inByCluster.set(og, (inByCluster.get(og) || 0) + e.weight);
+    }
+  }
+  const clusterRow = (g2, w) => `<div class="rel-row"><span class="name">${g2}</span><span class="w">${w}×</span></div>`;
+  const outs = [...outByCluster.entries()].sort((a,b) => b[1] - a[1]);
+  const ins = [...inByCluster.entries()].sort((a,b) => b[1] - a[1]);
+
+  document.getElementById("panel-out-label").textContent = "Este cluster depende de";
+  document.getElementById("panel-in-label").textContent = "Consumido por (outros clusters)";
+  document.getElementById("panel-out").innerHTML = outs.length
+    ? outs.map(([g2,w]) => clusterRow(g2,w)).join("")
+    : `<div class="rel-row" style="color:var(--fg-faint)">nenhuma fora do cluster</div>`;
+  document.getElementById("panel-in").innerHTML = ins.length
+    ? ins.map(([g2,w]) => clusterRow(g2,w)).join("")
+    : `<div class="rel-row" style="color:var(--fg-faint)">nenhuma fora do cluster</div>`;
+
+  panel.classList.add("open");
+}
+
+// ---- render ----
+function kindColor(k){ return cssVar((KIND_META[k] || { varName: "--edge-calls" }).varName) || "#888"; }
+
+function draw(){
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = cssVar("--bg-canvas");
+  ctx.fillRect(0, 0, W, H);
+
+  // subtle world-space grid
+  ctx.save();
+  ctx.strokeStyle = cssVar("--grid");
+  ctx.lineWidth = 1;
+  const gridStep = 80;
+  const topLeft = toWorld(0, 0), botRight = toWorld(W, H);
+  const startX = Math.floor(topLeft.x / gridStep) * gridStep;
+  const startY = Math.floor(topLeft.y / gridStep) * gridStep;
+  ctx.beginPath();
+  for (let gx = startX; gx < botRight.x; gx += gridStep){
+    const a = toScreen(gx, topLeft.y), b = toScreen(gx, botRight.y);
+    ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+  }
+  for (let gy = startY; gy < botRight.y; gy += gridStep){
+    const a = toScreen(topLeft.x, gy), b = toScreen(botRight.x, gy);
+    ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+  }
+  ctx.globalAlpha = 0.5;
+  ctx.stroke();
+  ctx.restore();
+
+  const activeNode = hoverNode || pinnedNode;
+  const activeCluster = activeNode ? null : (hoverCluster || pinnedCluster);
+
+  // cluster backdrops (drawn first, under everything) — the active one gets
+  // a stronger fill and an accent ring so it visibly reacts like a node does.
+  ctx.save();
+  for (const g of CLUSTER_ORDER){
+    if (!nodes.some(n => n.group === g)) continue;
+    const f = focusOf(g);
+    const p = toScreen(f.x, f.y);
+    const isActive = g === activeCluster;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, CLUSTER_HIT_R * zoom, 0, Math.PI * 2);
+    ctx.fillStyle = groupColor(g);
+    ctx.globalAlpha = isActive ? 0.14 : 0.05;
+    ctx.fill();
+    if (isActive){
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.8;
+      ctx.strokeStyle = cssVar("--accent");
+      ctx.stroke();
+    }
+    ctx.globalAlpha = isActive ? 0.9 : 0.5;
+    ctx.font = `600 ${11}px ${getComputedStyle(document.body).getPropertyValue("--sans") || "sans-serif"}`;
+    ctx.fillStyle = isActive ? cssVar("--fg") : cssVar("--fg-faint");
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(g, p.x, p.y);
+  }
+  ctx.restore();
+
+  let highlightSet = new Set();
+  if (blastRoot){
+    highlightSet = blastSet;
+  } else if (activeNode){
+    highlightSet.add(activeNode.id);
+    outAdj.get(activeNode.id).forEach(e => highlightSet.add(e.target));
+    inAdj.get(activeNode.id).forEach(e => highlightSet.add(e.source));
+  } else if (activeCluster){
+    clusterMembers(activeCluster).forEach(m => {
+      highlightSet.add(m.id);
+      outAdj.get(m.id).forEach(e => highlightSet.add(e.target));
+      inAdj.get(m.id).forEach(e => highlightSet.add(e.source));
+    });
+  }
+  const highlightActive = !!(blastRoot || activeNode || activeCluster);
+
+  // edges
+  for (const e of edges){
+    if (kindOff.has(e.kind)) continue;
+    const a = nodeById.get(e.source), b = nodeById.get(e.target);
+    if (!a.visible || !b.visible) continue;
+    const pa = toScreen(a.x, a.y), pb = toScreen(b.x, b.y);
+    const dimmed = highlightActive && !(highlightSet.has(a.id) && highlightSet.has(b.id));
+    ctx.save();
+    ctx.globalAlpha = dimmed ? 0.06 : Math.min(0.85, 0.25 + e.weight / 60);
+    ctx.strokeStyle = kindColor(e.kind);
+    ctx.lineWidth = Math.min(5, 0.6 + Math.log2(e.weight + 1) * 0.7) * Math.sqrt(zoom);
+    if (KIND_META[e.kind]?.style === "dash") ctx.setLineDash([5 * zoom, 4 * zoom]);
+    ctx.beginPath();
+    ctx.moveTo(pa.x, pa.y);
+    ctx.lineTo(pb.x, pb.y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // nodes
+  for (const n of nodes){
+    if (!n.visible) continue;
+    const p = toScreen(n.x, n.y);
+    const r = n.r * zoom;
+    const dimmed = highlightActive && !highlightSet.has(n.id);
+    ctx.save();
+    ctx.globalAlpha = dimmed ? 0.25 : 1;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = groupColor(n.group);
+    ctx.fill();
+    if (n.id === activeNode?.id || n.fixed){
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = cssVar("--accent");
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const showLabel = !dimmed && (r > 9 || zoom > 1.4 || n.id === activeNode?.id);
+    if (showLabel){
+      ctx.save();
+      ctx.globalAlpha = dimmed ? 0.3 : 1;
+      ctx.font = `${Math.max(10, Math.min(13, 10 + zoom))}px ${getComputedStyle(document.body).getPropertyValue("--mono") || "monospace"}`;
+      ctx.fillStyle = cssVar("--fg");
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(n.label, p.x, p.y + r + 3);
+      ctx.restore();
+    }
+  }
+}
+
+
+let blastMode = false;
+let blastRoot = null;
+let blastSet = new Set();
+const blastToggle = document.getElementById("blast-toggle");
+const blastDepth = document.getElementById("blast-depth");
+const blastDirection = document.getElementById("blast-direction");
+const blastSummary = document.getElementById("blast-summary");
+
+function clearBlast(){
+  blastRoot = null;
+  blastSet = new Set();
+  blastMode = false;
+  blastToggle.textContent = "off";
+  blastToggle.classList.remove("on");
+  blastToggle.setAttribute("aria-pressed", "false");
+  blastSummary.textContent = "";
+}
+
+function computeBlast(){
+  if (!blastRoot){ clearBlast(); return; }
+  const depth = Number(blastDepth.value);
+  const direction = blastDirection.value;
+  const seen = new Set([blastRoot.id]);
+  let frontier = [blastRoot.id];
+  for (let level = 0; level < depth; level++){
+    const next = [];
+    for (const id of frontier){
+      if (direction !== "in"){
+        for (const edge of outAdj.get(id) || []){
+          if (!seen.has(edge.target)){ seen.add(edge.target); next.push(edge.target); }
+        }
+      }
+      if (direction !== "out"){
+        for (const edge of inAdj.get(id) || []){
+          if (!seen.has(edge.source)){ seen.add(edge.source); next.push(edge.source); }
+        }
+      }
+    }
+    frontier = next;
+  }
+  blastSet = seen;
+  const members = nodes.filter(n => seen.has(n.id));
+  const entities = members.reduce((total, n) => total + n.count, 0);
+  const relationCount = edges.filter(e => seen.has(e.source) && seen.has(e.target)).length;
+  blastSummary.textContent = `${members.length} componentes · ${entities.toLocaleString("pt-BR")} entidades · ${relationCount} relações`;
+}
+
+blastToggle.addEventListener("click", () => {
+  blastMode = !blastMode;
+  if (!blastMode){ clearBlast(); return; }
+  blastToggle.textContent = "on";
+  blastToggle.classList.add("on");
+  blastToggle.setAttribute("aria-pressed", "true");
+});
+blastDepth.addEventListener("change", computeBlast);
+blastDirection.addEventListener("change", computeBlast);
+
+function loop(){
+  step();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ---- live RAG/domain-map bridge (LIVE_MODE only) ----
+// Same-origin fetch to the tools this page is served alongside — no CORS
+// needed (see LIVE_MODE comment above). ASB_TOKEN is attached only when the
+// server actually injected one; a loopback deployment (the common case)
+// bypasses auth entirely and ASB_TOKEN stays null.
+async function callTool(name, body){
+  const headers = { "Content-Type": "application/json" };
+  if (ASB_TOKEN) headers["Authorization"] = "Bearer " + ASB_TOKEN;
+  const res = await fetch("/tools/" + name, { method: "POST", headers, body: JSON.stringify(body) });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || (name + ": HTTP " + res.status));
+  return json;
+}
+
+function escapeHTML(s){
+  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+
+function openDocModalHTML(title, bodyHTML){
+  document.getElementById("doc-modal-title").textContent = title;
+  document.getElementById("doc-modal-body").innerHTML = bodyHTML;
+  document.getElementById("doc-modal").classList.add("open");
+}
+
+if (LIVE_MODE){
+  document.getElementById("live-search").style.display = "flex";
+
+  const searchInput = document.getElementById("search-input");
+  const searchMode = document.getElementById("search-mode");
+  const resultsBox = document.getElementById("search-results");
+
+  async function runSearch(){
+    const q = searchInput.value.trim();
+    if (!q){ resultsBox.classList.remove("open"); return; }
+    resultsBox.innerHTML = `<div class="empty">buscando…</div>`;
+    resultsBox.classList.add("open");
+    try {
+      if (searchMode.value === "domainmap"){
+        const resp = await callTool("domainmap.query", { workspace_id: WORKSPACE_ID, query: q, k: 8 });
+        const items = resp.results || [];
+        resultsBox.innerHTML = items.length ? items.map((r, i) => `
+          <div class="result-row" data-idx="${i}">
+            <span class="result-title">${escapeHTML(r.entity?.fqn || r.fqn || "?")}</span>
+            <span class="result-score">${(r.score ?? 0).toFixed(3)}</span>
+            <div class="result-snippet">${escapeHTML(r.entity?.file || r.file || "")}</div>
+          </div>`).join("") : `<div class="empty">sem resultados</div>`;
+        resultsBox.querySelectorAll("[data-idx]").forEach(row => {
+          row.addEventListener("click", () => {
+            const r = items[Number(row.dataset.idx)];
+            const e = r.entity || r;
+            openDocModalHTML(e.fqn || "domainmap.query", `<pre>${escapeHTML(JSON.stringify(e, null, 2))}</pre>`);
+          });
+        });
+      } else {
+        const resp = await callTool("rag.search", { query: q, k: 8 });
+        const items = resp.results || [];
+        resultsBox.innerHTML = items.length ? items.map((r, i) => `
+          <div class="result-row" data-idx="${i}">
+            <span class="result-title">${escapeHTML(r.chunk?.doc_id || r.chunk?.id || "?")}</span>
+            <span class="result-score">${(r.score ?? 0).toFixed(3)}</span>
+            <div class="result-snippet">${escapeHTML((r.chunk?.text || "").slice(0, 140))}</div>
+          </div>`).join("") : `<div class="empty">sem resultados</div>`;
+        resultsBox.querySelectorAll("[data-idx]").forEach(row => {
+          row.addEventListener("click", () => {
+            const r = items[Number(row.dataset.idx)];
+            openDocModalHTML(r.chunk?.doc_id || "rag.search", `<pre>${escapeHTML(r.chunk?.text || "")}</pre>`);
+          });
+        });
+      }
+    } catch (err) {
+      resultsBox.innerHTML = `<div class="empty">erro: ${escapeHTML(err.message)}</div>`;
+    }
+  }
+
+  // domainmap.query always scopes to WORKSPACE_ID — the page's own workspace
+  // (package view) or, in group mode, whichever member workspace_id the
+  // group-topology URL was loaded with. A group has no single "the"
+  // workspace for domain-map search, so this is a deliberate simplification,
+  // not a bug: switch to the package view (click a node) for a workspace-
+  // specific domainmap.query.
+  document.getElementById("search-btn").addEventListener("click", runSearch);
+  searchInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") runSearch(); });
+  document.addEventListener("click", (ev) => {
+    if (!document.getElementById("live-search").contains(ev.target)) resultsBox.classList.remove("open");
+  });
+
+  const snippetToolbar = document.getElementById("snippet-toolbar");
+  document.getElementById("snippet-toggle-btn").addEventListener("click", () => {
+    snippetToolbar.style.display = snippetToolbar.style.display === "none" ? "flex" : "none";
+  });
+  document.getElementById("snippet-fetch-btn").addEventListener("click", async () => {
+    const path = document.getElementById("snippet-path").value.trim();
+    const start = parseInt(document.getElementById("snippet-start").value, 10) || 1;
+    const end = parseInt(document.getElementById("snippet-end").value, 10) || (start + 40);
+    if (!path){ openDocModalHTML("rag.snippet", `<p>informe um path</p>`); return; }
+    try {
+      const resp = await callTool("rag.snippet", { path, start_line: start, end_line: end, context_lines: 0 });
+      const lines = (resp.lines || []).map(l => `<span class="ln">${l.line}</span>${escapeHTML(l.text)}`).join("\n");
+      openDocModalHTML(resp.path || path, `<div class="snippet-lines">${lines || "(vazio)"}</div>`);
+    } catch (err) {
+      openDocModalHTML("rag.snippet", `<p>erro: ${escapeHTML(err.message)}</p>`);
+    }
+  });
+}
+
+resize();
+loop();
+</script>
+</body>
+</html>

@@ -254,6 +254,13 @@ impl ToolInner {
             [only] => {
                 let maybe_method = MethodValue::of(value);
                 if let Some(method) = maybe_method {
+                    if method.is_cardinality() {
+                        if let Some(res) =
+                            self.try_eval_cardinality_sso(value, *only, c, s0, s1, control)?
+                        {
+                            return Ok(res);
+                        }
+                    }
                     if let Some(arg_ref) = self.eval_borrowed(*only, c, s0, s1, control)? {
                         if let Some(result) = method.fast_unary(arg_ref) {
                             return Ok(result);

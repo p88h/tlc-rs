@@ -97,17 +97,15 @@ impl Value {
         }
     }
 
-    /// `elements(Ordering)`: com `NORMALIZED`, o que não é um conjunto enumerado nem um conjunto
-    /// de partes vira conjunto enumerado, normaliza e então enumera; com `UNDEFINED`, é `elements()`.
-    /// `None` se o valor não é enumerável.
     pub fn elements_ordered(&self, normalized: bool) -> VResult<Option<Elements>> {
         if matches!(self, Value::Subset(_)) {
-            // `SubsetValue` sobrescreve: a sua enumeração já sai normalizada, qualquer que seja a ordem pedida
+            return self.elements();
+        }
+        if normalized && self.can_stream_normalized()? {
             return self.elements();
         }
         match self {
             Value::Set(_) | Value::Interval(_) | lazy_variants!() if normalized => {
-                // `EnumerableValue.elements(NORMALIZED)`: o conjunto enumerado, normalizado
                 let enumerated = self
                     .to_set_enum()?
                     .expect("um conjunto enumerável vira conjunto enumerado");
@@ -116,6 +114,173 @@ impl Value {
             }
             _ => self.elements(),
         }
+    }
+
+    fn can_stream_normalized(&self) -> VResult<bool> {
+        let bound = crate::set_enum::set_bound();
+        match self {
+            Value::Set(_) => Ok(true),
+            Value::Interval(intv) => match intv.size() {
+                Ok(sz) => Ok((sz as usize) <= bound),
+                Err(_) => Ok(false),
+            },
+            Value::SetOfFcns(fcns) => {
+                if self.cached_set_enum().is_some() {
+                    return Ok(true);
+                }
+                if exact_size_within_bound(self, bound)?.is_none() {
+                    return Ok(false);
+                }
+                elements_yield_strictly_sorted(&fcns.range)
+            }
+            Value::SetOfRcds(rcds) => {
+                if self.cached_set_enum().is_some() {
+                    return Ok(true);
+                }
+                if exact_size_within_bound(self, bound)?.is_none() {
+                    return Ok(false);
+                }
+                for val in &rcds.values {
+                    if !elements_yield_strictly_sorted(val)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Value::SetOfTuples(tups) => {
+                if self.cached_set_enum().is_some() {
+                    return Ok(true);
+                }
+                if tups.sets.is_empty() || exact_size_within_bound(self, bound)?.is_none() {
+                    return Ok(false);
+                }
+                for val in &tups.sets {
+                    if !elements_yield_strictly_sorted(val)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+pub(crate) fn exact_size_within_bound(val: &Value, bound: usize) -> VResult<Option<usize>> {
+    let limit = (bound as u64).min(i32::MAX as u64);
+    if let Some(ready) = val.cached_set_enum() {
+        let len = ready.normalized_elems()?.len();
+        return Ok(((len as u64) <= limit).then_some(len));
+    }
+    match val {
+        Value::Set(set) => {
+            let len = set.normalized_elems()?.len();
+            Ok(((len as u64) <= limit).then_some(len))
+        }
+        Value::Interval(intv) => match intv.size() {
+            Ok(sz) if sz >= 0 && (sz as u64) <= limit => Ok(Some(sz as usize)),
+            _ => Ok(None),
+        },
+        Value::Subset(sub) => {
+            let Some(n) = exact_size_within_bound(&sub.set, 30)? else {
+                return Ok(None);
+            };
+            let sz = 1u64 << n;
+            Ok((sz <= limit).then_some(sz as usize))
+        }
+        Value::SetOfFcns(fcns) => {
+            let Some(dsz) = exact_size_within_bound(&fcns.domain, bound)? else {
+                return Ok(None);
+            };
+            if dsz == 0 {
+                return Ok((fcns.range.is_enumerable() && 1 <= limit).then_some(1));
+            }
+            let Some(rsz) = exact_size_within_bound(&fcns.range, bound)? else {
+                return Ok(None);
+            };
+            if rsz == 0 {
+                return Ok(Some(0));
+            }
+            if rsz == 1 {
+                return Ok((1 <= limit).then_some(1));
+            }
+            let mut acc = 1u64;
+            for _ in 0..dsz {
+                acc = acc.saturating_mul(rsz as u64);
+                if acc > limit {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(acc as usize))
+        }
+        Value::SetOfRcds(rcds) => {
+            let mut acc = 1u64;
+            for v in &rcds.values {
+                let Some(sz) = exact_size_within_bound(v, bound)? else {
+                    return Ok(None);
+                };
+                acc = acc.saturating_mul(sz as u64);
+                if acc > limit {
+                    return Ok(None);
+                }
+            }
+            Ok((acc <= limit).then_some(acc as usize))
+        }
+        Value::SetOfTuples(tups) => {
+            if tups.sets.is_empty() {
+                return Ok(None);
+            }
+            let mut acc = 1u64;
+            for s in &tups.sets {
+                let Some(sz) = exact_size_within_bound(s, bound)? else {
+                    return Ok(None);
+                };
+                acc = acc.saturating_mul(sz as u64);
+                if acc > limit {
+                    return Ok(None);
+                }
+            }
+            Ok((acc <= limit).then_some(acc as usize))
+        }
+        _ => Ok(None),
+    }
+}
+
+fn elements_yield_strictly_sorted(val: &Value) -> VResult<bool> {
+    if val.cached_set_enum().is_some() {
+        return Ok(true);
+    }
+    match val {
+        Value::Set(_) | Value::Interval(_) => Ok(true),
+        Value::Subset(sub) => match &sub.set {
+            Value::Interval(_) => Ok(true),
+            Value::Set(s) => {
+                let elems = s.normalized_elems()?;
+                Ok(elems.len() != 1 || elems[0].is_normalized())
+            }
+            _ => Ok(false),
+        },
+        Value::SetOfFcns(fcns) => elements_yield_strictly_sorted(&fcns.range),
+        Value::SetOfRcds(rcds) => {
+            for v in &rcds.values {
+                if !elements_yield_strictly_sorted(v)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        Value::SetOfTuples(tups) => {
+            if tups.sets.is_empty() {
+                return Ok(false);
+            }
+            for s in &tups.sets {
+                if !elements_yield_strictly_sorted(s)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        _ => Ok(false),
     }
 }
 

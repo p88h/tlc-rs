@@ -68,7 +68,9 @@ jobs:
             Sample-06-Unbounded-Queue-Resource-Limits.md Sample-06-Unbounded-Queue-Resource-Limits-LLM.md \
             Sample-07-Tax-Reform-Pricing-Engine.md Sample-07-Tax-Reform-Pricing-Engine-LLM.md \
             Sample-08-Engine-Self-Verification.md Sample-08-Engine-Self-Verification-LLM.md \
-            Sample-09-PlusCal-Token-Bucket.md Sample-09-PlusCal-Token-Bucket-LLM.md; do
+            Sample-09-PlusCal-Token-Bucket.md Sample-09-PlusCal-Token-Bucket-LLM.md \
+            09-Domain-Map-And-Blast-Radius.md 09-Domain-Map-And-Blast-Radius-LLM.md \
+            09-Domain-Map-And-Blast-Radius.html; do
             test -f "wiki/${required}"
           done
 
@@ -92,8 +94,8 @@ jobs:
           fi
           rm -f "${CLONE_ERR}"
 
-          find wiki-repo -maxdepth 1 -type f \( -name '*.md' -o -name 'llms.txt' \) -delete
-          for src in wiki/*.md wiki/llms.txt; do
+          find wiki-repo -maxdepth 1 -type f \( -name '*.md' -o -name '*.html' -o -name 'llms.txt' \) -delete
+          for src in wiki/*.md wiki/*.html wiki/llms.txt; do
             test ! -L "${src}"
             cp -- "${src}" wiki-repo/
           done

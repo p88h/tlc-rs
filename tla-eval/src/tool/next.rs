@@ -14,11 +14,9 @@ use tla_value::Value;
 
 use crate::action::{item_kind, Action};
 use crate::context::Context;
-use crate::obj::Obj;
 use crate::opcode::*;
 use crate::state::{State, StateMut};
 use crate::tool::{NextStateFunctor, ToolInner};
-use crate::values::LazyValue;
 
 type Next<'a> = &'a mut dyn NextStateFunctor;
 
@@ -256,28 +254,113 @@ impl ToolInner {
         if crate::callstack::recording_threads() || crate::coverage::enabled() {
             return self.get_next_states_node(action, let_in.body, acts, c, s0, s1, nss);
         }
-        let (pure_mask, strict_mask) = self
-            .info(pred)
-            .map_or((0, 0), |info| (info.let_pure_mask, info.let_strict_mask));
+        let (pure_mask, strict_mask, plan) = self.info(pred).map_or((0, 0, None), |info| {
+            (info.let_pure_mask, info.let_strict_mask, info.let_plan)
+        });
         if pure_mask == 0 {
             return self.get_next_states_node(action, let_in.body, acts, c, s0, s1, nss);
         }
         let mut c1 = c.clone();
-        for (idx, &op_def) in let_in.op_defs.iter().enumerate() {
-            if idx >= 64 || (pure_mask & (1u64 << idx)) == 0 {
-                continue;
-            }
-            let body = self.sema.op_def(op_def).body;
-            let rhs = if (strict_mask & (1u64 << idx)) != 0 {
-                self.eval(body, &c1, s0, Some(s1), eval_control::CLEAR)?
-            } else {
-                match self.get_val(body, &c1, true) {
-                    Obj::Value(val) => val,
-                    Obj::Node(_) => LazyValue::new(&self.handle(), body, c1.clone(), true),
+        if let Some(plan) = plan {
+            if plan.prefix_len > 0 {
+                if strict_mask != 0 {
+                    self.bind_let_mask(
+                        &let_in.op_defs,
+                        strict_mask,
+                        strict_mask,
+                        0,
+                        &mut c1,
+                        s0,
+                        Some(s1),
+                        eval_control::CLEAR,
+                    )?;
                 }
-            };
-            c1 = c1.cons(op_def, Obj::Value(rhs));
+                let body_args = &self.sema.op_appl(let_in.body).operands;
+                let prefix = plan.prefix_len as usize;
+                let rem_mask = pure_mask & !strict_mask;
+                for &guard_node in body_args.iter().take(prefix) {
+                    let bval =
+                        self.eval_bool_fast(guard_node, &c1, s0, Some(s1), eval_control::CLEAR)?;
+                    match bval {
+                        Value::Bool(true) => {}
+                        Value::Bool(false) => return Ok(()),
+                        _ => {
+                            return fail_params(
+                                ec::TLC_EXPECTED_EXPRESSION_IN_COMPUTING,
+                                &[
+                                    "next states".to_string(),
+                                    "boolean".to_string(),
+                                    bval.text()?,
+                                    self.node_text(guard_node),
+                                ],
+                            );
+                        }
+                    }
+                }
+                if prefix == body_args.len() {
+                    return self.get_next_states_acts(action, acts, s0, s1, nss);
+                }
+                if rem_mask != 0 {
+                    self.bind_let_mask(
+                        &let_in.op_defs,
+                        rem_mask,
+                        plan.post_strict_mask,
+                        plan.skip_lazy_mask,
+                        &mut c1,
+                        s0,
+                        Some(s1),
+                        eval_control::CLEAR,
+                    )?;
+                }
+                if prefix + 1 == body_args.len() {
+                    return self.get_next_states_node(
+                        action,
+                        body_args[prefix],
+                        acts,
+                        &c1,
+                        s0,
+                        s1,
+                        nss,
+                    );
+                }
+                let acts1 = NextActs::Slice {
+                    preds: &body_args[prefix + 1..],
+                    con: &c1,
+                    kind: 1,
+                    next: acts,
+                };
+                return self.get_next_states_node(
+                    action,
+                    body_args[prefix],
+                    &acts1,
+                    &c1,
+                    s0,
+                    s1,
+                    nss,
+                );
+            }
+            self.bind_let_mask(
+                &let_in.op_defs,
+                pure_mask,
+                strict_mask,
+                plan.skip_lazy_mask,
+                &mut c1,
+                s0,
+                Some(s1),
+                eval_control::CLEAR,
+            )?;
+            return self.get_next_states_node(action, let_in.body, acts, &c1, s0, s1, nss);
         }
+        self.bind_let_mask(
+            &let_in.op_defs,
+            pure_mask,
+            strict_mask,
+            0,
+            &mut c1,
+            s0,
+            Some(s1),
+            eval_control::CLEAR,
+        )?;
         self.get_next_states_node(action, let_in.body, acts, &c1, s0, s1, nss)
     }
 

@@ -33,6 +33,38 @@ pub fn action_location(tool: &Tool, action: &Action) -> String {
     }
 }
 
+pub fn trace_location(tool: &Tool, action: &Action) -> String {
+    let base = action_location(tool, action);
+    if !crate::action::show_params() {
+        return base;
+    }
+    let params = parameter_list(tool, action);
+    if params.is_empty() {
+        return base;
+    }
+    match base.split_once(' ') {
+        Some((head, rest)) => format!("{head}{params} {rest}"),
+        None => base,
+    }
+}
+
+fn parameter_list(tool: &Tool, action: &Action) -> String {
+    let Some(def) = action.op_def else {
+        return String::new();
+    };
+    let formals = tool.sema.op_def(def).params.as_deref().unwrap_or(&[]);
+    let shown: Vec<String> = formals
+        .iter()
+        .filter_map(|formal| action.con.lookup(*formal))
+        .filter_map(|obj| obj.as_value().and_then(|value| value.text().ok()))
+        .collect();
+    if shown.is_empty() {
+        String::new()
+    } else {
+        format!("({})", shown.join(","))
+    }
+}
+
 /// O cabeçalho do dump: ações, invariantes, propriedades e o resultado dos `ASSUME`; depois a
 /// busca. Devolve sem buscar se um `ASSUME` falha.
 pub(super) fn explore(dump: &mut Dump, tool: &Tool, max_states: usize) {

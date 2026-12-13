@@ -5,7 +5,7 @@ use crate::liveness::pem::PossibleErrorModel;
 use crate::liveness::tb_graph::TBGraph;
 use crate::liveness::LiveExpr;
 
-use super::bits::CheckMask;
+use super::bits::{CheckBits, CheckMask};
 use super::{BTGraph, BtLink, BtNode};
 
 impl BTGraph {
@@ -18,14 +18,21 @@ impl BTGraph {
         partial: bool,
     ) -> Option<(Vec<usize>, usize)> {
         let count = self.nodes.len();
+        assert!(count < u32::MAX as usize, "bt_graph node count overflow");
         let ea_mask = CheckMask::from_indices(&pem.ea_action);
+        let ae_state_mask = CheckMask::from_indices(&pem.ae_state);
+        let ae_action_mask = CheckMask::from_indices(&pem.ae_action);
+        let has_ae_state = !pem.ae_state.is_empty();
+        let has_ae_action = !pem.ae_action.is_empty();
         let ready = |node: usize| !partial || behavior.node(self.nodes[node].state).is_done();
-        let mut index: Vec<Option<u64>> = vec![None; count];
-        let mut low: Vec<u64> = vec![0; count];
+        let mut index: Vec<u32> = vec![u32::MAX; count];
+        let mut low: Vec<u32> = vec![0; count];
         let mut on_stack = vec![false; count];
         let mut component_stack: Vec<usize> = Vec::new();
+        let mut component: Vec<usize> = Vec::new();
+        let mut members: Vec<bool> = Vec::new();
         let mut frames: Vec<(usize, usize)> = Vec::new();
-        let mut discovered = 0u64;
+        let mut discovered = 0u32;
         let mut roots: VecDeque<usize> = VecDeque::new();
         for &initial in &self.init {
             if ready(initial) {
@@ -33,10 +40,10 @@ impl BTGraph {
             }
         }
         while let Some(root) = roots.pop_front() {
-            if index[root].is_some() {
+            if index[root] != u32::MAX {
                 continue;
             }
-            index[root] = Some(discovered);
+            index[root] = discovered;
             low[root] = discovered;
             discovered += 1;
             on_stack[root] = true;
@@ -52,32 +59,29 @@ impl BTGraph {
                     if !ea_mask.passes(&link.checks) || !ready(target) {
                         continue;
                     }
-                    match index[target] {
-                        None => {
-                            index[target] = Some(discovered);
-                            low[target] = discovered;
-                            discovered += 1;
-                            on_stack[target] = true;
-                            component_stack.push(target);
-                            enqueue_failing_roots(
-                                &self.nodes[target],
-                                &ea_mask,
-                                &ready,
-                                &index,
-                                &mut roots,
-                            );
-                            frames.push((target, 0));
-                        }
-                        Some(entry) if on_stack[target] => {
-                            low[node] = low[node].min(entry);
-                        }
-                        Some(_) => {}
+                    let target_index = index[target];
+                    if target_index == u32::MAX {
+                        index[target] = discovered;
+                        low[target] = discovered;
+                        discovered += 1;
+                        on_stack[target] = true;
+                        component_stack.push(target);
+                        enqueue_failing_roots(
+                            &self.nodes[target],
+                            &ea_mask,
+                            &ready,
+                            &index,
+                            &mut roots,
+                        );
+                        frames.push((target, 0));
+                    } else if on_stack[target] {
+                        low[node] = low[node].min(target_index);
                     }
                     continue;
                 }
                 frames.pop();
-                if low[node] == index[node].expect("nó descoberto") {
-                    let mut component = Vec::new();
+                if low[node] == index[node] {
+                    component.clear();
                     loop {
                         let member = component_stack.pop().expect("pilha do componente");
                         on_stack[member] = false;
@@ -86,8 +90,17 @@ impl BTGraph {
                             break;
                         }
                     }
-                    if is_counterexample_with_mask(
-                        tableau, self, &component, pem, &ea_mask, promises,
+                    if is_counterexample_with_masks(
+                        tableau,
+                        self,
+                        &component,
+                        &ea_mask,
+                        &ae_state_mask,
+                        &ae_action_mask,
+                        has_ae_state,
+                        has_ae_action,
+                        promises,
+                        &mut members,
                     ) {
                         return Some((component, node));
                     }
@@ -288,16 +301,35 @@ pub fn is_counterexample(
     promises: &[LiveExpr],
 ) -> bool {
     let ea_mask = CheckMask::from_indices(&pem.ea_action);
-    is_counterexample_with_mask(tableau, product, component, pem, &ea_mask, promises)
+    let ae_state_mask = CheckMask::from_indices(&pem.ae_state);
+    let ae_action_mask = CheckMask::from_indices(&pem.ae_action);
+    let mut members = Vec::new();
+    is_counterexample_with_masks(
+        tableau,
+        product,
+        component,
+        &ea_mask,
+        &ae_state_mask,
+        &ae_action_mask,
+        !pem.ae_state.is_empty(),
+        !pem.ae_action.is_empty(),
+        promises,
+        &mut members,
+    )
 }
 
-fn is_counterexample_with_mask(
+#[allow(clippy::too_many_arguments)]
+fn is_counterexample_with_masks(
     tableau: Option<&TBGraph>,
     product: &BTGraph,
     component: &[usize],
-    pem: &PossibleErrorModel,
     ea_mask: &CheckMask,
+    ae_state_mask: &CheckMask,
+    ae_action_mask: &CheckMask,
+    has_ae_state: bool,
+    has_ae_action: bool,
     promises: &[LiveExpr],
+    members: &mut Vec<bool>,
 ) -> bool {
     if component.is_empty() {
         return false;
@@ -314,13 +346,25 @@ fn is_counterexample_with_mask(
         }
     }
 
-    let states_hold = pem.ae_state.iter().all(|&check| {
-        component
-            .iter()
-            .any(|&node_index| product.node(node_index).checks.at(check))
-    });
-    if !states_hold {
-        return false;
+    if has_ae_state {
+        if component.len() == 1 {
+            if !ae_state_mask.passes(&product.node(component[0]).checks) {
+                return false;
+            }
+        } else {
+            let mut seen = CheckBits::empty();
+            let mut satisfied = false;
+            for &node_index in component {
+                seen.or_assign(&product.node(node_index).checks);
+                if ae_state_mask.passes(&seen) {
+                    satisfied = true;
+                    break;
+                }
+            }
+            if !satisfied {
+                return false;
+            }
+        }
     }
 
     let promises_hold = promises.iter().all(|promise| {
@@ -337,32 +381,73 @@ fn is_counterexample_with_mask(
         return false;
     }
 
-    if pem.ae_action.is_empty() {
+    if !has_ae_action {
         return true;
     }
 
-    let mut members = vec![false; product.nodes().len()];
+    if component.len() == 1 {
+        let node = component[0];
+        let mut seen = CheckBits::empty();
+        for link in &product.node(node).links {
+            if link.target == node && ea_mask.passes(&link.checks) {
+                seen.or_assign(&link.checks);
+                if ae_action_mask.passes(&seen) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    if component.len() <= 16 {
+        let mut seen = CheckBits::empty();
+        for &node_index in component {
+            for link in &product.node(node_index).links {
+                if component.contains(&link.target) && ea_mask.passes(&link.checks) {
+                    seen.or_assign(&link.checks);
+                    if ae_action_mask.passes(&seen) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    if members.len() < product.nodes().len() {
+        members.resize(product.nodes().len(), false);
+    }
     for &node in component {
         members[node] = true;
     }
-    pem.ae_action.iter().all(|&check| {
-        component.iter().any(|&node_index| {
-            product.node(node_index).links.iter().any(|link| {
-                members[link.target] && ea_mask.passes(&link.checks) && link.checks.at(check)
-            })
-        })
-    })
+    let mut seen = CheckBits::empty();
+    let mut found = false;
+    'outer: for &node_index in component {
+        for link in &product.node(node_index).links {
+            if members[link.target] && ea_mask.passes(&link.checks) {
+                seen.or_assign(&link.checks);
+                if ae_action_mask.passes(&seen) {
+                    found = true;
+                    break 'outer;
+                }
+            }
+        }
+    }
+    for &node in component {
+        members[node] = false;
+    }
+    found
 }
 
 fn enqueue_failing_roots(
     node: &BtNode,
     ea_mask: &CheckMask,
     ready: &dyn Fn(usize) -> bool,
-    index: &[Option<u64>],
+    index: &[u32],
     roots: &mut VecDeque<usize>,
 ) {
     for link in &node.links {
-        if !ea_mask.passes(&link.checks) && index[link.target].is_none() && ready(link.target) {
+        if !ea_mask.passes(&link.checks) && index[link.target] == u32::MAX && ready(link.target) {
             roots.push_back(link.target);
         }
     }

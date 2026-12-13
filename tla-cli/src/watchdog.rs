@@ -179,13 +179,17 @@ fn hard_stop(shared: &Shared, state: &LimitState, config: &Config) {
 
 /// As linhas da parada rígida: a mensagem do limite e a nota de que os totais não existem.
 pub fn hard_stop_lines(hit: &Hit) -> Vec<String> {
-    vec![
+    let mut lines = vec![
         hit.message(),
         format!(
             "The search did not stop by itself within {} seconds: stopped without totals.",
             TOLERANCE.as_secs()
         ),
-    ]
+    ];
+    if let Some(place) = tla_msg::slow::stuck() {
+        lines.push(format!("Stopped inside: {place}."));
+    }
+    lines
 }
 
 /// O texto da parada rígida, com o fim de linha de cada linha.

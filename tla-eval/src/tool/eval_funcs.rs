@@ -3,7 +3,7 @@
 //! Derivado de `tlc2/tool/impl/Tool.java (evalAppl)` do TLA+ Tools, tag v1.7.4 (commit 5a47802b). Licença MIT do original: veja
 //! NOTICE.
 
-use tla_sema::ast::{OP_APPL_KIND, VARIABLE_DECL_KIND};
+use tla_sema::ast::{AT_NODE_KIND, OP_APPL_KIND, VARIABLE_DECL_KIND};
 use tla_sema::graph::Nid;
 use tla_value::error::{fail, VResult};
 use tla_value::Value;
@@ -41,8 +41,50 @@ impl ToolInner {
                     )? {
                         match borrowed {
                             Value::Fcn(fcn) => {
-                                let arg_val = self.eval(args[1], c, s0, s1, control)?;
-                                if let Some(selected) = fcn.select_ref(&arg_val)? {
+                                if !crate::callstack::recording_threads()
+                                    && !crate::coverage::enabled()
+                                    && self
+                                        .info(args[1])
+                                        .is_some_and(|info| info.opcode() == OPCODE_TUP)
+                                {
+                                    let tup_ops = &self.sema.op_appl(args[1]).operands;
+                                    if (1..=4).contains(&tup_ops.len()) {
+                                        let mut vals: [Value; 4] = [const { Value::Null }; 4];
+                                        for (slot, &arg_nid) in vals.iter_mut().zip(tup_ops.iter())
+                                        {
+                                            *slot = match self
+                                                .eval_borrowed(arg_nid, c, s0, s1, control)?
+                                            {
+                                                Some(v) => v.clone(),
+                                                None => self.eval(arg_nid, c, s0, s1, control)?,
+                                            };
+                                        }
+                                        if let Some(Some(val)) =
+                                            fcn.select_tuple_ref(&vals[..tup_ops.len()])?
+                                        {
+                                            if !matches!(val, Value::Null) {
+                                                return Ok(val.clone());
+                                            }
+                                        }
+                                        let tup = Value::tuple(
+                                            vals[..tup_ops.len()]
+                                                .iter_mut()
+                                                .map(|v| std::mem::replace(v, Value::Null))
+                                                .collect(),
+                                        );
+                                        return borrowed.apply_with(&tup, control);
+                                    }
+                                }
+                                let arg_owned;
+                                let arg_val =
+                                    match self.eval_borrowed(args[1], c, s0, s1, control)? {
+                                        Some(v) => v,
+                                        None => {
+                                            arg_owned = self.eval(args[1], c, s0, s1, control)?;
+                                            &arg_owned
+                                        }
+                                    };
+                                if let Some(selected) = fcn.select_ref(arg_val)? {
                                     return match selected {
                                         Some(val) if !matches!(val, Value::Null) => {
                                             Ok(val.clone())
@@ -55,12 +97,40 @@ impl ToolInner {
                                     };
                                 }
                             }
-                            Value::Tuple(_) | Value::Record(_) => {
-                                let aval = self.eval(args[1], c, s0, s1, control)?;
-                                return borrowed.apply_with(&aval, control);
+                            Value::Tuple(tuple) => {
+                                let aval_owned;
+                                let aval = match self.eval_borrowed(args[1], c, s0, s1, control)? {
+                                    Some(v) => v,
+                                    None => {
+                                        aval_owned = self.eval(args[1], c, s0, s1, control)?;
+                                        &aval_owned
+                                    }
+                                };
+                                if let Value::Int(idx) = aval {
+                                    if *idx > 0 && (*idx as usize) <= tuple.elems.len() {
+                                        return Ok(tuple.elems[*idx as usize - 1].clone());
+                                    }
+                                }
+                                return borrowed.apply_with(aval, control);
+                            }
+                            Value::Record(_) => {
+                                let aval_owned;
+                                let aval = match self.eval_borrowed(args[1], c, s0, s1, control)? {
+                                    Some(v) => v,
+                                    None => {
+                                        aval_owned = self.eval(args[1], c, s0, s1, control)?;
+                                        &aval_owned
+                                    }
+                                };
+                                return borrowed.apply_with(aval, control);
                             }
                             _ => {}
                         }
+                    }
+                    if let Some((body, c1)) =
+                        self.try_direct_fcn_context(args, c, s0, s1, control)?
+                    {
+                        return self.eval(body, &c1, s0, s1, control);
                     }
                 }
                 let fval = self.eval(args[0], c, s0, s1, eval_control::set_keep_lazy(control))?;
@@ -279,7 +349,18 @@ impl ToolInner {
             return Ok(None);
         };
         if info.kind != OP_APPL_KIND {
+            if info.kind == AT_NODE_KIND {
+                if let Some(Obj::Value(val)) = c.lookup_ref(crate::tool::eval::EXCEPT_AT) {
+                    if !matches!(val, Value::Ext(_)) {
+                        return Ok(Some(val));
+                    }
+                }
+                return Ok(None);
+            }
             return info.literal.as_ref().map_or(Ok(None), |lit| Ok(Some(lit)));
+        }
+        if let Some(lit) = info.literal.as_ref() {
+            return Ok(Some(lit));
         }
         if let Some((var, slot)) = info.appl_var_slot {
             if !c.may_bind(var) {
@@ -290,18 +371,22 @@ impl ToolInner {
                 }
             }
         }
+        if let Some((var, slot)) = info.primed_var_slot {
+            if let Some(next) = s1 {
+                if !c.may_bind(var) {
+                    if let Some(Some(value)) = next.value_ref_at(slot as usize) {
+                        if !matches!(value, Value::Ext(_)) {
+                            return Ok(Some(value));
+                        }
+                    }
+                }
+            }
+            return Ok(None);
+        }
         let appl = self.sema.op_appl(expr);
         let args = &appl.operands;
         let op_node = appl.operator;
         let opcode = info.opcode();
-        if opcode == OPCODE_SE
-            && !crate::callstack::recording_threads()
-            && !crate::coverage::enabled()
-        {
-            if let Some(lit) = info.literal.as_ref() {
-                return Ok(Some(lit));
-            }
-        }
         if opcode == 0 && args.is_empty() {
             if let Some(op_info) = self.info(op_node) {
                 let cutoff = eval_control::is_primed(control) && op_info.kind == VARIABLE_DECL_KIND;
@@ -317,32 +402,56 @@ impl ToolInner {
             return Ok(None);
         }
         if opcode == OPCODE_FA && args.len() == 2 {
-            if let Some(Value::Fcn(fcn)) =
-                self.eval_borrowed(args[0], c, s0, s1, eval_control::set_keep_lazy(control))?
-            {
-                if let Some(arg_ref) = self.eval_borrowed(args[1], c, s0, s1, control)? {
-                    if let Some(selected) = fcn.select_ref(arg_ref)? {
+            match self.eval_borrowed(args[0], c, s0, s1, eval_control::set_keep_lazy(control))? {
+                Some(Value::Fcn(fcn)) => {
+                    if let Some(arg_ref) = self.eval_borrowed(args[1], c, s0, s1, control)? {
+                        if let Some(selected) = fcn.select_ref(arg_ref)? {
+                            return match selected {
+                                Some(val) if !matches!(val, Value::Null) => Ok(Some(val)),
+                                _ => fail(format!(
+                                    "Attempted to apply function:\n{}\nto argument {}, which is not in the domain of the function.",
+                                    Value::Fcn(std::sync::Arc::clone(fcn)).ppr()?,
+                                    arg_ref.ppr()?
+                                )),
+                            };
+                        }
+                    }
+                    let arg_val = self.eval(args[1], c, s0, s1, control)?;
+                    if let Some(selected) = fcn.select_ref(&arg_val)? {
                         return match selected {
                             Some(val) if !matches!(val, Value::Null) => Ok(Some(val)),
                             _ => fail(format!(
                                 "Attempted to apply function:\n{}\nto argument {}, which is not in the domain of the function.",
                                 Value::Fcn(std::sync::Arc::clone(fcn)).ppr()?,
-                                arg_ref.ppr()?
+                                arg_val.ppr()?
                             )),
                         };
                     }
                 }
-                let arg_val = self.eval(args[1], c, s0, s1, control)?;
-                if let Some(selected) = fcn.select_ref(&arg_val)? {
-                    return match selected {
-                        Some(val) if !matches!(val, Value::Null) => Ok(Some(val)),
-                        _ => fail(format!(
-                            "Attempted to apply function:\n{}\nto argument {}, which is not in the domain of the function.",
-                            Value::Fcn(std::sync::Arc::clone(fcn)).ppr()?,
-                            arg_val.ppr()?
-                        )),
-                    };
+                Some(Value::Tuple(tuple)) => {
+                    if let Some(Value::Int(idx)) =
+                        self.eval_borrowed(args[1], c, s0, s1, control)?
+                    {
+                        if *idx > 0 && (*idx as usize) <= tuple.elems.len() {
+                            let elem = &tuple.elems[*idx as usize - 1];
+                            if !matches!(elem, Value::Null | Value::Ext(_)) {
+                                return Ok(Some(elem));
+                            }
+                        }
+                    }
                 }
+                Some(Value::Record(record)) => {
+                    if let Some(Value::Str(tok)) =
+                        self.eval_borrowed(args[1], c, s0, s1, control)?
+                    {
+                        if let Some(selected) = record.select_ref(*tok) {
+                            if !matches!(selected, Value::Null | Value::Ext(_)) {
+                                return Ok(Some(selected));
+                            }
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         if opcode == OPCODE_RS && args.len() == 2 {

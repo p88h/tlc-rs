@@ -11,7 +11,7 @@ It requires zero external runtimes (no Java, no Node.js, no Python, and no exter
 | :--- | :--- |
 | **Claude Code CLI** | `claude mcp add tlc-rs -- tlc-rs --tlcrs-mcp` |
 | **Claude Desktop / `.mcp.json`** | Run `tlc-rs --tlcrs-mcp-config claude` and paste into `.mcp.json`. |
-| **OpenCode CLI / Desktop** | Run `tlc-rs --tlcrs-mcp-config opencode` and merge into `opencode.json`. |
+| **OpenCode CLI / Desktop** | Run `tlc-rs --tlcrs-mcp-config opencode` and merge into `opencode.json` or `opencode.jsonc`. |
 | **Antigravity** | Run `tlc-rs --tlcrs-mcp-config antigravity` and merge into `mcp_config.json`. |
 
 ## Exposed MCP Tools

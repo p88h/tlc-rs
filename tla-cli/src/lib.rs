@@ -188,6 +188,10 @@ fn execute(
 ) -> i32 {
     let started = Instant::now();
     tla_msg::telemetry::state().reset();
+    tla_msg::slow::reset();
+    if let Err(message) = tla_msg::slow::configure_from(&|name| std::env::var(name).ok()) {
+        return usage_error(&options.notes, message);
+    }
     if let Some(file) = &options.user_file {
         if let Err(message) = sink::set_user_output(Path::new(file)) {
             return usage_error(&options.notes, message);
@@ -241,6 +245,7 @@ fn execute(
     sink::set_tool(options.tool);
     // `TLCGlobals.debug = true`: o rastro de cada chamada de `MP` e do model checker (`-debug`).
     sink::set_debug(options.debug);
+    tla_eval::action::set_show_params(options.llm_ux.action_params == Some(true));
     for note in &options.notes {
         sink::println(note);
     }
@@ -456,6 +461,7 @@ mod tests {
             depth: None,
             simulate: false,
             trace_num: None,
+            trace_file: None,
             dfid: None,
             cleanup: false,
             notes: Vec::new(),

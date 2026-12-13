@@ -41,6 +41,7 @@ pub fn tools_list_json() -> &'static str {
         "\"spec\":{\"type\":\"string\",\"description\":\"Path to <Spec>.tla\"},",
         "\"config\":{\"type\":\"string\",\"description\":\"Optional path to <Cfg>.cfg\"},",
         "\"translate_pcal\":{\"type\":\"boolean\",\"description\":\"Translate PlusCal before checking\"},",
+        "\"action_params\":{\"type\":\"boolean\",\"description\":\"Show action parameter values in trace headers (Step(p1))\"},",
         "\"workers\":{\"type\":\"integer\",\"description\":\"Worker count (1..64; omit for automatic multi-core CPU parallelism)\"},",
         "\"max_time\":{\"type\":\"string\",\"description\":\"Wall-clock limit (default 60s, max 300s sync / 24h async)\"},",
         "\"max_memory\":{\"type\":\"string\",\"description\":\"Memory limit (e.g. 2GiB)\"},",
@@ -240,6 +241,9 @@ fn run_check(args: &JVal, policy: &McpPolicy) -> Result<(String, bool), ToolErro
     if translate_pcal {
         cmd_args.push("--tlcrs-translate".to_string());
     }
+    if args.get("action_params").and_then(JVal::as_bool) == Some(true) {
+        cmd_args.push("--tlcrs-action-params".to_string());
+    }
     if coverage && rec_abs.is_none() {
         cmd_args.push("-coverage".to_string());
         cmd_args.push("1".to_string());
@@ -422,6 +426,9 @@ fn spawn_async_check(
     }
     if translate_pcal {
         cmd.arg("--tlcrs-translate");
+    }
+    if args.get("action_params").and_then(JVal::as_bool) == Some(true) {
+        cmd.arg("--tlcrs-action-params");
     }
     if coverage && rec_abs.is_none() {
         cmd.args(["-coverage", "1"]);

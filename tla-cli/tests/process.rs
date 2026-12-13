@@ -185,6 +185,131 @@ fn the_simulator_runs_the_requested_traces() {
     assert!(!text.contains("does not support"), "{text}");
 }
 
+#[test]
+fn a_trace_file_that_cannot_be_created_is_reported() {
+    let folder = Folder::new("simulate-file-error");
+    let prefix = folder.dir.join("missing").join("trace");
+    let arguments = format!("num=1,file={}", prefix.display());
+    let output = folder.run(&[
+        "-simulate",
+        &arguments,
+        "-depth",
+        "3",
+        "-seed",
+        "1",
+        "Ok.tla",
+    ]);
+    assert_eq!(code_of(&output), 255);
+    let text = stdout_of(&output);
+    assert!(
+        text.contains(&format!(
+            "Error: Unable to write to file {}_0_0",
+            prefix.display()
+        )),
+        "{text}"
+    );
+    assert!(text.contains("java.io.FileNotFoundException"), "{text}");
+    assert!(
+        text.contains("Error: The behavior up to this point is:"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_simulator_writes_tlc_trace_modules_for_successful_traces() {
+    let folder = Folder::new("simulate-file");
+    let prefix = folder.dir.join("trace");
+    let arguments = format!("num=2,file={}", prefix.display());
+    let output = folder.run(&[
+        "-simulate",
+        &arguments,
+        "-depth",
+        "3",
+        "-seed",
+        "1",
+        "Ok.tla",
+    ]);
+    assert_eq!(code_of(&output), 0, "{}", stderr_of(&output));
+    for index in 0..2 {
+        let file = folder.dir.join(format!("trace_0_{index}"));
+        let expected = format!(
+            "---------------- MODULE {} -----------------\nSTATE_1 == \nx = 0\n\n\nSTATE_2 == \nx = 1\n\n\nSTATE_3 == \nx = 2\n\n\n=================================================\n",
+            file.display()
+        );
+        assert_eq!(fs::read_to_string(&file).expect("ler traço"), expected);
+    }
+}
+
+#[test]
+fn the_simulator_checks_temporal_properties() {
+    let folder = Folder::new("simulate-temporal");
+    fs::write(
+        folder.dir.join("Temporal.tla"),
+        "---- MODULE Temporal ----\nEXTENDS Naturals\nVARIABLE x\nInit == x = 0\nNext == x' = (x + 1) % 3\nSpec == Init /\\ [][Next]_x /\\ WF_x(Next)\nEventually == <>(x = 3)\n====\n",
+    )
+    .expect("escrever spec");
+    fs::write(
+        folder.dir.join("Temporal.cfg"),
+        "SPECIFICATION Spec\nPROPERTY Eventually\n",
+    )
+    .expect("escrever cfg");
+    let output = folder.run(&[
+        "-simulate",
+        "num=1,file=trace",
+        "-depth",
+        "5",
+        "-seed",
+        "1",
+        "Temporal.tla",
+    ]);
+    assert_eq!(code_of(&output), 13, "{}", stderr_of(&output));
+    let text = stdout_of(&output);
+    assert!(
+        text.contains("Error: Temporal properties were violated."),
+        "{text}"
+    );
+    assert!(text.contains("Back to state 1:"), "{text}");
+    assert!(!folder.dir.join("trace_0_0").exists());
+    let continued = folder.run(&[
+        "-continue",
+        "-simulate",
+        "num=3",
+        "-depth",
+        "5",
+        "-seed",
+        "1",
+        "Temporal.tla",
+    ]);
+    assert_eq!(code_of(&continued), 13, "{}", stderr_of(&continued));
+    assert_eq!(
+        stdout_of(&continued)
+            .matches("Error: Temporal properties were violated.")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn the_simulator_accepts_a_satisfied_temporal_property() {
+    let folder = Folder::new("simulate-temporal-ok");
+    let output = folder.run(&[
+        "-simulate",
+        "num=1",
+        "-depth",
+        "5",
+        "-seed",
+        "1",
+        "Live.tla",
+    ]);
+    assert_eq!(code_of(&output), 0, "{}", stderr_of(&output));
+    let text = stdout_of(&output);
+    assert!(
+        text.contains("Implied-temporal checking--satisfiability problem has 1 branches."),
+        "{text}"
+    );
+    assert!(!text.contains("does not support"), "{text}");
+}
+
 /// `-checkpoint` grava o ponto quando um erro para a busca e deixa estados na fila, e `-recover`
 /// retoma de onde parou. A saída da retomada é a que o jar deu para o mesmo caso (medida com
 /// `-fp 0 -seed 1`): 4 estados examinados, 1 na fila, e a busca termina sem erro porque o único

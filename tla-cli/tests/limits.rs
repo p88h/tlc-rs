@@ -331,3 +331,56 @@ fn the_hard_stop_ends_the_program_even_when_nobody_reads_its_output() {
         started.elapsed()
     );
 }
+
+#[test]
+fn a_slow_filter_is_named_in_the_notice_and_in_the_stop() {
+    let folder = Folder::new("limits-slow-filter");
+    let (output, elapsed) = folder.run(&["--tlcrs-max-time=2s", "SlowFilter.tla"]);
+    assert_clean_stop(
+        &output,
+        elapsed,
+        "the time limit of 2 seconds was reached",
+        Duration::from_secs(2),
+    );
+    let text = stdout_of(&output);
+    assert!(
+        text.contains(
+            "Stopped inside: set filter at line 4, col 8 to line 4, col 45 of module SlowFilter: "
+        ),
+        "{text}"
+    );
+    assert!(text.contains(" of 25,937,424,601 candidates ("), "{text}");
+    let notices = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        notices.contains("tlc-rs notice: large evaluation. A set filter at line 4"),
+        "{notices}"
+    );
+}
+
+#[test]
+fn the_notice_can_be_turned_off_and_a_bad_value_is_refused() {
+    let folder = Folder::new("limits-slow-filter-off");
+    let mut command = folder.command(&["--tlcrs-max-time=1s", "SlowFilter.tla"]);
+    let output = command
+        .env("TLCRS_EVAL_NOTICE", "off")
+        .output()
+        .expect("rodar o tlc-rs");
+    let notices = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(!notices.contains("tlc-rs notice:"), "{notices}");
+    assert!(stdout_of(&output).contains("Stopped inside: set filter"));
+    let refused = folder
+        .command(&["SlowFilter.tla"])
+        .env("TLCRS_EVAL_NOTICE", "soon")
+        .output()
+        .expect("rodar o tlc-rs");
+    assert_ne!(code_of(&refused), 0);
+    let text = format!(
+        "{}{}",
+        stdout_of(&refused),
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(
+        text.contains("TLCRS_EVAL_NOTICE requires a number of seconds or 'off'."),
+        "{text}"
+    );
+}

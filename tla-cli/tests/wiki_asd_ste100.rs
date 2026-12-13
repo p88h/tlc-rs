@@ -315,8 +315,8 @@ fn repository_docs_stay_decoupled_from_external_projects() {
         !root.join(".acvcignore").exists(),
         ".acvcignore must not exist in tlc-rs repository root"
     );
+    let readme = root.join("README.md");
     let mut docs = vec![
-        root.join("README.md"),
         root.join("README.pt-BR.md"),
         root.join("README.es.md"),
         root.join("README.fr.md"),
@@ -340,5 +340,19 @@ fn repository_docs_stay_decoupled_from_external_projects() {
                 doc.display()
             );
         }
+    }
+    let readme_text = fs::read_to_string(&readme).expect("read README.md");
+    let lower = readme_text.to_ascii_lowercase();
+    let marker = "## 10. built with";
+    assert!(
+        lower.contains(marker),
+        "README.md must contain the Built With section"
+    );
+    let prefix = lower.split(marker).next().unwrap_or_default();
+    for external in ["agent-c", "acvc"] {
+        assert!(
+            !prefix.contains(external),
+            "README.md must not mention external project '{external}' before Built With"
+        );
     }
 }

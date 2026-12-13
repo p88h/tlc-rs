@@ -25,6 +25,7 @@ const SCRUBBED_ENV: &[&str] = &[
     "TLCRS_DUMP_MERMAID",
     "TLCRS_DUMP_MERMAID_MAX",
     "TLCRS_TRANSLATE",
+    "TLCRS_ACTION_PARAMS",
 ];
 
 static MCP_TMP_SEQ: AtomicU64 = AtomicU64::new(0);

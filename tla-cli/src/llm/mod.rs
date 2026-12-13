@@ -33,6 +33,8 @@ pub const ENV_DUMP_MERMAID: &str = "TLCRS_DUMP_MERMAID";
 pub const OPTION_DUMP_MERMAID_MAX: &str = "--tlcrs-dump-mermaid-max";
 pub const ENV_DUMP_MERMAID_MAX: &str = "TLCRS_DUMP_MERMAID_MAX";
 pub const DEFAULT_DUMP_MERMAID_MAX: usize = 200;
+pub const OPTION_ACTION_PARAMS: &str = "--tlcrs-action-params";
+pub const ENV_ACTION_PARAMS: &str = "TLCRS_ACTION_PARAMS";
 pub const MAX_DUMP_MERMAID_NODES: usize = 100_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -63,6 +65,7 @@ pub struct Requested {
     pub dump_mermaid: Option<LlmTarget>,
     pub dump_mermaid_max: Option<usize>,
     pub translate: Option<bool>,
+    pub action_params: Option<bool>,
 }
 
 fn parse_llm_target(value: Option<&str>, source: &str) -> Result<LlmTarget, String> {
@@ -73,6 +76,14 @@ fn parse_llm_target(value: Option<&str>, source: &str) -> Result<LlmTarget, Stri
             "Error: {source} requires 'on', 'off', 'stdout' or a file path."
         )),
         Some(path) => Ok(LlmTarget::File(PathBuf::from(path))),
+    }
+}
+
+fn parse_switch(value: Option<&str>, source: &str) -> Result<bool, String> {
+    match value {
+        None | Some("1") | Some("on") | Some("true") => Ok(true),
+        Some("0") | Some("off") | Some("false") => Ok(false),
+        Some(_) => Err(format!("Error: {source} requires 'on', 'off', '1' or '0'.")),
     }
 }
 
@@ -154,12 +165,12 @@ impl Requested {
     }
 
     pub fn apply_translate(&mut self, value: Option<&str>, source: &str) -> Result<(), String> {
-        let enabled = match value {
-            None | Some("1") | Some("on") | Some("true") => true,
-            Some("0") | Some("off") | Some("false") => false,
-            Some(_) => return Err(format!("Error: {source} requires 'on', 'off', '1' or '0'.")),
-        };
-        self.translate = Some(enabled);
+        self.translate = Some(parse_switch(value, source)?);
+        Ok(())
+    }
+
+    pub fn apply_action_params(&mut self, value: Option<&str>, source: &str) -> Result<(), String> {
+        self.action_params = Some(parse_switch(value, source)?);
         Ok(())
     }
 
@@ -205,6 +216,11 @@ impl Requested {
         if self.translate.is_none() {
             if let Some(raw) = lookup(crate::pcal_cmd::ENV_TRANSLATE).filter(|s| !s.is_empty()) {
                 self.apply_translate(Some(&raw), crate::pcal_cmd::ENV_TRANSLATE)?;
+            }
+        }
+        if self.action_params.is_none() {
+            if let Some(raw) = lookup(ENV_ACTION_PARAMS).filter(|s| !s.is_empty()) {
+                self.apply_action_params(Some(&raw), ENV_ACTION_PARAMS)?;
             }
         }
         Ok(())

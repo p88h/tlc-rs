@@ -13,6 +13,7 @@
 - [06-Java-TLC-Parity-And-Model-Checking-Benchmarks-LLM](./06-Java-TLC-Parity-And-Model-Checking-Benchmarks-LLM.md): Differential Java TLC 2.19 (`tla2tools.jar`) parity matrix, `.cfg` directives, and TLA+ model-checking benchmarks (`tlc-rs` vs `tla2tools.jar`).
 - [07-Guided-Samples-For-Developers-LLM](./07-Guided-Samples-For-Developers-LLM.md): Developer-friendly router across nine runnable TLA+ and PlusCal code decompositions.
 - [08-FuzzTLA-Differential-Parity-And-Benchmark-Strategy-LLM](./08-FuzzTLA-Differential-Parity-And-Benchmark-Strategy-LLM.md): Differential FuzzTLA parity adapter, campaign triage, and fixed performance measurement contract.
+- [09-Domain-Map-And-Blast-Radius-LLM](./09-Domain-Map-And-Blast-Radius-LLM.md): Interactive v0.2.1 component map and Cargo blast-radius contract.
 
 ## Guided Sample Pages (LLM Editions)
 

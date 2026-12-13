@@ -1,9 +1,6 @@
-use std::sync::Arc;
-
 use tla_sema::graph::{Data, Nid};
 use tla_value::error::VResult;
-use tla_value::set_enum::SetEnum;
-use tla_value::{Elements, Value};
+use tla_value::Value;
 
 use crate::context::Context;
 use crate::obj::Obj;
@@ -14,20 +11,6 @@ use super::ToolInner;
 
 const NATURALS_DOT_DOT: &str = "public static tlc2.value.impl.IntervalValue tlc2.module.Naturals.DotDot(tlc2.value.impl.IntValue,tlc2.value.impl.IntValue)";
 const INTEGERS_DOT_DOT: &str = "public static tlc2.value.impl.IntervalValue tlc2.module.Integers.DotDot(tlc2.value.impl.IntValue,tlc2.value.impl.IntValue)";
-
-enum VarDomain {
-    IntRange(i32, i32),
-    Set(Arc<SetEnum>),
-    Lazy {
-        first: Option<Value>,
-        iter: Elements,
-    },
-}
-
-struct BoundSlot {
-    symbol: Nid,
-    domain: VarDomain,
-}
 
 impl ToolInner {
     pub(crate) fn standard_range(&self, expr: Nid) -> Option<(Nid, Nid)> {
@@ -83,7 +66,7 @@ impl ToolInner {
         }
     }
 
-    fn eval_int_range_or_val(
+    pub(super) fn eval_int_range_or_val(
         &self,
         domain: Nid,
         c: &Context,
@@ -131,405 +114,62 @@ impl ToolInner {
         {
             return Ok(None);
         }
+        if quantifier.ranges.len() == 1 && symbols[0].len() <= 3 && !symbols[0].is_empty() {
+            if let Some(hit) = self.try_eval_pred_cached_quant(
+                &symbols[0],
+                quantifier.ranges[0],
+                c,
+                s0,
+                s1,
+                control,
+                &mut visit,
+            )? {
+                return Ok(Some(hit));
+            }
+        }
         if quantifier.ranges.len() == 1 && symbols[0].len() == 1 {
             let symbol = symbols[0][0];
             let domain = quantifier.ranges[0];
-            match self.eval_int_range_or_val(domain, c, s0, s1, control)? {
-                Ok((lower, upper)) => {
-                    if lower > upper {
-                        return Ok(Some(false));
-                    }
-                    let mut c1 = Context::empty();
-                    for value in lower..=upper {
-                        c1.rebind_top(symbol, Obj::Value(Value::Int(value)), c);
-                        if visit(&c1)? {
-                            return Ok(Some(true));
+            if let Some(borrowed) = self.eval_borrowed(domain, c, s0, s1, control)? {
+                match borrowed {
+                    Value::Interval(intv) => {
+                        if intv.low > intv.high {
+                            return Ok(Some(false));
                         }
-                    }
-                    return Ok(Some(false));
-                }
-                Err(Value::Interval(intv)) => {
-                    if intv.low > intv.high {
-                        return Ok(Some(false));
-                    }
-                    let mut c1 = Context::empty();
-                    for value in intv.low..=intv.high {
-                        c1.rebind_top(symbol, Obj::Value(Value::Int(value)), c);
-                        if visit(&c1)? {
-                            return Ok(Some(true));
-                        }
-                    }
-                    return Ok(Some(false));
-                }
-                Err(Value::Set(set)) => {
-                    let elems = set.normalized_elems()?;
-                    let mut c1 = Context::empty();
-                    for elem in elems {
-                        if matches!(elem, Value::Null) {
-                            break;
-                        }
-                        c1.rebind_top(symbol, Obj::Value(elem.clone()), c);
-                        if visit(&c1)? {
-                            return Ok(Some(true));
-                        }
-                    }
-                    return Ok(Some(false));
-                }
-                Err(bound_set) => {
-                    if !bound_set.is_enumerable() {
-                        return tla_value::error::fail(format!(
-                            "TLC encountered a non-enumerable quantifier bound\n{}.\n{}",
-                            bound_set.ppr()?,
-                            self.node_text(domain)
-                        ));
-                    }
-                    let mut elems = bound_set.elements()?.expect("enumerável");
-                    let mut c1 = Context::empty();
-                    while let Some(elem) = elems.next_element()? {
-                        c1.rebind_top(symbol, Obj::Value(elem), c);
-                        if visit(&c1)? {
-                            return Ok(Some(true));
-                        }
-                    }
-                    return Ok(Some(false));
-                }
-            }
-        }
-        if quantifier.ranges.len() == 1 && symbols[0].len() == 2 {
-            let (var0, var1) = (symbols[0][0], symbols[0][1]);
-            let domain = quantifier.ranges[0];
-            match self.eval_int_range_or_val(domain, c, s0, s1, control)? {
-                Ok((low, high)) => {
-                    if low > high {
-                        return Ok(Some(false));
-                    }
-                    let mut c_outer = Context::empty();
-                    let mut c_inner = Context::empty();
-                    for v1 in low..=high {
-                        c_outer.rebind_top(var1, Obj::Value(Value::Int(v1)), c);
-                        for v0 in low..=high {
-                            c_inner.rebind_top(var0, Obj::Value(Value::Int(v0)), &c_outer);
-                            if visit(&c_inner)? {
+                        let mut c1 = Context::empty();
+                        for value in intv.low..=intv.high {
+                            c1.rebind_top(symbol, Obj::Value(Value::Int(value)), c);
+                            if visit(&c1)? {
                                 return Ok(Some(true));
                             }
                         }
-                    }
-                    return Ok(Some(false));
-                }
-                Err(Value::Interval(intv)) => {
-                    if intv.low > intv.high {
                         return Ok(Some(false));
                     }
-                    let mut c_outer = Context::empty();
-                    let mut c_inner = Context::empty();
-                    for v1 in intv.low..=intv.high {
-                        c_outer.rebind_top(var1, Obj::Value(Value::Int(v1)), c);
-                        for v0 in intv.low..=intv.high {
-                            c_inner.rebind_top(var0, Obj::Value(Value::Int(v0)), &c_outer);
-                            if visit(&c_inner)? {
-                                return Ok(Some(true));
-                            }
-                        }
-                    }
-                    return Ok(Some(false));
-                }
-                Err(Value::Set(set)) => {
-                    let elems = set.normalized_elems()?;
-                    let mut c_outer = Context::empty();
-                    let mut c_inner = Context::empty();
-                    for elem1 in elems {
-                        if matches!(elem1, Value::Null) {
-                            break;
-                        }
-                        c_outer.rebind_top(var1, Obj::Value(elem1.clone()), c);
-                        for elem0 in elems {
-                            if matches!(elem0, Value::Null) {
+                    Value::Set(set) => {
+                        let elems = set.normalized_elems()?;
+                        let mut c1 = Context::empty();
+                        for elem in elems {
+                            if matches!(elem, Value::Null) {
                                 break;
                             }
-                            c_inner.rebind_top(var0, Obj::Value(elem0.clone()), &c_outer);
-                            if visit(&c_inner)? {
+                            c1.rebind_top(symbol, Obj::Value(elem.clone()), c);
+                            if visit(&c1)? {
                                 return Ok(Some(true));
                             }
                         }
-                    }
-                    return Ok(Some(false));
-                }
-                Err(bound_set) => {
-                    return self.eval_multi_slots_single_bound(
-                        &symbols[0],
-                        domain,
-                        bound_set,
-                        c,
-                        &mut visit,
-                    );
-                }
-            }
-        }
-        let total_vars: usize = symbols.iter().map(Vec::len).sum();
-        if total_vars == 0 {
-            return Ok(None);
-        }
-        let mut slots = Vec::with_capacity(total_vars);
-        let mut lazy_sources: Vec<(usize, Value)> = Vec::new();
-        for (r_idx, &domain_nid) in quantifier.ranges.iter().enumerate() {
-            let group = &symbols[r_idx];
-            match self.eval_int_range_or_val(domain_nid, c, s0, s1, control)? {
-                Ok((low, high)) => {
-                    for &sym in group {
-                        slots.push(BoundSlot {
-                            symbol: sym,
-                            domain: VarDomain::IntRange(low, high),
-                        });
-                    }
-                }
-                Err(Value::Interval(intv)) => {
-                    for &sym in group {
-                        slots.push(BoundSlot {
-                            symbol: sym,
-                            domain: VarDomain::IntRange(intv.low, intv.high),
-                        });
-                    }
-                }
-                Err(Value::Set(set)) => {
-                    let _ = set.normalized_elems()?;
-                    for &sym in group {
-                        slots.push(BoundSlot {
-                            symbol: sym,
-                            domain: VarDomain::Set(Arc::clone(&set)),
-                        });
-                    }
-                }
-                Err(bound_set) => {
-                    if !bound_set.is_enumerable() {
-                        return tla_value::error::fail(format!(
-                            "TLC encountered a non-enumerable quantifier bound\n{}.\n{}",
-                            bound_set.ppr()?,
-                            self.node_text(domain_nid)
-                        ));
-                    }
-                    for &sym in group {
-                        let idx = slots.len();
-                        let iter = bound_set.elements()?.expect("enumerável");
-                        lazy_sources.push((idx, bound_set.clone()));
-                        slots.push(BoundSlot {
-                            symbol: sym,
-                            domain: VarDomain::Lazy { first: None, iter },
-                        });
-                    }
-                }
-            }
-        }
-        let _ = lazy_sources;
-        for slot in &mut slots {
-            match &mut slot.domain {
-                VarDomain::IntRange(low, high) => {
-                    if *low > *high {
                         return Ok(Some(false));
                     }
-                }
-                VarDomain::Set(set) => {
-                    let elems = set.normalized_elems()?;
-                    if elems.is_empty() || matches!(elems[0], Value::Null) {
-                        return Ok(Some(false));
-                    }
-                }
-                VarDomain::Lazy { first, iter } => {
-                    let next = iter.next_element()?;
-                    if next.is_none() {
-                        return Ok(Some(false));
-                    }
-                    *first = next;
+                    _ => {}
                 }
             }
         }
-        let depth = slots.len();
-        let stopped = step_multi_quant(&mut slots, depth - 1, c, &mut visit)?;
-        Ok(Some(stopped))
-    }
-
-    fn eval_multi_slots_single_bound(
-        &self,
-        vars: &[Nid],
-        domain_nid: Nid,
-        bound_set: Value,
-        c: &Context,
-        visit: &mut impl FnMut(&Context) -> VResult<bool>,
-    ) -> VResult<Option<bool>> {
-        if !bound_set.is_enumerable() {
-            return tla_value::error::fail(format!(
-                "TLC encountered a non-enumerable quantifier bound\n{}.\n{}",
-                bound_set.ppr()?,
-                self.node_text(domain_nid)
-            ));
-        }
-        let mut slots = Vec::with_capacity(vars.len());
-        for &sym in vars {
-            let iter = bound_set.elements()?.expect("enumerável");
-            slots.push(BoundSlot {
-                symbol: sym,
-                domain: VarDomain::Lazy { first: None, iter },
-            });
-        }
-        for slot in &mut slots {
-            if let VarDomain::Lazy { first, iter } = &mut slot.domain {
-                let next = iter.next_element()?;
-                if next.is_none() {
-                    return Ok(Some(false));
-                }
-                *first = next;
-            }
-        }
-        let depth = slots.len();
-        let stopped = step_multi_quant(&mut slots, depth - 1, c, visit)?;
-        Ok(Some(stopped))
-    }
-}
-
-fn step_multi_quant(
-    slots: &mut [BoundSlot],
-    idx: usize,
-    base: &Context,
-    visit: &mut impl FnMut(&Context) -> VResult<bool>,
-) -> VResult<bool> {
-    let (lower_slots, tail) = slots.split_at_mut(idx);
-    let slot = &mut tail[0];
-    let symbol = slot.symbol;
-    let mut local_ctx = Context::empty();
-    match &mut slot.domain {
-        VarDomain::IntRange(low, high) => {
-            let (lo, hi) = (*low, *high);
-            for val in lo..=hi {
-                local_ctx.rebind_top(symbol, Obj::Value(Value::Int(val)), base);
-                let hit = if idx == 0 {
-                    visit(&local_ctx)?
-                } else {
-                    step_multi_quant(lower_slots, idx - 1, &local_ctx, visit)?
-                };
-                if hit {
-                    return Ok(true);
-                }
-            }
-        }
-        VarDomain::Set(set) => {
-            let elems = set.normalized_elems()?;
-            for elem in elems {
-                if matches!(elem, Value::Null) {
-                    break;
-                }
-                local_ctx.rebind_top(symbol, Obj::Value(elem.clone()), base);
-                let hit = if idx == 0 {
-                    visit(&local_ctx)?
-                } else {
-                    step_multi_quant(lower_slots, idx - 1, &local_ctx, visit)?
-                };
-                if hit {
-                    return Ok(true);
-                }
-            }
-        }
-        VarDomain::Lazy { first, iter } => {
-            let mut cur = match first.take() {
-                Some(v) => Some(v),
-                None => {
-                    iter.reset()?;
-                    iter.next_element()?
-                }
-            };
-            while let Some(val) = cur {
-                local_ctx.rebind_top(symbol, Obj::Value(val), base);
-                let hit = if idx == 0 {
-                    visit(&local_ctx)?
-                } else {
-                    step_multi_quant(lower_slots, idx - 1, &local_ctx, visit)?
-                };
-                if hit {
-                    return Ok(true);
-                }
-                cur = iter.next_element()?;
-            }
+        match self.prepare_range_plan(expr, c, s0, s1, control)? {
+            Some(plan) => plan.for_each(c, visit).map(Some),
+            None => Ok(None),
         }
     }
-    Ok(false)
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::Arc;
-
-    use tla_value::error::VResult;
-    use tla_value::Fp64;
-
-    use crate::lock::lock;
-    use crate::spec::{construct, SpecSource};
-    use crate::state::{State, StateMut};
-    use crate::tool::StateFunctor;
-
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-
-    struct Collect(Vec<State>);
-
-    impl StateFunctor for Collect {
-        fn add_state(&mut self, state: Arc<StateMut>) -> VResult<()> {
-            self.0.push(State::Mut(state));
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn bounded_quantifiers_normalize_duplicate_set_bounds_without_skipping_or_panicking() {
-        let id = SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("tlcrs-range-quant-{}-{id}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("mkdir");
-        let spec_path = dir.join("QuantNorm.tla");
-        let spec_body = "\
----- MODULE QuantNorm ----
-EXTENDS Naturals
-VARIABLE x
-S == {1, 1, 2}
-T == {2, 2, 1}
-ASSUME \\A a \\in S : a \\in S
-ASSUME \\A a, b \\in S : (a \\in S) /\\ (b \\in S)
-ASSUME \\A a, b, c \\in S : (a \\in S) /\\ (b \\in S) /\\ (c \\in S)
-ASSUME \\A a \\in S, b \\in T : (a \\in S) /\\ (b \\in T)
-ASSUME \\E a \\in T : (a \\in T) /\\ (a = 1)
-ASSUME \\E a, b \\in T : (a \\in T) /\\ (a = 1) /\\ (b = 1)
-ASSUME \\E a, b, c \\in T : (a = 1) /\\ (b = 2) /\\ (c = 1)
-Init == x = 1
-Next == x' = x
-Inv ==
-  LET D == {x + 1, x + 1, x}
-      E == {x + 1, x + 1, x}
-  IN /\\ \\A a \\in D : a \\in D
-     /\\ \\E a \\in D : (a \\in D) /\\ (a = 1)
-     /\\ \\A a, b \\in E : (a \\in E) /\\ (b \\in E)
-     /\\ \\A a, b, c \\in E : (a \\in E) /\\ (b \\in E) /\\ (c \\in E)
-     /\\ \\E a \\in D, b \\in E : (a = 1) /\\ (b = 2)
-====
-";
-        std::fs::write(&spec_path, spec_body).expect("write spec");
-        let source = SpecSource {
-            spec_dir: dir.clone(),
-            root_name: "QuantNorm".to_string(),
-            config_text: "INIT Init\nNEXT Next\nINVARIANT Inv\n".to_string(),
-            standard_modules: None,
-        };
-        let tool = construct(&source, Fp64::from_index(0).expect("fp64")).expect("construct");
-        let assumptions = lock(&tool.spec).assumptions.clone();
-        assert_eq!(assumptions.len(), 7);
-        for expr in assumptions {
-            assert!(tool.is_valid_expr(expr).expect("assume eval"));
-        }
-        let mut init = Collect(Vec::new());
-        tool.get_init_states(&mut init).expect("init states");
-        assert_eq!(init.0.len(), 1);
-        let invariants = lock(&tool.spec).invariants.clone();
-        assert_eq!(invariants.len(), 1);
-        let empty = tool.empty_state();
-        assert!(tool
-            .is_valid(&invariants[0].0, &init.0[0], &empty)
-            .expect("inv eval"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "range_quant_tests.rs"]
+mod tests;

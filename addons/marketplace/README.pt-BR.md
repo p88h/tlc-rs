@@ -17,7 +17,7 @@ O `tlc-rs` inclui manifestos validados na raiz e em `addons/plugins/` para quatr
 
 ## 2. Procedimento de Submissão às Vitrines Oficiais
 
-1. Confirme a disponibilidade pública da Release `v0.2.1` e do Tap `samuraisatoshi/tap`.
+1. Confirme a disponibilidade pública da Release `v0.3.0` e do Tap `samuraisatoshi/tap`.
 2. Submeta a URL `https://github.com/samuraisatoshi/tlc-rs` nos catálogos comunitários desejados:
    - **Claude Code**: Funciona imediatamente via `/plugin marketplace add samuraisatoshi/tlc-rs` sem fila externa.
    - **Google Antigravity**: Empacote com `./addons/pack-plugins.sh dist-plugins` e submeta a pasta `dist-plugins/antigravity/tlc-rs/`.

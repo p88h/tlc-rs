@@ -42,6 +42,9 @@ continue-option	same	-continue -config {dir}/ContinueTrace.cfg ContinueTrace.tla
 coverage-option	same	-coverage 1 -config {dir}/Ok.cfg Ok.tla	
 depth-option	same	-depth 5 -config {dir}/Ok.cfg Ok.tla
 simulate-option	same	-simulate num=1 -depth 4 -seed 1 -config {dir}/Simulate.cfg Simulate.tla
+simulate-file-option	same	-simulate num=2,file=trace -depth 3 -seed 1 -config {dir}/Ok.cfg Ok.tla	trace_0_0,trace_0_1
+simulate-temporal-option	same	-simulate num=1 -depth 5 -seed 1 -config {dir}/Live.cfg Live.tla
+simulate-temporal-violation	same	-simulate num=1 -depth 5 -seed 1 -config {dir}/SimulateTemporal.cfg SimulateTemporal.tla
 checkpoint-option	same	-checkpoint 1 -config {dir}/Ckpt.cfg Ckpt.tla
 recover-option	same	-recover {dir}/nothing -config {dir}/Ok.cfg Ok.tla
 cleanup-option	same	-cleanup -metadir {dir}/meta -config {dir}/Ok.cfg Ok.tla

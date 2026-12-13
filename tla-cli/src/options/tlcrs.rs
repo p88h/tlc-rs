@@ -78,6 +78,13 @@ impl Reader<'_> {
                 .apply_translate(val.as_deref(), crate::pcal_cmd::OPTION_TRANSLATE)
                 .map_err(Stop::Usage);
         }
+        if name == crate::llm::OPTION_ACTION_PARAMS {
+            let val = inline.or_else(|| self.optional_bool_value());
+            return self
+                .llm_ux
+                .apply_action_params(val.as_deref(), crate::llm::OPTION_ACTION_PARAMS)
+                .map_err(Stop::Usage);
+        }
         if let Some(kind) = limits::kind_of_option(name) {
             let Some(text) = inline.or_else(|| self.value()) else {
                 return usage(limits::missing_value(kind));

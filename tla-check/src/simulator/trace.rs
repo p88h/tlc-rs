@@ -12,6 +12,7 @@ use tla_eval::tool::Tool;
 use tla_msg::{ec, sink};
 use tla_value::error::VResult;
 
+use crate::liveness::Counterexample;
 use crate::replay;
 use crate::report;
 
@@ -32,6 +33,14 @@ pub enum Failure {
     ActionPropertyEval(String, String),
     /// Uma `TLCRuntimeException` que escapou da avaliação; o jar a imprime com o código dela.
     Runtime(tla_value::ValueError),
+    TraceFile {
+        file_name: String,
+        message: String,
+    },
+    TraceWrite {
+        message: String,
+    },
+    Temporal(Counterexample),
 }
 
 /// Um erro e a traça até ele: o estado que falhou e os estados já percorridos.
@@ -42,7 +51,7 @@ pub struct Occurrence {
 }
 
 /// `MP.printError(errorCode, parameters)`: a linha do erro, e o código dele.
-pub fn print_error(failure: &Failure) -> i32 {
+pub fn print_error(tool: &Tool, use_view: bool, failure: &Failure) -> i32 {
     match failure {
         Failure::Deadlock => sink::print_error(ec::TLC_DEADLOCK_REACHED, &[]),
         Failure::NotSpecified => {
@@ -65,6 +74,26 @@ pub fn print_error(failure: &Failure) -> i32 {
             &[name.clone(), message.clone()],
         ),
         Failure::Runtime(error) => report::escaped(error),
+        Failure::TraceFile { file_name, message } => {
+            sink::println(&format!("Error: Unable to write to file {file_name}"));
+            report::unexpected_exception("java.io.FileNotFoundException", Some(message))
+        }
+        Failure::TraceWrite { message } => {
+            report::unexpected_exception("java.io.IOException", Some(message))
+        }
+        Failure::Temporal(found) => {
+            if let Err(error) = crate::checker::print_liveness_trace(
+                tool,
+                use_view,
+                &found.path,
+                found.cycle_start,
+                found.stuttering,
+                found.cycle_position,
+            ) {
+                return report::escaped(&error);
+            }
+            ec::TLC_TEMPORAL_PROPERTY_VIOLATED
+        }
     }
 }
 

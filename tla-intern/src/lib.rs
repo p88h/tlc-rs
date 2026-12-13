@@ -27,7 +27,7 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 pub struct Tok(u32);
 
 impl Tok {
-    /// O número, como o jar o escreve (`getTok()`).
+    #[inline]
     pub fn get(self) -> u32 {
         self.0
     }
@@ -37,7 +37,7 @@ impl Tok {
         Tok(raw)
     }
 
-    /// `UniqueString.compareTo`: a diferença dos números, e não a ordem do texto.
+    #[inline]
     pub fn compare(self, other: Tok) -> i32 {
         self.0 as i32 - other.0 as i32
     }

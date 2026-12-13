@@ -52,6 +52,51 @@ impl SetOfFcns {
         }
         Ok(Some(sz))
     }
+
+    pub(crate) fn fast_size_if_materializable(&self) -> VResult<Option<usize>> {
+        if let Some(ready) = self.cache.ready() {
+            return Ok(Some(ready.normalized_elems()?.len()));
+        }
+        let bound = crate::set_enum::set_bound();
+        let dsz = match &self.domain {
+            Value::Set(set) => set.normalized_elems()?.len(),
+            Value::Interval(intv) => {
+                let sz = intv.size()? as usize;
+                if sz > bound {
+                    return Ok(None);
+                }
+                sz
+            }
+            _ => return Ok(None),
+        };
+        if dsz == 0 {
+            return Ok(self.range.is_enumerable().then_some(1));
+        }
+        let rsz = match &self.range {
+            Value::Set(set) => set.normalized_elems()?.len(),
+            Value::Interval(intv) => match intv.size() {
+                Ok(sz) => sz as usize,
+                Err(_) => return Ok(None),
+            },
+            _ => return Ok(None),
+        };
+        let sz = if rsz == 0 {
+            0usize
+        } else if rsz == 1 {
+            1usize
+        } else {
+            let mut acc: u64 = 1;
+            let limit = (bound as u64).min(i32::MAX as u64);
+            for _ in 0..dsz {
+                acc = acc.saturating_mul(rsz as u64);
+                if acc > limit {
+                    return Ok(None);
+                }
+            }
+            acc as usize
+        };
+        Ok(Some(sz))
+    }
     pub fn check_member_direct(elem: &Value, domain: &Value, range: &Value) -> VResult<bool> {
         let converted;
         let fcn = match elem {
@@ -91,10 +136,12 @@ impl SetOfFcns {
                         let dom_elems = dom_set.normalized_elems()?;
                         if dom_elems.len() != fcn_dom.len() {
                             false
+                        } else if std::ptr::eq(dom_elems.as_ptr(), fcn_dom.as_ptr()) {
+                            true
                         } else {
                             let mut all_eq = true;
                             for (a, b) in dom_elems.iter().zip(fcn_dom) {
-                                if !a.equals(b)? {
+                                if !a.equals_fast(b)? {
                                     all_eq = false;
                                     break;
                                 }
@@ -108,8 +155,10 @@ impl SetOfFcns {
                         } else {
                             let mut all_eq = true;
                             for (i, b) in fcn_dom.iter().enumerate() {
-                                let target = Value::Int(intv.low.wrapping_add(i as i32));
-                                if !target.equals(b)? {
+                                let expected = intv.low.wrapping_add(i as i32);
+                                if !matches!(b, Value::Int(v) if *v == expected)
+                                    && !Value::Int(expected).equals_fast(b)?
+                                {
                                     all_eq = false;
                                     break;
                                 }
@@ -244,9 +293,59 @@ impl LazySet for SetOfFcns {
         self.is_normalized()
     }
 
+    fn compare_to(&self, me: &Value, other: &Value) -> VResult<i32> {
+        if let Some(self_len) = self.fast_size_if_materializable()? {
+            match other {
+                Value::SetOfFcns(other_fcns) => {
+                    if let Some(other_len) = other_fcns.fast_size_if_materializable()? {
+                        let cmp = self_len as i32 - other_len as i32;
+                        if cmp != 0 {
+                            return Ok(cmp);
+                        }
+                    }
+                }
+                Value::Set(other_set) => {
+                    let other_len = other_set.normalized_elems()?.len();
+                    let cmp = self_len as i32 - other_len as i32;
+                    if cmp != 0 {
+                        return Ok(cmp);
+                    }
+                }
+                Value::Interval(intv) => {
+                    let other_len = intv.size()? as usize;
+                    if other_len <= crate::set_enum::set_bound() {
+                        let cmp = self_len as i32 - other_len as i32;
+                        if cmp != 0 {
+                            return Ok(cmp);
+                        }
+                    }
+                }
+                Value::Model(_) => return Ok(1),
+                _ => {}
+            }
+        }
+        Value::Set(self.convert_and_cache(me)?).compare_to(other)
+    }
+
     fn equals(&self, me: &Value, other: &Value) -> VResult<bool> {
         if let Value::SetOfFcns(other) = other {
             return Ok(self.domain.equals(&other.domain)? && self.range.equals(&other.range)?);
+        }
+        if let Some(self_len) = self.fast_size_if_materializable()? {
+            match other {
+                Value::Set(other_set) => {
+                    if self_len != other_set.normalized_elems()?.len() {
+                        return Ok(false);
+                    }
+                }
+                Value::Interval(intv) => {
+                    let other_len = intv.size()? as usize;
+                    if other_len <= crate::set_enum::set_bound() && self_len != other_len {
+                        return Ok(false);
+                    }
+                }
+                _ => {}
+            }
         }
         Value::Set(self.convert_and_cache(me)?).equals(other)
     }

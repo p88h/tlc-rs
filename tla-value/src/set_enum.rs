@@ -95,41 +95,72 @@ impl SetEnum {
         }
     }
 
-    /// `normalize()`: ordena e tira as repetições; erro se dois elementos não se comparam. Num
-    /// erro o vetor pode ter ficado reordenado pela metade e a marca continua desligada, como no
-    /// original. Quem ordena segura a trava dos elementos do começo ao fim: outra thread que
-    /// normaliza o mesmo conjunto espera e vê o conjunto já ordenado (CD-TLARS-108, ST-0077). A
-    /// marca de normalizado sai com `Release`.
+    #[inline]
     pub fn normalize(&self) -> VResult<()> {
         if !self.norm.load(Ordering::Acquire) {
-            sort(&self.elems, true)?;
-            self.norm.store(true, Ordering::Release);
+            self.normalize_slow()?;
         }
         Ok(())
     }
 
-    /// `size()`: normaliza e conta.
+    #[cold]
+    #[inline(never)]
+    fn normalize_slow(&self) -> VResult<()> {
+        sort(&self.elems, true)?;
+        self.norm.store(true, Ordering::Release);
+        Ok(())
+    }
+
     pub fn size(&self) -> VResult<usize> {
         self.normalize()?;
         Ok(self.raw_len())
     }
 
-    /// Normaliza o conjunto e empresta a fatia de elementos, sem reconsultar `is_normalized` a cada
-    /// índice.
     #[inline]
     pub fn normalized_elems(&self) -> VResult<&[Value]> {
-        self.normalize()?;
+        if !self.norm.load(Ordering::Acquire) {
+            self.normalize_slow()?;
+        }
         Ok(unsafe { self.elems.peek_unlocked() })
     }
 
-    /// `member(elem)`: `elems.search(elem, isNorm)`, sem normalizar.
     pub fn member(&self, elem: &Value) -> VResult<bool> {
         if self.is_normalized() {
-            // SAFETY: normalizado, o vetor não muda mais — `normalize` devolve cedo quando a marca
-            // está ligada, então nenhuma comparação pode escrever nele (ver `Spin::peek_unlocked`).
             return search_final(unsafe { self.elems.peek_unlocked() }, elem, true);
         }
         search(&self.elems, elem, false)
+    }
+
+    pub fn member_tuple(&self, elems: &[&Value]) -> VResult<Option<bool>> {
+        if crate::source::is_recording() || !self.is_normalized() {
+            return Ok(None);
+        }
+        let slice = unsafe { self.elems.peek_unlocked() };
+        let (mut low, mut high) = (0usize, slice.len());
+        while low < high {
+            let mid = (low + high) >> 1;
+            let Value::Tuple(cand) = &slice[mid] else {
+                return Ok(None);
+            };
+            let mut cmp = elems.len() as i32 - cand.elems.len() as i32;
+            if cmp == 0 {
+                for (a, b) in elems.iter().zip(&cand.elems) {
+                    cmp = a.compare_to_fast(b)?;
+                    if cmp != 0 {
+                        break;
+                    }
+                }
+            }
+            if cmp == 0 {
+                return Ok(Some(true));
+            }
+            if cmp < 0 {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        Ok(Some(false))
     }
 }
 
@@ -187,12 +218,12 @@ pub fn search(vec: &Spin<Vec<Value>>, elem: &Value, sorted: bool) -> VResult<boo
 }
 
 /// A mesma busca sobre um vetor que já não muda (conjunto normalizado): sem trava nenhuma.
-fn search_final(elems: &[Value], elem: &Value, sorted: bool) -> VResult<bool> {
+pub(crate) fn search_final(elems: &[Value], elem: &Value, sorted: bool) -> VResult<bool> {
     if sorted {
         let (mut low, mut high) = (0usize, elems.len());
         while low < high {
             let mid = (low + high) >> 1;
-            let cmp = elem.compare_to(&elems[mid])?;
+            let cmp = elem.compare_to_fast(&elems[mid])?;
             if cmp == 0 {
                 return Ok(true);
             }
@@ -205,7 +236,7 @@ fn search_final(elems: &[Value], elem: &Value, sorted: bool) -> VResult<bool> {
         Ok(false)
     } else {
         for candidate in elems {
-            if candidate.equals(elem)? {
+            if candidate.equals_fast(elem)? {
                 return Ok(true);
             }
         }

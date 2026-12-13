@@ -130,40 +130,14 @@ impl Checker {
         stuttering: bool,
         cycle_position: usize,
     ) -> VResult<()> {
-        let _random_worker = RandomWorkerGuard::enter();
-        sink::print_error(ec::TLC_TEMPORAL_PROPERTY_VIOLATED, &[]);
-        sink::print_error(ec::TLC_COUNTER_EXAMPLE, &[]);
-        // `getTrace(fps)` recomeça o sorteio da semente antes de refazer os estados.
-        tla_eval::modules::reset_random();
-        let mut previous: Option<Replayed> = None;
-        let mut shown = 0;
-        for (index, fingerprint) in path.iter().enumerate() {
-            let step = match &previous {
-                None => replay::initial_by_fingerprint(&self.tool, *fingerprint)?,
-                Some(previous) => replay::next_by_fingerprint(
-                    &self.tool,
-                    *fingerprint,
-                    &previous.state,
-                    index as u32,
-                )?,
-            };
-            let step = recovered(step, "1");
-            shown = index as u64 + 1;
-            self.show(shown, &step.info, &step.state)?;
-            previous = Some(step);
-        }
-        if stuttering {
-            report::stuttering(shown + 1);
-        } else {
-            // O jar refaz a transição que fecha o ciclo a partir do último estado impresso.
-            let last = previous.expect("o caminho do contraexemplo tem ao menos um estado");
-            let step = recovered(
-                replay::next_by_fingerprint(&self.tool, cycle_start, &last.state, shown as u32)?,
-                "1",
-            );
-            report::back_to_state(cycle_position as u64, &step.info);
-        }
-        Ok(())
+        print_liveness_trace(
+            &self.tool,
+            self.use_view,
+            path,
+            cycle_start,
+            stuttering,
+            cycle_position,
+        )
     }
 
     /// `StatePrinter.printState`: o cabeçalho e o texto do estado.
@@ -188,6 +162,57 @@ impl Checker {
         report::state(number, info, &text, trace_fingerprint(&self.tool, state)?);
         Ok(())
     }
+}
+
+pub(crate) fn print_liveness_trace(
+    tool: &tla_eval::tool::Tool,
+    use_view: bool,
+    path: &[u64],
+    cycle_start: u64,
+    stuttering: bool,
+    cycle_position: usize,
+) -> VResult<()> {
+    let _random_worker = RandomWorkerGuard::enter();
+    sink::print_error(ec::TLC_TEMPORAL_PROPERTY_VIOLATED, &[]);
+    sink::print_error(ec::TLC_COUNTER_EXAMPLE, &[]);
+    tla_eval::modules::reset_random();
+    let mut previous: Option<Replayed> = None;
+    let mut shown = 0;
+    for (index, fingerprint) in path.iter().enumerate() {
+        let step = match &previous {
+            None => replay::initial_by_fingerprint(tool, *fingerprint)?,
+            Some(previous) => {
+                replay::next_by_fingerprint(tool, *fingerprint, &previous.state, index as u32)?
+            }
+        };
+        let step = recovered(step, "1");
+        shown = index as u64 + 1;
+        show_liveness_state(tool, use_view, shown, &step.info, &step.state)?;
+        previous = Some(step);
+    }
+    if stuttering {
+        report::stuttering(shown + 1);
+    } else {
+        let last = previous.expect("o caminho do contraexemplo tem ao menos um estado");
+        let step = recovered(
+            replay::next_by_fingerprint(tool, cycle_start, &last.state, shown as u32)?,
+            "1",
+        );
+        report::back_to_state(cycle_position as u64, &step.info);
+    }
+    Ok(())
+}
+
+fn show_liveness_state(
+    tool: &tla_eval::tool::Tool,
+    use_view: bool,
+    number: u64,
+    info: &str,
+    state: &Arc<StateMut>,
+) -> VResult<()> {
+    let text = tool.state_text_using(state, use_view)?;
+    report::state(number, info, &text, trace_fingerprint(tool, state)?);
+    Ok(())
 }
 
 /// `StatePrinter.printState`: a impressão digital do quarto parâmetro, e `-1` quando o estado não

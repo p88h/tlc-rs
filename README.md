@@ -85,7 +85,7 @@ curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/ins
 Or download a release archive and verify `SHA256SUMS.txt` manually from [**GitHub Releases**](https://github.com/samuraisatoshi/tlc-rs/releases/latest) (see [`wiki/01-Install-tlc-rs.md`](wiki/01-Install-tlc-rs.md)):
 
 ```sh
-TAG="v0.2.1"
+TAG="v0.3.0"
 TARGET="x86_64-unknown-linux-gnu"   # or aarch64-apple-darwin, x86_64-apple-darwin, aarch64-unknown-linux-gnu
 curl -fsSLO "https://github.com/samuraisatoshi/tlc-rs/releases/download/${TAG}/tlc-rs-${TAG}-${TARGET}.tar.gz"
 curl -fsSLO "https://github.com/samuraisatoshi/tlc-rs/releases/download/${TAG}/SHA256SUMS.txt"
@@ -239,3 +239,33 @@ cargo run --release -q -p xtask -- robust-check --jar .refs/tla2tools.jar --bina
 
 Derivative works must retain copyright and attribution notices for both **Júlio Fábio Chagas (`samuraisatoshi`)** and **TLA+ Tools**.
 `xtask fetch-oracle` downloads `tla2tools.jar` only as an external Java TLC reference binary; this repository does not redistribute it.
+
+---
+
+## 10. Built With
+
+`tlc-rs` is also a testbed for the tools that build it.
+
+| Tool | Role | Application in this repository |
+| :--- | :--- | :--- |
+| **AGENT-C** | Private harness by `samuraisatoshi` | `tlc-rs` evaluates AGENT-C as a replacement for a traditional software factory. |
+| [**ACVC**](https://github.com/samuraisatoshi/acvc) | Agent Code Variant Control | Candidate trees and measurements stay outside Git. Only an approved tree enters the repository. |
+| [**TLA+ / TLC**](https://lamport.azurewebsites.net/tla/tla.html) | Official specification language and model checker | Official Java TLC supplies the behavioral reference for differential parity. |
+| **`tlc-rs`** | This model checker | The project verifies its own models and counterexample workflows. |
+| **Models** | AWS ERGO via Amazon Bedrock; Google Hydrogen | Agent-assisted design, implementation, and documentation. |
+
+### AGENT-C
+
+AGENT-C is a private harness authored by `samuraisatoshi`. No public link is available. The `tlc-rs` project was selected to test it as a replacement for a traditional software factory.
+
+### ACVC
+
+ACVC records candidate implementations and their measurements outside Git. We used ACVC to compare candidate implementations before promotion. `promote --git` materializes the approved tree in a worktree. The other attempts stay in `.acvc`.
+
+### TLA+ and `tlc-rs`
+
+Official TLA+ tools define the behavioral oracle used by the parity rulers. `tlc-rs` also checks its own specifications. See [`examples/08-tlcrs-self-verification/`](examples/08-tlcrs-self-verification/README.md). This is our dogfooding loop.
+
+### Models
+
+The project uses AWS ERGO through Amazon Bedrock and Google Hydrogen.
