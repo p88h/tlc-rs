@@ -42,7 +42,11 @@ const ATTEMPT: usize = 2;
 const HIT: usize = 3;
 const MISS: usize = 4;
 const PRED_CALLS: usize = 5;
-const COUNTERS: usize = 6;
+const ACT_HIT: usize = 6;
+const ACT_BAIL: usize = 7;
+const ACT_TOTAL: usize = 8;
+const ACT_COMPILED: usize = 9;
+const COUNTERS: usize = 10;
 
 /// Um operador definido pelo usuário: o nome sai da tabela congelada, o resto é contador.
 struct OpSlot {
@@ -180,6 +184,27 @@ pub(crate) fn attempt() {
     }
 }
 
+pub(crate) fn act_compiled(total: usize, compiled: usize) {
+    if let Some(table) = TABLE.get() {
+        table.counters[ACT_TOTAL].store(total as u64, Relaxed);
+        table.counters[ACT_COMPILED].store(compiled as u64, Relaxed);
+    }
+}
+
+#[inline]
+pub(crate) fn act_hit() {
+    if let Some(table) = TABLE.get() {
+        table.counters[ACT_HIT].fetch_add(1, Relaxed);
+    }
+}
+
+#[inline]
+pub(crate) fn act_bail() {
+    if let Some(table) = TABLE.get() {
+        table.counters[ACT_BAIL].fetch_add(1, Relaxed);
+    }
+}
+
 fn read(counter: &AtomicU64) -> u64 {
     counter.load(Relaxed)
 }
@@ -218,6 +243,13 @@ pub fn report() {
     eprintln!("  IR hits: {hits}");
     eprintln!("  IR fallbacks: {misses}");
     eprintln!("  eval_compiled_predicate calls: {predicates}");
+    eprintln!(
+        "  action IR: {} of {} actions compiled, {} runs, {} bails",
+        read(&table.counters[ACT_COMPILED]),
+        read(&table.counters[ACT_TOTAL]),
+        read(&table.counters[ACT_HIT]),
+        read(&table.counters[ACT_BAIL])
+    );
     if attempts > 0 {
         let share = (hits as f64) * 100.0 / (attempts as f64);
         eprintln!("  IR hit share of attempts: {share:.4}%");

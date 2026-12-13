@@ -16,6 +16,8 @@ use crate::action::{item_kind, Action};
 use crate::context::Context;
 use crate::opcode::*;
 use crate::state::{State, StateMut};
+use crate::tool::action_dispatch::{Dispatch, DISPATCH_MAX};
+use crate::tool::action_ir::{ActProg, ACT_MAX_REGS};
 use crate::tool::{NextStateFunctor, ToolInner};
 
 type Next<'a> = &'a mut dyn NextStateFunctor;
@@ -85,13 +87,24 @@ impl ToolInner {
         // Depois de `freeze` as ações ficam na tabela congelada e a expansão não toma a trava nem
         // clona o vetor a cada estado (CD-TLARS-091).
         if let Some(frozen) = self.frozen() {
-            return self.get_next_states_all(&frozen.actions, functor, state);
+            return self.get_next_states_all(
+                &frozen.actions,
+                (&frozen.act_progs, frozen.dispatch.as_ref()),
+                functor,
+                state,
+            );
         }
         let actions = lock(&self.spec).actions.clone();
-        self.get_next_states_all(&actions, functor, state)
+        self.get_next_states_all(&actions, (&[], None), functor, state)
     }
 
-    fn get_next_states_all(&self, actions: &[Action], functor: Next, state: &State) -> VResult<()> {
+    fn get_next_states_all(
+        &self,
+        actions: &[Action],
+        (progs, dispatch): (&[Option<ActProg>], Option<&Dispatch>),
+        functor: Next,
+        state: &State,
+    ) -> VResult<()> {
         struct Counting<'a> {
             inner: &'a mut dyn NextStateFunctor,
             n: u64,
@@ -107,8 +120,35 @@ impl ToolInner {
                 self.inner.add_next(current, action, successor)
             }
         }
-        let mut s1 = State::Mut(Arc::new(StateMut::empty()));
-        for action in actions {
+        let mut s1_slot: Option<State> = None;
+        let mut regs = [const { Value::Null }; ACT_MAX_REGS];
+        let ir_active = !progs.is_empty() && crate::tool::action_ir::active();
+        let mut picked = [0u32; DISPATCH_MAX];
+        let picked_len = if ir_active {
+            dispatch.and_then(|d| d.select(state, &mut picked))
+        } else {
+            None
+        };
+        if let (Some(len), true) = (picked_len, crate::tool::action_ir::checking()) {
+            self.act_ir_check_skipped(progs, &picked[..len], state, &mut regs)?;
+        }
+        let all = 0..actions.len();
+        let chosen = picked_len.map(|len| &picked[..len]);
+        let indices = chosen
+            .into_iter()
+            .flatten()
+            .map(|&i| i as usize)
+            .chain(if picked_len.is_some() { 0..0 } else { all });
+        for index in indices {
+            let action = &actions[index];
+            if ir_active {
+                if let Some(Some(prog)) = progs.get(index) {
+                    if self.act_ir_run(prog, action, state, &mut regs, functor)? {
+                        continue;
+                    }
+                }
+            }
+            let s1 = s1_slot.get_or_insert_with(|| State::Mut(Arc::new(StateMut::empty())));
             let entered = crate::coverage::enter(action.pred);
             crate::coverage::descend(action.pred);
             let mut counter = Counting {
@@ -123,7 +163,7 @@ impl ToolInner {
                     &NextActs::empty(),
                     &action.con,
                     state,
-                    &mut s1,
+                    s1,
                     &mut counter,
                 )
             } else {
@@ -134,7 +174,7 @@ impl ToolInner {
                     &NextActs::empty(),
                     &con,
                     state,
-                    &mut s1,
+                    s1,
                     &mut counter,
                 )
             };
@@ -424,85 +464,5 @@ impl ToolInner {
             return self.process_unchanged(action, pred, &acts1, c, s0, s1, nss);
         }
         self.get_next_states_changed(action, pred, &acts1, c, s0, s1, nss)
-    }
-
-    /// O item `<<A>>_v` da lista: o passo só vale se `v` mudou. Raro, e fora de
-    /// `get_next_states_acts` para o quadro dessa função, que a travessia da lista paga a cada
-    /// conjunto, não carregar as duas avaliações.
-    #[inline(never)]
-    fn get_next_states_changed(
-        &self,
-        action: &Action,
-        pred: Nid,
-        acts1: &NextActs<'_>,
-        c: &Context,
-        s0: &State,
-        s1: &mut State,
-        nss: Next,
-    ) -> VResult<()> {
-        let empty = self.empty_state();
-        let v1 = self.eval(pred, c, s0, Some(&empty), eval_control::CLEAR)?;
-        let v2 = self.eval(pred, c, s1, Some(&empty), eval_control::CLEAR)?;
-        if !v1.equals(&v2)? {
-            return self.get_next_states_acts(action, acts1, s0, s1, nss);
-        }
-        Ok(())
-    }
-
-    /// A guarda que não é booleana, depois que todas as variáveis foram ligadas.
-    #[cold]
-    #[inline(never)]
-    pub(super) fn next_not_boolean_guard<T>(&self, pred: Nid, bval: &Value) -> VResult<T> {
-        fail_params(
-            ec::TLC_EXPECTED_EXPRESSION_IN_COMPUTING,
-            &[
-                "next states".to_string(),
-                "boolean".to_string(),
-                bval.text()?,
-                self.node_text(pred),
-            ],
-        )
-    }
-
-    fn get_next_states_all_assigned(
-        &self,
-        action: &Action,
-        acts: &NextActs<'_>,
-        s0: &State,
-        s1: &mut State,
-        nss: Next,
-    ) -> VResult<()> {
-        let mut rest = *acts;
-        while let Some((pred, c, kind, next_rest)) = rest.split() {
-            if kind > 0 || kind == item_kind::PRED {
-                let bval = self.eval(pred, c, s0, Some(s1), eval_control::CLEAR)?;
-                let Value::Bool(flag) = bval else {
-                    return self.next_not_boolean_guard(pred, &bval);
-                };
-                if !flag {
-                    return Ok(());
-                }
-            } else if kind == item_kind::UNCHANGED {
-                return self.process_unchanged(action, pred, &next_rest, c, s0, s1, nss);
-            } else {
-                let empty = self.empty_state();
-                let v1 = self.eval(pred, c, s0, Some(&empty), eval_control::CLEAR)?;
-                let v2 = self.eval(pred, c, s1, Some(&empty), eval_control::CLEAR)?;
-                if v1.equals(&v2)? {
-                    return Ok(());
-                }
-            }
-            rest = next_rest;
-        }
-        nss.add_next(s0, action, Arc::clone(s1.as_mut_arc()))?;
-        Ok(())
-    }
-
-    /// `(BoolValue) bval`: um valor que não é booleano é `ClassCastException`.
-    pub(super) fn bool_cast(value: &Value) -> bool {
-        match value {
-            Value::Bool(flag) => *flag,
-            _ => panic!("ClassCastException: o valor não é um booleano"),
-        }
     }
 }

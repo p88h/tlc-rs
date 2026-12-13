@@ -370,7 +370,7 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    fn prepare_user_op_args(
+    pub(super) fn prepare_user_op_args(
         &mut self,
         op: Nid,
         args: &[Nid],

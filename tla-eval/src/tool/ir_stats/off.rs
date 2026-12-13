@@ -46,6 +46,15 @@ pub(crate) fn miss(_node: Nid, _reason: usize) {}
 #[inline(always)]
 pub(crate) fn attempt() {}
 
+#[inline(always)]
+pub(crate) fn act_compiled(_total: usize, _compiled: usize) {}
+
+#[inline(always)]
+pub(crate) fn act_hit() {}
+
+#[inline(always)]
+pub(crate) fn act_bail() {}
+
 /// Nada a relatar.
 #[inline(always)]
 pub fn report() {}

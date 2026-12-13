@@ -1,8 +1,11 @@
+use tla_sema::ast::USER_DEFINED_OP_KIND;
 use tla_sema::graph::{Data, Nid};
 use tla_value::Value;
 
+use crate::context::Context;
+use crate::obj::Obj;
 use crate::opcode::*;
-use crate::tool::state_ir::ValIr;
+use crate::tool::state_ir::{sym_bit, ValIr};
 use crate::tool::state_ir_compile::Compiler;
 use crate::tool::state_ir_val::ExtIr;
 
@@ -18,11 +21,28 @@ fn const_cup(a: &Value, b: &Value) -> Option<ValIr> {
     } else {
         Value::cup(a.clone(), b.clone()).to_set_enum().ok()??
     };
-    cup.normalize().ok()?;
     Some(ValIr::Const(cup))
 }
 
 impl<'a> Compiler<'a> {
+    pub(super) fn replaced_body(&mut self, op: Nid) -> Option<Nid> {
+        if self.regs.contains(&op) {
+            return None;
+        }
+        let Obj::Node(n) = self.tool.lookup(op, &Context::empty(), false) else {
+            return None;
+        };
+        if n == op || self.tool.sema.kind(n) != USER_DEFINED_OP_KIND {
+            return None;
+        }
+        let def = self.tool.sema.op_def(n);
+        if def.params.as_ref().is_none_or(Vec::is_empty) && !def.body.is_null() {
+            self.sym_mask |= sym_bit(op) | sym_bit(n);
+            return Some(def.body);
+        }
+        None
+    }
+
     pub(super) fn compile_at(&mut self) -> Option<ValIr> {
         let reg = *self.at_regs.last()?;
         self.at_used = true;
@@ -51,6 +71,9 @@ impl<'a> Compiler<'a> {
                 if let Some(elem) = self.single_elem(args[1], primed, depth + 1) {
                     let elem = elem?;
                     if let (ValIr::Const(x), ValIr::Const(e)) = (&a, &elem) {
+                        if x.is_reducible() {
+                            return Some(ValIr::Const(x.reducible_cup_singleton(e).ok()?));
+                        }
                         return const_cup(x, &Value::set(vec![e.clone()], false));
                     }
                     return ext(ExtIr::SetCupSingleton(a, elem));

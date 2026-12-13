@@ -40,5 +40,5 @@ Card: `CD-TLCRS-015`. Epic: `EP-TLCRS-002`. Gate: `G1`.
 
 ## 5. Evidence
 
-Measurement lives in the ACVC campaign `v040-compiled-engine`.
+Measurement lives in the campaign `v040-compiled-engine`.
 Baseline variant: `60baf623`.

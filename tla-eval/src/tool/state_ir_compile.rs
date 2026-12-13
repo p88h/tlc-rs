@@ -105,7 +105,12 @@ impl<'a> Compiler<'a> {
         u16::try_from(pos).ok()
     }
 
-    fn collect_var_slots(&mut self, expr: Nid, out: &mut Vec<u16>, depth: usize) -> bool {
+    pub(super) fn collect_var_slots(
+        &mut self,
+        expr: Nid,
+        out: &mut Vec<u16>,
+        depth: usize,
+    ) -> bool {
         if expr.is_null() || depth > 8 {
             return false;
         }
@@ -264,7 +269,7 @@ impl<'a> Compiler<'a> {
                         self.uses_prime = true;
                         self.compile_bool(args[0], true, depth + 1)
                     }
-                    OPCODE_UNCHANGED if args.len() == 1 && !primed => {
+                    OPCODE_UNCHANGED if args.len() == 1 && !primed && self.prime.is_none() => {
                         self.uses_prime = true;
                         let mut slots = Vec::new();
                         if !self.collect_var_slots(args[0], &mut slots, 0) {
@@ -272,7 +277,7 @@ impl<'a> Compiler<'a> {
                         }
                         Some(BoolIr::UnchangedSlots(slots.into_boxed_slice()))
                     }
-                    OPCODE_SA | OPCODE_AA if args.len() == 2 && !primed => {
+                    OPCODE_SA | OPCODE_AA if args.len() == 2 && !primed && self.prime.is_none() => {
                         self.uses_prime = true;
                         let mut slots = Vec::new();
                         if !self.collect_var_slots(args[1], &mut slots, 0) {
@@ -314,6 +319,9 @@ impl<'a> Compiler<'a> {
                                     self.sym_mask |= sym_bit(op);
                                     return self.compile_bool(def.body, primed, depth + 1);
                                 }
+                            }
+                            if let Some(body) = self.replaced_body(op) {
+                                return self.compile_bool(body, primed, depth + 1);
                             }
                         } else if let Some(b_ir) =
                             self.compile_user_op_bool(op, args, primed, depth + 1)
@@ -462,6 +470,9 @@ impl<'a> Compiler<'a> {
                             self.sym_mask |= sym_bit(op);
                             return self.compile_val(def.body, primed, depth + 1);
                         }
+                    }
+                    if let Some(body) = self.replaced_body(op) {
+                        return self.compile_val(body, primed, depth + 1);
                     }
                     return None;
                 }

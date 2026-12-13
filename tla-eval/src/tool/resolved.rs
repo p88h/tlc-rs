@@ -63,6 +63,8 @@ impl NodeInfo {
 /// a busca inteira (CD-TLARS-091).
 pub(crate) struct Frozen {
     pub(crate) actions: Vec<Action>,
+    pub(crate) act_progs: Vec<Option<super::action_ir::ActProg>>,
+    pub(crate) dispatch: Option<super::action_dispatch::Dispatch>,
     pub(crate) model_constraints: Vec<Nid>,
     pub(crate) action_constraints: Vec<Nid>,
     pub(crate) perms: Option<Vec<MVPerm>>,
@@ -86,7 +88,7 @@ pub(crate) struct Resolved {
 impl Resolved {
     /// Monta a tabela sobre o grafo e as tabelas já preenchidas do avaliador.
     fn build(tool: &ToolInner) -> Resolved {
-        let (variables, root_preds, pre_evaluated_ops, frozen) = {
+        let (variables, root_preds, pre_evaluated_ops, mut frozen) = {
             let spec = lock(&tool.spec);
             let mut roots = std::collections::HashSet::new();
             for (act, _) in &spec.invariants {
@@ -107,6 +109,8 @@ impl Resolved {
                 spec.pre_evaluated_ops.clone(),
                 Frozen {
                     actions: spec.actions.clone(),
+                    act_progs: Vec::new(),
+                    dispatch: None,
                     model_constraints: spec.model_constraints.clone(),
                     action_constraints: spec.action_constraints.clone(),
                     perms: spec.perms.clone(),
@@ -325,6 +329,33 @@ impl Resolved {
         if collect_stats {
             crate::tool::ir_stats::init(tool.sema.node_count(), stat_ops);
         }
+        frozen.act_progs = frozen
+            .actions
+            .iter()
+            .map(|action| {
+                super::action_ir_compile::compile_action(
+                    tool,
+                    &variables,
+                    &substituted_ops,
+                    &pre_evaluated_ops,
+                    action,
+                )
+            })
+            .collect();
+        frozen.dispatch = super::action_dispatch::Dispatch::build(&frozen.act_progs);
+        if collect_stats {
+            let compiled = frozen.act_progs.iter().flatten().count();
+            crate::tool::ir_stats::act_compiled(frozen.act_progs.len(), compiled);
+            for (action, prog) in frozen.actions.iter().zip(&frozen.act_progs) {
+                if prog.is_none() {
+                    eprintln!(
+                        "action IR: not compiled: {} (id {})",
+                        tla_intern::text_of(action.name).unwrap_or_default(),
+                        action.id
+                    );
+                }
+            }
+        }
         // As duas tabelas de consulta já estão completas: a cópia por nó dispensa a trava em cada
         // `lookup` da expansão.
         let count = tool.sema.node_count();
@@ -387,6 +418,8 @@ impl Resolved {
                 .iter()
                 .map(Action::unshared_copy)
                 .collect(),
+            act_progs: self.frozen.act_progs.clone(),
+            dispatch: self.frozen.dispatch.clone(),
             model_constraints: self.frozen.model_constraints.clone(),
             action_constraints: self.frozen.action_constraints.clone(),
             perms: self.frozen.perms.clone(),

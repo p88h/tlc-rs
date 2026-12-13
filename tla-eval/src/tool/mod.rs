@@ -3,6 +3,9 @@
 //! Derivado de `tlc2/tool/impl/Tool.java, Spec.java e FastTool.java` do TLA+ Tools, tag v1.7.4 (commit 5a47802b). Licença MIT do original: veja
 //! NOTICE.
 
+mod action_dispatch;
+mod action_ir;
+mod action_ir_compile;
 mod bitset;
 mod checks;
 mod compiled;
@@ -28,6 +31,7 @@ mod lookup;
 mod next;
 mod next_appl;
 mod next_arms;
+mod next_tail;
 mod next_unchanged;
 pub(crate) mod pred_cache;
 mod quant_cache;
