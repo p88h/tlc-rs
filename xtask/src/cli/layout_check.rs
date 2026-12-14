@@ -55,18 +55,29 @@ pub(super) fn layout_check(options: &Options) -> Result<()> {
     let text = std::fs::read_to_string(&list)
         .map_err(|e| XtaskError::io(format!("lendo {}", list.display()), e))?;
     let exe = std::env::current_exe().map_err(|e| XtaskError::io("localizando o xtask".to_string(), e))?;
-    let mut ids: Vec<&str> = text.lines().skip(1).filter_map(|l| l.split('\t').next()).collect();
+    let mut entries: Vec<(&str, PathBuf, PathBuf)> = Vec::new();
+    for line in text.lines().skip(1) {
+        let mut columns = line.split('\t');
+        let Some(id) = columns.next().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let (tla, cfg) = match (columns.next(), columns.next()) {
+            (Some(tla), Some(cfg)) if tla.ends_with(".tla") && cfg.ends_with(".cfg") => {
+                (corpus.join(tla), corpus.join(cfg))
+            }
+            _ => (corpus.join(format!("{id}.tla")), corpus.join(format!("{id}.cfg"))),
+        };
+        entries.push((id, tla, cfg));
+    }
     if let Some(filter) = &filter {
-        ids.retain(|id| id.contains(filter.as_str()));
+        entries.retain(|(id, _, _)| id.contains(filter.as_str()));
     }
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
     let mut failures: Vec<String> = Vec::new();
     let mut total_states = 0usize;
     let mut ran = 0usize;
-    for id in ids {
-        let tla = corpus.join(format!("{id}.tla"));
-        let cfg = corpus.join(format!("{id}.cfg"));
+    for (id, tla, cfg) in entries {
         if !tla.exists() || !cfg.exists() {
             continue;
         }
