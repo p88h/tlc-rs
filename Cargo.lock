@@ -43,6 +43,14 @@ name = "tla-intern"
 version = "0.3.0"
 
 [[package]]
+name = "tla-layout"
+version = "0.3.0"
+dependencies = [
+ "tla-intern",
+ "tla-value",
+]
+
+[[package]]
 name = "tla-msg"
 version = "0.3.0"
 

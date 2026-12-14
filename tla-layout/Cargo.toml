@@ -1,0 +1,10 @@
+[package]
+name = "tla-layout"
+version = "0.3.0"
+edition = "2021"
+publish = false
+description = "Tipos finitos e layout plano de estados do tla-rs, com impressao digital identica a do Value"
+
+[dependencies]
+tla-intern = { path = "../tla-intern" }
+tla-value = { path = "../tla-value" }

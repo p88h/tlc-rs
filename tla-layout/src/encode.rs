@@ -1,0 +1,153 @@
+use tla_value::Value;
+
+use crate::error::{outside, unsupported, LayoutError};
+use crate::types::{interval_len, Domain, FiniteType, Kind};
+
+impl FiniteType {
+    pub fn encode(&self, value: &Value, out: &mut [u64]) -> Result<(), LayoutError> {
+        debug_assert_eq!(out.len(), self.slots());
+        match self.kind() {
+            Kind::Bool => match value {
+                Value::Bool(flag) => {
+                    out[0] = u64::from(*flag);
+                    Ok(())
+                }
+                _ => Err(outside("BOOLEAN", value)),
+            },
+            Kind::Int { low, high } => match value {
+                Value::Int(number) if number >= low && number <= high => {
+                    out[0] = i64::from(*number) as u64;
+                    Ok(())
+                }
+                _ => Err(outside(&format!("an integer in {low}..{high}"), value)),
+            },
+            Kind::Str(_) | Kind::Model(_) => match self.scalar_index(value) {
+                Some(position) => {
+                    out[0] = position as u64;
+                    Ok(())
+                }
+                None => Err(outside("a member of the enumerated universe", value)),
+            },
+            Kind::Fcn { domain, range } => encode_fcn(domain, range, value, out),
+            Kind::Record(fields) => {
+                let Value::Record(record) = value else {
+                    return Err(outside("a record", value));
+                };
+                let (names, values) = record.normalized_parts()?;
+                if names.len() != fields.len() || names.iter().zip(fields).any(|(n, f)| *n != f.name) {
+                    return Err(outside("a record with the declared field names", value));
+                }
+                let mut at = 0;
+                for (field, element) in fields.iter().zip(values) {
+                    let next = at + field.ty.slots();
+                    field.ty.encode(element, &mut out[at..next])?;
+                    at = next;
+                }
+                Ok(())
+            }
+            Kind::Tuple(elems) => {
+                let items = tuple_items(value, elems.len())?;
+                let mut at = 0;
+                for (ty, element) in elems.iter().zip(&items) {
+                    let next = at + ty.slots();
+                    ty.encode(element, &mut out[at..next])?;
+                    at = next;
+                }
+                Ok(())
+            }
+            Kind::Subset { elem, .. } => encode_subset(elem, value, out),
+        }
+    }
+}
+
+fn tuple_items(value: &Value, arity: usize) -> Result<Vec<Value>, LayoutError> {
+    match value {
+        Value::Tuple(tuple) if tuple.elems.len() == arity => Ok(tuple.elems.clone()),
+        Value::Fcn(fcn) => {
+            let (domain, values) = fcn.normalized_parts()?;
+            let one_to_n = match (domain, fcn.intv) {
+                (None, Some(interval)) => interval.low == 1 && values.len() == arity,
+                _ => false,
+            };
+            if one_to_n {
+                Ok(values.to_vec())
+            } else {
+                Err(outside("a tuple of the declared arity", value))
+            }
+        }
+        _ => Err(outside("a tuple of the declared arity", value)),
+    }
+}
+
+fn encode_fcn(
+    domain: &Domain,
+    range: &FiniteType,
+    value: &Value,
+    out: &mut [u64],
+) -> Result<(), LayoutError> {
+    let items: Vec<Value> = match value {
+        Value::Fcn(fcn) => {
+            let (listed, values) = fcn.normalized_parts()?;
+            check_domain(domain, listed, fcn.intv, values.len(), value)?;
+            values.to_vec()
+        }
+        Value::Tuple(tuple) => match domain {
+            Domain::Interval { low: 1, high } if interval_len(1, *high) == tuple.elems.len() => {
+                tuple.elems.clone()
+            }
+            _ => return Err(outside("a function over the declared domain", value)),
+        },
+        _ => return Err(outside("a function", value)),
+    };
+    let width = range.slots();
+    for (position, element) in items.iter().enumerate() {
+        range.encode(element, &mut out[position * width..(position + 1) * width])?;
+    }
+    Ok(())
+}
+
+fn check_domain(
+    domain: &Domain,
+    listed: Option<&[Value]>,
+    interval: Option<tla_value::interval::Interval>,
+    count: usize,
+    value: &Value,
+) -> Result<(), LayoutError> {
+    if count != domain.len() {
+        return Err(outside("a function over the declared domain", value));
+    }
+    let same = match (listed, interval) {
+        (None, Some(found)) => match domain {
+            Domain::Interval { low, high } => found.low == *low && found.high == *high,
+            Domain::Keys(_) => (0..count).all(|i| {
+                domain.key_at(i).equals(&Value::Int(found.low.wrapping_add(i as i32))).unwrap_or(false)
+            }),
+        },
+        (Some(keys), _) => keys
+            .iter()
+            .enumerate()
+            .all(|(i, key)| key.equals(&domain.key_at(i)).unwrap_or(false)),
+        (None, None) => return Err(unsupported("a function without a domain")),
+    };
+    if same {
+        Ok(())
+    } else {
+        Err(outside("a function over the declared domain", value))
+    }
+}
+
+fn encode_subset(elem: &FiniteType, value: &Value, out: &mut [u64]) -> Result<(), LayoutError> {
+    out.fill(0);
+    let elems: Vec<Value> = match value {
+        Value::Set(set) => set.normalized_elems()?.to_vec(),
+        Value::Interval(interval) => interval.as_values()?,
+        _ => return Err(outside("an enumerated set", value)),
+    };
+    for member in &elems {
+        let Some(position) = elem.scalar_index(member) else {
+            return Err(outside("a subset of the declared universe", member));
+        };
+        out[position / 64] |= 1u64 << (position % 64);
+    }
+    Ok(())
+}
