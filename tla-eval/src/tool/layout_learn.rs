@@ -29,7 +29,14 @@ fn values_of(state: &StateMut) -> Vec<Value> {
 impl Sampler<'_> {
     fn admit(&mut self, state: Arc<StateMut>) -> VResult<()> {
         let view = State::Mut(Arc::clone(&state));
-        if !self.tool.is_good_state(&view) || !self.tool.is_in_model(&view)? {
+        if !self.tool.is_good_state(&view) {
+            return Ok(());
+        }
+        if !self.tool.is_in_model(&view)? {
+            let mut probe = self.shape.clone();
+            if probe.observe(&values_of(&state)).is_ok() {
+                self.shape = probe;
+            }
             return Ok(());
         }
         let fingerprint = state.fingerprint_plain(&self.tool.fp64)?;
@@ -70,16 +77,17 @@ impl ToolInner {
             }
         };
         note(!spec.implied_actions.is_empty(), "action properties");
-        note(
-            !spec.model_constraints.is_empty() || !spec.action_constraints.is_empty(),
-            "state or action constraints",
-        );
+        note(!spec.action_constraints.is_empty(), "action constraints");
         note(
             spec.perms.as_ref().is_some_and(|p| !p.is_empty()),
             "symmetry",
         );
         note(spec.view.is_some(), "VIEW");
         found
+    }
+
+    pub fn flat_constraint_count(&self) -> usize {
+        crate::lock::lock(&self.spec).model_constraints.len()
     }
 
     pub fn flat_layout(&self, sample: usize) -> Result<StateLayout, Vec<String>> {

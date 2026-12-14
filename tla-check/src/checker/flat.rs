@@ -24,6 +24,10 @@ impl NextAdapter<'_> {
             plan.report.interpreted_states += 1;
             return Ok(false);
         };
+        if !self.flat_in_model(plan, count, slots) {
+            plan.report.trapped += 1;
+            return Ok(false);
+        }
         plan.report.flat_states += 1;
         for index in 0..count {
             self.checker.generated += 1;
@@ -60,10 +64,39 @@ impl NextAdapter<'_> {
         }
     }
 
+    fn flat_in_model(&mut self, plan: &mut FlatPlan, count: usize, slots: usize) -> bool {
+        plan.model.clear();
+        let base = self.checker.invariants.len();
+        for index in 0..count {
+            let row = &plan.out[index * slots..(index + 1) * slots];
+            let mut inside = true;
+            for constraint in 0..plan.constraints {
+                match plan.engine.holds(base + constraint, row) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        inside = false;
+                        break;
+                    }
+                    Err(_) => return false,
+                }
+            }
+            plan.model.push(inside);
+        }
+        true
+    }
+
     fn flat_successor(&mut self, plan: &mut FlatPlan, index: usize, slots: usize) -> VResult<()> {
         plan.scratch.clear();
         plan.scratch
             .extend_from_slice(&plan.out[index * slots..(index + 1) * slots]);
+        if !plan.model[index] {
+            self.checker.publish();
+            return if self.flat_invariants_fail(plan)? {
+                Err(ValueError::stop())
+            } else {
+                Ok(())
+            };
+        }
         let fingerprint = plan
             .layout
             .fingerprint(&self.checker.tool.fp64, &plan.scratch)

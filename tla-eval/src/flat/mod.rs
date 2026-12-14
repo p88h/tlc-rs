@@ -37,12 +37,13 @@ fn refuse(what: impl Into<String>, reason: impl Into<String>) -> Refusal {
 
 impl ToolInner {
     pub fn compile_flat(&self, layout: &StateLayout) -> Result<Compiled, Vec<Refusal>> {
-        let (vars, actions, invariants) = {
+        let (vars, actions, invariants, constraints) = {
             let spec = lock(&self.spec);
             (
                 spec.variables.clone(),
                 spec.actions.clone(),
                 spec.invariants.clone(),
+                spec.model_constraints.clone(),
             )
         };
         if vars.len() > 64 || vars.len() != layout.vars().len() {
@@ -82,6 +83,13 @@ impl ToolInner {
             match pcx.boolean(action.pred, &Env::default()) {
                 Ok(result) => predicates.push(pcx.b.finish(slots, Some(result))),
                 Err(reason) => refusals.push(refuse(name.clone(), reason)),
+            }
+        }
+        for constraint in &constraints {
+            let mut pcx = Cx::new(self, layout, vars.clone(), substituted.clone());
+            match pcx.boolean(*constraint, &Env::default()) {
+                Ok(result) => predicates.push(pcx.b.finish(slots, Some(result))),
+                Err(reason) => refusals.push(refuse("a state constraint", reason)),
             }
         }
         if !refusals.is_empty() {

@@ -30,7 +30,7 @@ The flat path runs only when all conditions hold.
 | Condition | Reason |
 | :--- | :--- |
 | One worker | The parallel flat path is not built yet. |
-| No symmetry, `VIEW`, constraints, action properties | The engine has no slot form for them yet. |
+| No symmetry, `VIEW`, action constraints, action properties | The engine has no slot form for them yet. |
 | No liveness, coverage, dump, checkpoint, recover, `dfid` | These need full states. |
 | Next compiles to the flat IR | Else the refusal names the construct. |
 
@@ -98,8 +98,15 @@ The state count `states generated` includes these repeats.
 3. After all variables are assigned, the interpreter checks the rest as booleans. The compiler does the same.
 4. The `WitnessCount` fixture and the Elevator counts prove the rule.
 
-## 10. Open Work
+## 10. State Constraints
+
+1. `compile_flat` compiles each `CONSTRAINT` as a predicate after the invariants. Index = invariant count + constraint index.
+2. The checker evaluates every constraint for every successor before it commits any. A `Trap` sends the whole state to the interpreter.
+3. A successor outside the model is not put in the fingerprint set and not queued. Invariants still run on it, as in TLC.
+4. Layout learning widens the shape with out-of-model successors. Without it, the boundary states trap on range checks.
+
+## 11. Open Work
 
 1. Parallel flat expansion.
-2. Slot form for symmetry, `VIEW`, constraints and liveness.
+2. Slot form for symmetry, `VIEW`, action constraints and liveness.
 3. Remaining cost: fingerprint set `put` and `extend_bytes`.

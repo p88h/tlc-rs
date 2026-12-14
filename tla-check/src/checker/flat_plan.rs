@@ -17,6 +17,8 @@ pub(crate) struct FlatPlan {
     pub dummy: Arc<StateMut>,
     pub scratch: Vec<u64>,
     pub out: Vec<u64>,
+    pub model: Vec<bool>,
+    pub constraints: usize,
     pub report: EngineReport,
 }
 
@@ -69,6 +71,8 @@ impl Checker {
             dummy: Arc::new(StateMut::from_values(Vec::new())),
             scratch: vec![0; slots],
             out: Vec::new(),
+            model: Vec::new(),
+            constraints: self.tool.flat_constraint_count(),
             report,
         })
     }

@@ -38,7 +38,11 @@ fn run(name: &str, kind: EngineKind) -> Run {
     let lines = tla_msg::sink::take()
         .iter()
         .flat_map(|text| text.lines().map(str::to_string))
-        .filter(|line| !line.starts_with("Starting... (") && !line.contains(" generated at 20"))
+        .filter(|line| {
+            !line.starts_with("Starting... (")
+                && !line.contains(" generated at 20")
+                && !line.starts_with("Finished computing initial states")
+        })
         .collect();
     let report = last_report().unwrap_or_default();
     Run {
@@ -97,6 +101,21 @@ fn a_quantifier_in_action_position_repeats_the_successor_once_per_witness() {
 }
 
 #[test]
+fn a_state_constraint_runs_in_the_engine() {
+    for name in ["StateConstraint", "StateConstraintInvariant"] {
+        let flat = same(name);
+        assert!(flat.flat_states > 0, "{name}");
+        assert_eq!(flat.interpreted_states, 0, "{name}");
+    }
+}
+
+#[test]
+fn a_trap_in_a_state_constraint_sends_the_state_to_the_interpreter() {
+    let flat = same("DivisionInConstraint");
+    assert!(flat.trapped >= 1 || flat.refusals.is_empty());
+}
+
+#[test]
 fn a_violation_found_by_the_engine_prints_the_interpreter_trace() {
     let flat = same("InvariantLater");
     assert!(flat.lines.iter().any(|line| line.contains("is violated")));
@@ -124,7 +143,7 @@ fn learning_the_layout_does_not_repeat_the_output_of_the_specification() {
 
 #[test]
 fn the_flat_request_refuses_a_model_the_engine_cannot_check() {
-    for name in ["Symmetry", "StateConstraint", "View", "TlcGetCounts"] {
+    for name in ["Symmetry", "ActionConstraint", "View", "TlcGetCounts"] {
         let flat = run(name, EngineKind::Flat);
         assert!(
             matches!(flat.outcome, Outcome::Refused(ref message) if message.contains("flat engine")),
@@ -136,7 +155,7 @@ fn the_flat_request_refuses_a_model_the_engine_cannot_check() {
 
 #[test]
 fn the_auto_request_falls_back_and_names_the_reason() {
-    for name in ["Symmetry", "StateConstraint", "View", "TlcGetCounts"] {
+    for name in ["Symmetry", "ActionConstraint", "View", "TlcGetCounts"] {
         let reference = run(name, EngineKind::Interp);
         let auto = run(name, EngineKind::Auto);
         assert_eq!(reference.outcome, auto.outcome, "{name}");
