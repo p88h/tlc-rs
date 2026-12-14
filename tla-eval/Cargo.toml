@@ -10,6 +10,7 @@ description = "O avaliador do TLC para o tla-rs: o processamento da especificaç
 tla-intern = { path = "../tla-intern" }
 tla-msg = { path = "../tla-msg" }
 tla-value = { path = "../tla-value" }
+tla-layout = { path = "../tla-layout" }
 tla-sema = { path = "../tla-sema" }
 tla-syntax = { path = "../tla-syntax" }
 

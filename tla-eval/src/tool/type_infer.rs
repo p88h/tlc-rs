@@ -1,0 +1,125 @@
+use tla_layout::{FiniteType, StateLayout};
+use tla_sema::ast::*;
+use tla_sema::graph::{Data, Nid};
+
+use crate::context::Context;
+use crate::obj::Obj;
+use crate::opcode::*;
+use crate::tool::ToolInner;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub variable: String,
+    pub reason: String,
+}
+
+#[derive(Debug)]
+pub struct InferredLayout {
+    pub layout: Option<StateLayout>,
+    pub refusals: Vec<Refusal>,
+}
+
+const MAX_DEPTH: usize = 32;
+
+impl ToolInner {
+    pub fn infer_layout(&self) -> InferredLayout {
+        let (variables, invariants) = {
+            let spec = crate::lock::lock(&self.spec);
+            (spec.variables.clone(), spec.invariants.clone())
+        };
+        let mut found: Vec<(Nid, Nid, Context)> = Vec::new();
+        for (action, _) in &invariants {
+            if action.substs.is_empty() {
+                self.collect_memberships(action.pred, &variables, &action.con, &mut found, 0);
+            }
+        }
+        let empty = self.empty_state();
+        let mut typed: Vec<(tla_intern::Tok, FiniteType)> = Vec::new();
+        let mut refusals = Vec::new();
+        for &variable in &variables {
+            let name = self.name_tok(variable);
+            let label = self.node_text(variable);
+            let Some((_, set, context)) = found.iter().find(|(var, _, _)| *var == variable) else {
+                refusals.push(Refusal {
+                    variable: label,
+                    reason: "no invariant of the form `var \\in Set` gives it a type".to_string(),
+                });
+                continue;
+            };
+            let outcome = self
+                .eval(*set, context, &empty, Some(&empty), eval_control::CLEAR)
+                .map_err(|error| error.message.clone())
+                .and_then(|value| FiniteType::from_set(&value).map_err(|error| error.to_string()));
+            match outcome {
+                Ok(ty) => typed.push((name, ty)),
+                Err(reason) => refusals.push(Refusal { variable: label, reason }),
+            }
+        }
+        if !refusals.is_empty() {
+            return InferredLayout { layout: None, refusals };
+        }
+        match StateLayout::new(typed) {
+            Ok(layout) => InferredLayout { layout: Some(layout), refusals },
+            Err(error) => InferredLayout {
+                layout: None,
+                refusals: vec![Refusal { variable: "<state>".to_string(), reason: error.to_string() }],
+            },
+        }
+    }
+
+    fn collect_memberships(
+        &self,
+        node: Nid,
+        variables: &[Nid],
+        context: &Context,
+        out: &mut Vec<(Nid, Nid, Context)>,
+        depth: usize,
+    ) {
+        if node.is_null() || depth > MAX_DEPTH {
+            return;
+        }
+        match &self.sema.node(node).data {
+            Data::Label(label) => {
+                self.collect_memberships(label.body, variables, context, out, depth + 1)
+            }
+            Data::OpAppl(appl) => {
+                let opcode = self.op_code_of(appl.operator);
+                match opcode {
+                    OPCODE_CL | OPCODE_LAND => {
+                        for &arg in &appl.operands {
+                            self.collect_memberships(arg, variables, context, out, depth + 1);
+                        }
+                    }
+                    OPCODE_IN if appl.operands.len() == 2 => {
+                        if let Some(variable) = self.variable_ref(appl.operands[0], variables) {
+                            out.push((variable, appl.operands[1], context.clone()));
+                        }
+                    }
+                    0 if appl.operands.is_empty()
+                        && self.sema.kind(appl.operator) == USER_DEFINED_OP_KIND
+                        && matches!(
+                            self.lookup(appl.operator, &Context::empty(), false),
+                            Obj::Node(n) if n == appl.operator
+                        ) =>
+                    {
+                        let def = self.sema.op_def(appl.operator);
+                        if def.params.as_ref().is_none_or(Vec::is_empty) {
+                            self.collect_memberships(def.body, variables, context, out, depth + 1);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn variable_ref(&self, node: Nid, variables: &[Nid]) -> Option<Nid> {
+        match &self.sema.node(node).data {
+            Data::OpAppl(appl) if appl.operands.is_empty() && variables.contains(&appl.operator) => {
+                Some(appl.operator)
+            }
+            _ => None,
+        }
+    }
+}

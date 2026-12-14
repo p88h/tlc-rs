@@ -39,6 +39,7 @@ mod range_plan;
 mod range_quant;
 mod resolved;
 mod state_fp;
+mod type_infer;
 mod state_ir;
 mod state_ir_coll;
 mod state_ir_coll_compile;
@@ -62,6 +63,7 @@ use tla_value::spin::Spin;
 use tla_value::{Fp64, MVPerm};
 
 pub use contexts::{ContextEnumerator, QuantVar};
+pub use type_infer::{InferredLayout, Refusal};
 
 use crate::action::Action;
 use crate::fast_map::{DenseMap, FastMap};

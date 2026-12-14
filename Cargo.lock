@@ -32,6 +32,7 @@ name = "tla-eval"
 version = "0.3.0"
 dependencies = [
  "tla-intern",
+ "tla-layout",
  "tla-msg",
  "tla-sema",
  "tla-syntax",

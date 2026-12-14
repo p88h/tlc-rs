@@ -7,6 +7,7 @@ mod command_line;
 mod doctor;
 mod fetch_oracle;
 mod help_check;
+mod layout_check;
 mod limits_check;
 mod liveness_check;
 mod options;
@@ -58,6 +59,7 @@ Comandos:
   value-oracle   grava, para cada script .vscript de uma pasta, o que as classes de valor do jar
                  pinado devolvem a cada comando (o gabarito do tla-value)
   value-check    compara o tla-value com o do value-oracle
+  layout-check   roda a sonda do layout plano sobre o corpus: tipos inferidos, ida e volta e Fp64 de cada estado
   check-oracle   de uma rodada do oracle-run do TLC (com --repeat 2 ou mais), grava o manifesto e
                  o censo da régua da busca: o resumo canônico de cada par (término, contagens,
                  profundidade, mensagem e traço) e a classe de cada um (compara ou fica fora, com
@@ -413,6 +415,13 @@ pub fn run(args: Vec<String>) -> Result<()> {
         Some("value-check") => {
             syntax::dump_check(DumpKind::Value, &Options::parse(args, syntax::CHECK_FLAGS)?)
         }
+        Some("layout-check") => {
+            layout_check::layout_check(&Options::parse(args, layout_check::LAYOUT_CHECK_FLAGS)?)
+        }
+        Some("layout-probe") => layout_check::layout_probe_command(&Options::parse(
+            args,
+            layout_check::LAYOUT_PROBE_FLAGS,
+        )?),
         Some("doctor") => doctor::doctor(&Options::parse(args, doctor::DOCTOR_FLAGS)?),
         Some("fetch-oracle") => {
             fetch_oracle::fetch_oracle(&Options::parse(args, fetch_oracle::FETCH_ORACLE_FLAGS)?)
