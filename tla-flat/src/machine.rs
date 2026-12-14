@@ -259,6 +259,9 @@ fn binary(op: BinOp, a: i64, b: i64) -> Result<i64, Trap> {
             if b == 0 {
                 return Err(Trap::DivisionByZero);
             }
+            if b == -1 {
+                return narrow(a.checked_neg());
+            }
             narrow(Some(floor_div(a, b)))?
         }
         BinOp::ModPosI32 => {

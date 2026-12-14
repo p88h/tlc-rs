@@ -1,0 +1,14 @@
+[package]
+name = "tla-jit"
+version = "0.3.0"
+edition = "2021"
+publish = false
+description = "Lowering do IR plano do tla-rs para codigo nativo com Cranelift"
+
+[dependencies]
+tla-flat = { path = "../../tla-flat" }
+cranelift-codegen = "=0.138.1"
+cranelift-frontend = "=0.138.1"
+cranelift-jit = "=0.138.1"
+cranelift-module = "=0.138.1"
+cranelift-native = "=0.138.1"

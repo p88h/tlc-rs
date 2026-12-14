@@ -1,0 +1,11 @@
+[package]
+name = "jit-check"
+version = "0.3.0"
+edition = "2021"
+publish = false
+description = "Modo diferencial do JIT contra o interpretador sobre modelos reais"
+
+[dependencies]
+tla-eval = { path = "../../tla-eval" }
+tla-flat = { path = "../../tla-flat" }
+tla-jit = { path = "../tla-jit" }

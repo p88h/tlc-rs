@@ -343,6 +343,15 @@ fn floor_division_overflow_is_a_trap() {
 }
 
 #[test]
+fn floor_division_of_the_widest_word_by_minus_one_is_a_trap() {
+    assert_eq!(
+        binary(BinOp::DivFloorI32, i64::MIN, -1).unwrap_err(),
+        Trap::Overflow
+    );
+    assert_eq!(binary(BinOp::DivFloorI32, 9, -1).unwrap(), vec![signed(-9)]);
+}
+
+#[test]
 fn positive_modulus_is_never_negative() {
     assert_eq!(binary(BinOp::ModPosI32, 7, 3).unwrap(), vec![signed(1)]);
     assert_eq!(binary(BinOp::ModPosI32, -7, 3).unwrap(), vec![signed(2)]);

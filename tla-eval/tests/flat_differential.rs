@@ -178,6 +178,7 @@ fn probe(name: &str, spec: &str, cfg_text: &str, learn: usize) -> LayoutProbe {
         max_states: 5000,
         learn,
         flat: true,
+        engine: None,
     })
 }
 

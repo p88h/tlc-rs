@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["jit"]
 members = ["tla-intern", "tla-msg", "tla-value", "tla-layout", "tla-flat", "tla-syntax", "tla-sema", "tla-eval", "tla-check", "tla-seal", "tla-pcal", "tla-cli", "xtask"]
 
 [profile.release]

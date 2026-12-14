@@ -9,7 +9,7 @@ mod flat_check;
 mod layout;
 mod walk;
 
-pub use flat_check::FlatReport;
+pub use flat_check::{EngineFactory, FlatReport};
 pub use layout::{layout_probe, LayoutProbe, LayoutProbeRequest, Refusal};
 
 pub use walk::{action_location, trace_location};

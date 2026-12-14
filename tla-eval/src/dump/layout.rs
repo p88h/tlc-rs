@@ -7,7 +7,7 @@ use tla_layout::{LayoutError, StateLayout, StateShape};
 use tla_value::error::{catch_throwable, ErrorClass, Thrown};
 use tla_value::{Fp64, VResult, Value, ValueError};
 
-use super::flat_check::{FlatCheck, FlatReport};
+use super::flat_check::{EngineFactory, FlatCheck, FlatReport};
 use super::{construct_catching, STACK_BYTES};
 use crate::action::Action;
 use crate::spec::SpecSource;
@@ -22,6 +22,7 @@ pub struct LayoutProbeRequest {
     pub max_states: usize,
     pub learn: usize,
     pub flat: bool,
+    pub engine: Option<EngineFactory>,
 }
 
 #[derive(Debug)]
@@ -90,7 +91,13 @@ fn probe(request: &LayoutProbeRequest) -> LayoutProbe {
         Err(described) => return LayoutProbe::Skipped(format!("construct: {described}")),
     };
     let caught = catch_unwind(AssertUnwindSafe(|| {
-        walk(&tool, request.max_states, request.learn, request.flat)
+        walk(
+            &tool,
+            request.max_states,
+            request.learn,
+            request.flat,
+            request.engine,
+        )
     }));
     match caught {
         Ok(result) => result,
@@ -101,7 +108,13 @@ fn probe(request: &LayoutProbeRequest) -> LayoutProbe {
     }
 }
 
-fn walk(tool: &Tool, max_states: usize, learn: usize, flat: bool) -> LayoutProbe {
+fn walk(
+    tool: &Tool,
+    max_states: usize,
+    learn: usize,
+    flat: bool,
+    engine: Option<EngineFactory>,
+) -> LayoutProbe {
     let inferred = tool.infer_layout();
     let (layout, shape) = match inferred.layout {
         Some(layout) => (Some(layout), None),
@@ -123,7 +136,7 @@ fn walk(tool: &Tool, max_states: usize, learn: usize, flat: bool) -> LayoutProbe
         outside: 0,
         mismatches: Vec::new(),
         buffer: Vec::new(),
-        flat: FlatCheck::new(flat),
+        flat: FlatCheck::new(flat, engine),
         early: Vec::new(),
     };
     if let Some(layout) = state.layout.as_ref() {

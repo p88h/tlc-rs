@@ -1,10 +1,12 @@
-use tla_flat::{Engine, Reference};
+use tla_flat::{Compiled, Engine, Reference};
 use tla_layout::StateLayout;
 use tla_value::Value;
 
 use crate::opcode::eval_control;
 use crate::state::State;
 use crate::tool::ToolInner;
+
+pub type EngineFactory = fn(Compiled) -> Result<Box<dyn Engine>, String>;
 
 #[derive(Debug, Clone, Default)]
 pub struct FlatReport {
@@ -19,7 +21,8 @@ pub struct FlatReport {
 
 pub(super) struct FlatCheck {
     enabled: bool,
-    engine: Option<Reference>,
+    factory: Option<EngineFactory>,
+    engine: Option<Box<dyn Engine>>,
     expected: Vec<Vec<u64>>,
     valid: bool,
     live: bool,
@@ -27,9 +30,10 @@ pub(super) struct FlatCheck {
 }
 
 impl FlatCheck {
-    pub fn new(enabled: bool) -> FlatCheck {
+    pub fn new(enabled: bool, factory: Option<EngineFactory>) -> FlatCheck {
         FlatCheck {
             enabled,
+            factory,
             engine: None,
             expected: Vec::new(),
             valid: true,
@@ -52,8 +56,17 @@ impl FlatCheck {
         }
         match tool.compile_flat(layout) {
             Ok(compiled) => {
-                self.report.compiled = true;
-                self.engine = Some(Reference::new(compiled));
+                let built = match self.factory {
+                    Some(factory) => factory(compiled),
+                    None => Ok(Box::new(Reference::new(compiled)) as Box<dyn Engine>),
+                };
+                match built {
+                    Ok(engine) => {
+                        self.report.compiled = true;
+                        self.engine = Some(engine);
+                    }
+                    Err(reason) => self.report.refusals = vec![reason],
+                }
             }
             Err(refusals) => {
                 self.report.refusals = refusals.iter().map(ToString::to_string).collect();

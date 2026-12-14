@@ -29,6 +29,7 @@ pub(super) fn layout_probe_command(options: &Options) -> Result<()> {
         max_states: options.number::<usize>("max-states")?.unwrap_or(2000),
         learn: options.number::<usize>("learn")?.unwrap_or(0),
         flat: options.get("flat") == Some("1"),
+        engine: None,
     };
     let line = match layout_probe(request) {
         LayoutProbe::Refused(refusals) => {

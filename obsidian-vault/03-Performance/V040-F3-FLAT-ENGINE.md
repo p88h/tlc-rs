@@ -69,7 +69,7 @@ The construct map is in `V040-F3-ONTOLOGY.md`.
 | `M3` | Differential harness: flat engine against the interpreter on every probed state. | Done. `xtask flat-check`. |
 | `M4` | Compiler coverage for `Elevator`: records, `CHOOSE`, set filter and map, `ENABLED`. | Done for the `Elevator` subset. Open items in section 7. |
 | `M5` | Compiler coverage for `dijkstra-mutex`: unions, string labels. | Done. Open items in section 7. |
-| `M6` | `jit/tla-jit`: Cranelift lowering and differential against `Reference`. | Open |
+| `M6` | `jit/tla-jit`: Cranelift lowering and differential against `Reference`. | Done. Section 9. |
 | `M7` | Gate `G2`: JIT against F1 on the four models. | Open |
 
 ## 7. Results of M2 to M5
@@ -135,7 +135,37 @@ The construct map is in `V040-F3-ONTOLOGY.md`.
 | `8` | `TLC!Assert` | `M4` open |
 | `6` | A bound symbol over a set of composite constants | `M4` open |
 
-## 8. Risks
+## 8. JIT design (M6)
+
+| Item | Decision |
+| :--- | :--- |
+| Workspace | `jit/` is a separate workspace. The core `Cargo.lock` has no `source =` line. |
+| Crates | Five `cranelift-*` crates at `=0.138.1`. `jit/deny.toml` lists every version allowed. |
+| Entry | `fn(*mut Ctx) -> i64`. Status `0` is success. Another value is a trap kind. |
+| Registers | One Cranelift `Variable` for each IR register. All registers start at `0` in each call. |
+| Arithmetic | `*_overflow` instructions and an `i32` range check. A divisor of `-1` uses checked negation. |
+| Dynamic address | Unsigned bounds check. The trap carries the slot and the region. |
+| `Emit` | Calls the helper `tla_emit`. The helper copies the `Next` region into the output vector. |
+| `unsafe` | Only in `runtime.rs`. Other modules use `#![deny(unsafe_code)]`. |
+| Memory | `Drop` calls `JITModule::free_memory`. |
+| Predicates | Each unit has its own `Next` and `Scratch`. `holds` does not copy the state into `Next`, as `Machine` does. |
+
+## 9. Results of M6
+
+| Run | Result |
+| :--- | :--- |
+| Fuzzer `random_programs_match_the_reference_machine` | `1500` random programs, `4` states each. `Jit` equals `Machine` in result, traps and output. |
+| `Elevator` Small | `4122` states, `14232` successors, `8244` checks. Equal to `Reference`. |
+| `Elevator` Large, `1500000` limit | `541025` states, `7430471` successors, `1082050` checks. Equal. |
+| `dijkstra-mutex` Safety-4-processors | `13839` compared, `61026` successors, `13935` checks. Equal. |
+| Corpus A, `3000` states, learned layout | `157` compiled lines equal to `Reference`, `0` diffs. Refusals are the same set. |
+| Supply chain | `cargo deny` and `cargo audit` on `jit/Cargo.lock`: no error. |
+
+1. Command: `jit/target/release/jit-check --tla <f> --cfg <f> --max-states N --learn N`.
+2. The differential reuses the full interpreter-against-flat harness through `EngineFactory`.
+3. The gate `G2` speed measure is `M7`.
+
+## 10. Risks
 
 1. Symmetry (`MCKVSSafetyMedium`) needs a canonical form on slots. This is an F4 item.
 2. Runtime traps must reproduce the exact TLC message. The checker re-evaluates the state with the interpreter only to build that message.

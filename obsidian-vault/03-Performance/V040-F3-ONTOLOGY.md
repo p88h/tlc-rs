@@ -54,6 +54,8 @@ Update this note in the same commit that changes the compiler.
 | `EXCEPT` through a `Union` | None | Refusal | None | `M5` open |
 | Value outside the learned universe | Soft flag per path | State leaves the layout | `dijkstra-mutex` | `M5` |
 | Function argument of another type | Table with `ABSENT` | `Trap` when absent | `dijkstra-mutex`, corpus A | `M5` |
+| Any `FlatOp` in the JIT | One Cranelift instruction sequence | Same `Trap` as `Machine` | `random_programs_match_the_reference_machine`, `jit-check` | `M6` |
+| `DivFloorI32` of `i64::MIN` by `-1` | Checked negation when the divisor is `-1` | `Trap::Overflow` on `i64::MIN` | `tla-flat` test, JIT fuzzer | `M6` |
 
 ## 4. Rules for the map
 
