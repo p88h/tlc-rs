@@ -63,15 +63,38 @@ The differential mode runs two engines on every state and compares successors in
 | Id | Content | State |
 | :--- | :--- | :--- |
 | `M1` | `tla-flat`: IR, validator, interpreter, port, `Const` region. | Done. 10 tests. |
-| `M2` | Compiler subset for `KeyValueStore`: functions, `EXCEPT`, sets as masks, `\E`, `UNCHANGED`. | Open |
-| `M3` | Differential harness: flat engine against the interpreter on every probed state. | Open |
+| `M2` | Compiler subset for `KeyValueStore`: functions, `EXCEPT`, sets as masks, `\E`, `UNCHANGED`. | Done. |
+| `M3` | Differential harness: flat engine against the interpreter on every probed state. | Done. `xtask flat-check`. |
 | `M4` | Compiler coverage for `Elevator`: records, `CHOOSE`, set filter and map, `ENABLED`. | Open |
 | `M5` | Compiler coverage for `dijkstra-mutex`: unions, string labels. | Open |
 | `M6` | `jit/tla-jit`: Cranelift lowering and differential against `Reference`. | Open |
 | `M7` | Gate `G2`: JIT against F1 on the four models. | Open |
 
-## 7. Risks
+## 7. Results of M2 and M3
+
+| Run | Result |
+| :--- | :--- |
+| `KeyValueStore` Medium | `131485` states, `2496337` successors, `262970` invariant checks. Zero diffs. |
+| Corpus A, `3000` states, learned layout | `61` equal, `0` DIFF, `27` idle, `104` refused, `51` skipped, `4` no layout. |
+| Integration test `flat_differential` | Declared layout and learned layout. Both equal. |
+
+1. A learned layout arrives late. The harness replays the early states after the layout is known.
+2. `idle` means the spec has no reachable state with an action.
+3. Command: `xtask flat-check --max-states 3000 --learn 3000`.
+
+### Refusal work list (top reasons, corpus A)
+
+| Count | Reason | Milestone |
+| :--- | :--- | :--- |
+| `~140` | Operators of `Naturals` and `Integers`: `+ - * < <= >= ..` | `M4` |
+| `~70` | Operators of `Sequences`: `Len`, `Append`, `Head`, `Tail` | `M4` |
+| `31` | A value does not fit the target type | `M4` |
+| `16` | An argument may fall outside the function domain | `M4` |
+| `13` | `x' \in S` | `M4` |
+| `14` | Operators not compiled yet (opcode `1`) | `M4` |
+
+## 8. Risks
 
 1. Symmetry (`MCKVSSafetyMedium`) needs a canonical form on slots. This is an F4 item.
 2. Runtime traps must reproduce the exact TLC message. The checker re-evaluates the state with the interpreter only to build that message.
-3. Sets wider than `64` members need several words. `M2` refuses them first.
+3. Sets wider than `64` members need several words. The compiler refuses them first.

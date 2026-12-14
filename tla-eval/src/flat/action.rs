@@ -1,0 +1,276 @@
+use tla_flat::Op;
+use tla_sema::graph::{Data, Nid};
+
+use super::cx::{Cx, Resolved};
+use super::value::{Env, Res};
+use crate::action::Action;
+use crate::opcode::*;
+
+#[derive(Clone)]
+pub(super) struct Pend {
+    pub node: Nid,
+    pub env: Env,
+}
+
+impl Cx<'_> {
+    pub fn compile_action(&mut self, action: &Action) -> Res<()> {
+        self.con = action.con.clone();
+        self.assigned = 0;
+        let start = vec![Pend {
+            node: action.pred,
+            env: Env::default(),
+        }];
+        let (ops, ()) = self.capture_into(|cx| cx.run(start))?;
+        self.b.push(Op::Branch { body: ops });
+        Ok(())
+    }
+
+    fn run(&mut self, work: Vec<Pend>) -> Res<()> {
+        self.deeper()?;
+        let out = self.run_inner(work);
+        self.shallower();
+        out
+    }
+
+    fn run_inner(&mut self, mut work: Vec<Pend>) -> Res<()> {
+        loop {
+            if self.assigned == self.full_mask() {
+                return self.check_rest(work);
+            }
+            let Some(Pend { node, env }) = work.pop() else {
+                return self.finish();
+            };
+            let tool = self.tool;
+            match &tool.sema.node(node).data {
+                Data::Label(label) => work.push(Pend {
+                    node: label.body,
+                    env,
+                }),
+                Data::LetIn(let_in) => {
+                    let inner = self.bind_lets(&let_in.op_defs, &env)?;
+                    work.push(Pend {
+                        node: let_in.body,
+                        env: inner,
+                    });
+                }
+                Data::OpAppl(appl) => {
+                    let args = &appl.operands;
+                    let opcode = tool.op_code_of(appl.operator);
+                    match opcode {
+                        OPCODE_CL | OPCODE_LAND => {
+                            for &arg in args.iter().rev() {
+                                work.push(Pend {
+                                    node: arg,
+                                    env: env.clone(),
+                                });
+                            }
+                        }
+                        OPCODE_DL | OPCODE_LOR if !args.is_empty() => {
+                            return self.disjoin(args, work, &env)
+                        }
+                        OPCODE_BE if args.len() == 1 => {
+                            let (pairs, body) = self.bound_pairs(node)?;
+                            return self.exists(&pairs, 0, body, work, &env);
+                        }
+                        OPCODE_ITE if args.len() == 3 => return self.split(args, work, &env),
+                        OPCODE_NOP if args.len() == 1 => work.push(Pend { node: args[0], env }),
+                        OPCODE_EQ if args.len() == 2 => match self.target(args[0], &env) {
+                            Some(index) => {
+                                let dst = self.var_place(index, true);
+                                self.write_into(args[1], &env, &dst)?;
+                                self.assigned |= 1u64 << index;
+                            }
+                            None => self.guard(node, &env)?,
+                        },
+                        OPCODE_IN if args.len() == 2 && self.target(args[0], &env).is_some() => {
+                            return Err("a nondeterministic assignment x' \\in S".to_string());
+                        }
+                        OPCODE_UNCHANGED if args.len() == 1 => {
+                            let mut vars = Vec::new();
+                            self.collect_vars(args[0], &env, &mut vars, 0)?;
+                            for index in vars {
+                                self.keep(index)?;
+                            }
+                        }
+                        0 if args.is_empty() => match self.resolve(appl.operator, &env, false)? {
+                            Resolved::Body(body) => work.push(Pend {
+                                node: body,
+                                env: Env::default(),
+                            }),
+                            Resolved::Value(_) => self.guard(node, &env)?,
+                        },
+                        0 => {
+                            let (body, callee) = self.user_op_body(appl.operator, args, &env)?;
+                            work.push(Pend {
+                                node: body,
+                                env: callee,
+                            });
+                        }
+                        _ => self.guard(node, &env)?,
+                    }
+                }
+                _ => self.guard(node, &env)?,
+            }
+        }
+    }
+
+    fn check_rest(&mut self, mut work: Vec<Pend>) -> Res<()> {
+        while let Some(Pend { node, env }) = work.pop() {
+            self.guard(node, &env)?;
+        }
+        self.finish()
+    }
+
+    fn guard(&mut self, node: Nid, env: &Env) -> Res<()> {
+        let cond = self.boolean(node, env)?;
+        self.b.push(Op::Skip { cond });
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Res<()> {
+        if self.assigned != self.full_mask() {
+            let missing: Vec<String> = (0..self.vars.len())
+                .filter(|index| (self.assigned >> index) & 1 == 0)
+                .map(|index| self.var_name(index))
+                .collect();
+            return Err(format!("a path leaves {} unassigned", missing.join(", ")));
+        }
+        self.b.push(Op::Emit);
+        Ok(())
+    }
+
+    fn target(&self, lhs: Nid, env: &Env) -> Option<usize> {
+        let Data::OpAppl(prime) = &self.tool.sema.node(lhs).data else {
+            return None;
+        };
+        if self.tool.op_code_of(prime.operator) != OPCODE_PRIME || prime.operands.len() != 1 {
+            return None;
+        }
+        let Data::OpAppl(inner) = &self.tool.sema.node(prime.operands[0]).data else {
+            return None;
+        };
+        if !inner.operands.is_empty() || env.find(inner.operator).is_some() {
+            return None;
+        }
+        let index = self.var_index(inner.operator)?;
+        ((self.assigned >> index) & 1 == 0).then_some(index)
+    }
+
+    fn keep(&mut self, index: usize) -> Res<()> {
+        if (self.assigned >> index) & 1 == 1 {
+            return Err(format!(
+                "UNCHANGED over {}, which the action already assigned",
+                self.var_name(index)
+            ));
+        }
+        let to = self.var_place(index, true);
+        let from = self.var_place(index, false);
+        self.b.copy(to.addr(), from.addr(), to.ty.slots() as u32);
+        self.assigned |= 1u64 << index;
+        Ok(())
+    }
+
+    fn collect_vars(
+        &mut self,
+        node: Nid,
+        env: &Env,
+        out: &mut Vec<usize>,
+        depth: usize,
+    ) -> Res<()> {
+        if depth > 16 {
+            return Err("UNCHANGED nests too deep".to_string());
+        }
+        let tool = self.tool;
+        match &tool.sema.node(node).data {
+            Data::Label(label) => self.collect_vars(label.body, env, out, depth + 1),
+            Data::OpAppl(appl) => {
+                if tool.op_code_of(appl.operator) == OPCODE_TUP {
+                    for &elem in &appl.operands {
+                        self.collect_vars(elem, env, out, depth + 1)?;
+                    }
+                    return Ok(());
+                }
+                if !appl.operands.is_empty() || env.find(appl.operator).is_some() {
+                    return Err("UNCHANGED over something that is not a variable".to_string());
+                }
+                if let Some(index) = self.var_index(appl.operator) {
+                    out.push(index);
+                    return Ok(());
+                }
+                match self.resolve(appl.operator, env, false)? {
+                    Resolved::Body(body) => {
+                        self.collect_vars(body, &Env::default(), out, depth + 1)
+                    }
+                    Resolved::Value(_) => {
+                        Err("UNCHANGED over something that is not a variable".to_string())
+                    }
+                }
+            }
+            _ => Err("UNCHANGED over something that is not a variable".to_string()),
+        }
+    }
+
+    fn disjoin(&mut self, branches: &[Nid], work: Vec<Pend>, env: &Env) -> Res<()> {
+        let saved = self.assigned;
+        for &branch in branches {
+            self.assigned = saved;
+            let mut next = work.clone();
+            next.push(Pend {
+                node: branch,
+                env: env.clone(),
+            });
+            let (ops, ()) = self.capture_into(|cx| cx.run(next))?;
+            self.b.push(Op::Branch { body: ops });
+        }
+        self.assigned = saved;
+        Ok(())
+    }
+
+    fn split(&mut self, args: &[Nid], work: Vec<Pend>, env: &Env) -> Res<()> {
+        let cond = self.boolean(args[0], env)?;
+        let saved = self.assigned;
+        let mut arms = Vec::new();
+        for &arm in &args[1..] {
+            self.assigned = saved;
+            let mut next = work.clone();
+            next.push(Pend {
+                node: arm,
+                env: env.clone(),
+            });
+            let (ops, ()) = self.capture_into(|cx| cx.run(next))?;
+            arms.push(ops);
+        }
+        self.assigned = saved;
+        let els = arms.pop().unwrap_or_default();
+        let then = arms.pop().unwrap_or_default();
+        self.push_if(cond, then, els);
+        Ok(())
+    }
+
+    fn exists(
+        &mut self,
+        pairs: &[(Nid, Nid)],
+        at: usize,
+        body: Nid,
+        work: Vec<Pend>,
+        env: &Env,
+    ) -> Res<()> {
+        if at == pairs.len() {
+            let mut next = work;
+            next.push(Pend {
+                node: body,
+                env: env.clone(),
+            });
+            return self.run(next);
+        }
+        let (sym, range) = pairs[at];
+        let bound = self.bound_of(range, env)?;
+        let saved = self.assigned;
+        self.looped(&bound, sym, env, |cx, inner| {
+            cx.assigned = saved;
+            cx.exists(pairs, at + 1, body, work.clone(), inner)
+        })?;
+        self.assigned = saved;
+        Ok(())
+    }
+}

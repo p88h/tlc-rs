@@ -1,0 +1,162 @@
+use tla_flat::{Engine, Reference};
+use tla_layout::StateLayout;
+use tla_value::Value;
+
+use crate::opcode::eval_control;
+use crate::state::State;
+use crate::tool::ToolInner;
+
+#[derive(Debug, Clone, Default)]
+pub struct FlatReport {
+    pub compiled: bool,
+    pub refusals: Vec<String>,
+    pub compared: usize,
+    pub successors: usize,
+    pub diffs: Vec<String>,
+    pub holds: usize,
+}
+
+pub(super) struct FlatCheck {
+    enabled: bool,
+    engine: Option<Reference>,
+    expected: Vec<Vec<u64>>,
+    valid: bool,
+    live: bool,
+    report: FlatReport,
+}
+
+impl FlatCheck {
+    pub fn new(enabled: bool) -> FlatCheck {
+        FlatCheck {
+            enabled,
+            engine: None,
+            expected: Vec::new(),
+            valid: true,
+            live: false,
+            report: FlatReport::default(),
+        }
+    }
+
+    pub fn active(&self) -> bool {
+        self.engine.is_some()
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.enabled && self.engine.is_none() && self.report.refusals.is_empty()
+    }
+
+    pub fn arm(&mut self, tool: &ToolInner, layout: &StateLayout) {
+        if !self.enabled || self.engine.is_some() {
+            return;
+        }
+        match tool.compile_flat(layout) {
+            Ok(compiled) => {
+                self.report.compiled = true;
+                self.engine = Some(Reference::new(compiled));
+            }
+            Err(refusals) => {
+                self.report.refusals = refusals.iter().map(ToString::to_string).collect();
+            }
+        }
+    }
+
+    pub fn begin(&mut self) {
+        self.expected.clear();
+        self.live = self.engine.is_some();
+        self.valid = true;
+    }
+
+    pub fn record(&mut self, layout: &StateLayout, values: &[Value]) {
+        if !self.live {
+            return;
+        }
+        let mut slots = vec![0u64; layout.slots()];
+        match layout.encode(values, &mut slots) {
+            Ok(()) => self.expected.push(slots),
+            Err(_) => self.valid = false,
+        }
+    }
+
+    pub fn check_invariants(
+        &mut self,
+        tool: &ToolInner,
+        layout: &StateLayout,
+        state: &State,
+        current: &[Value],
+    ) {
+        let Some(engine) = self.engine.as_mut() else {
+            return;
+        };
+        let mut from = vec![0u64; layout.slots()];
+        if layout.encode(current, &mut from).is_err() {
+            return;
+        }
+        let invariants = crate::lock::lock(&tool.spec).invariants.clone();
+        for (index, (action, name)) in invariants.iter().enumerate() {
+            let expected = tool
+                .eval(action.pred, &action.con, state, None, eval_control::CLEAR)
+                .ok();
+            let found = engine.holds(index, &from);
+            match (expected, found) {
+                (Some(Value::Bool(want)), Ok(got)) if want == got => self.report.holds += 1,
+                (want, got) => note(
+                    &mut self.report,
+                    format!("invariant {name}: interpreter {want:?} flat {got:?}"),
+                ),
+            }
+        }
+    }
+
+    pub fn compare(&mut self, layout: &StateLayout, current: &[Value]) {
+        let Some(engine) = self.engine.as_mut() else {
+            return;
+        };
+        if !self.valid || !self.live {
+            return;
+        }
+        let mut from = vec![0u64; layout.slots()];
+        if layout.encode(current, &mut from).is_err() {
+            return;
+        }
+        let mut out = Vec::new();
+        let width = layout.slots();
+        self.report.compared += 1;
+        match engine.successors(&from, &mut out) {
+            Err(trap) => note(&mut self.report, format!("trap: {trap}")),
+            Ok(count) => {
+                self.report.successors += count;
+                let got: Vec<&[u64]> = out.chunks(width).collect();
+                let same = got.len() == self.expected.len()
+                    && got
+                        .iter()
+                        .zip(&self.expected)
+                        .all(|(a, b)| *a == b.as_slice());
+                if !same {
+                    let at = got
+                        .iter()
+                        .zip(&self.expected)
+                        .position(|(a, b)| *a != b.as_slice());
+                    note(
+                        &mut self.report,
+                        format!(
+                            "successors differ: flat {} interpreter {} first difference at {:?}",
+                            got.len(),
+                            self.expected.len(),
+                            at
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn finish(self) -> Option<FlatReport> {
+        self.enabled.then_some(self.report)
+    }
+}
+
+fn note(report: &mut FlatReport, message: String) {
+    if report.diffs.len() < 5 {
+        report.diffs.push(message);
+    }
+}

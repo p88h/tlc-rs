@@ -62,7 +62,7 @@ pub(crate) enum Shape {
     },
 }
 
-pub(crate) fn enumerate(value: &Value) -> Result<Vec<Value>, LayoutError> {
+pub fn enumerate(value: &Value) -> Result<Vec<Value>, LayoutError> {
     match value {
         Value::Set(set) => Ok(set.normalized_elems()?.to_vec()),
         Value::Interval(interval) => Ok(interval.as_values()?),

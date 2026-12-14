@@ -14,7 +14,7 @@ mod tests;
 mod tests_observe;
 
 pub use error::LayoutError;
-pub use observe::StateShape;
+pub use observe::{enumerate, StateShape};
 pub use state::{StateLayout, VarLayout};
 pub use types::{Domain, Field, FiniteType, Kind, MAX_SLOTS, MAX_SUBSET_BITS, MAX_UNION_VARIANTS};
 pub use universe::Universe;

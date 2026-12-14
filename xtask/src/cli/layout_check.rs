@@ -18,7 +18,7 @@ pub(super) const LAYOUT_CHECK_FLAGS: &[&str] = &[
     "learn",
     "timeout-secs",
 ];
-pub(super) const LAYOUT_PROBE_FLAGS: &[&str] = &["tla", "cfg", "max-states", "learn"];
+pub(super) const LAYOUT_PROBE_FLAGS: &[&str] = &["tla", "cfg", "max-states", "learn", "flat"];
 
 const DEFAULT_LIST: &str = "golden/check-corpus.tsv";
 
@@ -28,6 +28,7 @@ pub(super) fn layout_probe_command(options: &Options) -> Result<()> {
         cfg: PathBuf::from(options.required("cfg")?),
         max_states: options.number::<usize>("max-states")?.unwrap_or(2000),
         learn: options.number::<usize>("learn")?.unwrap_or(0),
+        flat: options.get("flat") == Some("1"),
     };
     let line = match layout_probe(request) {
         LayoutProbe::Refused(refusals) => {
@@ -43,9 +44,21 @@ pub(super) fn layout_probe_command(options: &Options) -> Result<()> {
             outside,
             mismatches,
             learned,
+            flat,
         } => {
+            let flat = flat.map_or_else(String::new, |report| {
+                format!(
+                    "\tflat\t{}\t{}\t{}\t{}\t{}\t{}",
+                    u8::from(report.compiled),
+                    report.compared,
+                    report.successors,
+                    report.holds,
+                    report.refusals.join(" | "),
+                    report.diffs.join(" | ")
+                )
+            });
             format!(
-                "checked\t{states}\t{slots}\t{outside}\t{}\t{}",
+                "checked\t{states}\t{slots}\t{outside}\t{}\t{}{flat}",
                 u8::from(learned),
                 mismatches.join(" | ")
             )
@@ -56,7 +69,7 @@ pub(super) fn layout_probe_command(options: &Options) -> Result<()> {
     Ok(())
 }
 
-enum Verdict {
+pub(super) enum Verdict {
     Refused(String),
     Checked {
         states: usize,
@@ -196,6 +209,20 @@ fn run_probe(
     limits: (usize, usize),
     timeout: Duration,
 ) -> Verdict {
+    match probe_line(exe, tla, cfg, limits, false, timeout) {
+        Ok(line) => parse(&line),
+        Err(verdict) => verdict,
+    }
+}
+
+pub(super) fn probe_line(
+    exe: &Path,
+    tla: &Path,
+    cfg: &Path,
+    limits: (usize, usize),
+    flat: bool,
+    timeout: Duration,
+) -> std::result::Result<String, Verdict> {
     let child = Command::new(exe)
         .arg("layout-probe")
         .arg("--tla")
@@ -206,11 +233,13 @@ fn run_probe(
         .arg(limits.0.to_string())
         .arg("--learn")
         .arg(limits.1.to_string())
+        .arg("--flat")
+        .arg(if flat { "1" } else { "0" })
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn();
     let Ok(mut child) = child else {
-        return Verdict::Skipped("cannot start the probe".to_string());
+        return Err(Verdict::Skipped("cannot start the probe".to_string()));
     };
     let started = Instant::now();
     loop {
@@ -219,21 +248,21 @@ fn run_probe(
             Ok(None) if started.elapsed() > timeout => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Verdict::TimedOut;
+                return Err(Verdict::TimedOut);
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(_) => return Verdict::Skipped("probe wait failed".to_string()),
+            Err(_) => return Err(Verdict::Skipped("probe wait failed".to_string())),
         }
     }
     let mut output = String::new();
     if let Some(mut pipe) = child.stdout.take() {
         let _ = std::io::Read::read_to_string(&mut pipe, &mut output);
     }
-    parse(output.lines().last().unwrap_or(""))
+    Ok(output.lines().last().unwrap_or("").to_string())
 }
 
 fn parse(line: &str) -> Verdict {
-    let mut parts = line.splitn(6, '\t');
+    let mut parts = line.splitn(7, '\t');
     match parts.next() {
         Some("refused") => Verdict::Refused(parts.next().unwrap_or("").to_string()),
         Some("checked") => {

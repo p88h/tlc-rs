@@ -1,0 +1,142 @@
+use tla_flat::Op;
+use tla_layout::{Domain, FiniteType, Kind, Universe};
+use tla_sema::graph::{Data, Nid};
+
+use super::convert::domain_matches;
+use super::cx::{Cx, Index, Resolved, AT};
+use super::value::{Env, Place, Res, Sv};
+use crate::opcode::*;
+
+fn same_place(a: &Place, b: &Place) -> bool {
+    a.region == b.region && a.base == b.base && a.offset == b.offset
+}
+
+impl Cx<'_> {
+    pub fn write_into(&mut self, node: Nid, env: &Env, dst: &Place) -> Res<()> {
+        self.deeper()?;
+        let out = self.write_node(node, env, dst);
+        self.shallower();
+        out
+    }
+
+    fn write_node(&mut self, node: Nid, env: &Env, dst: &Place) -> Res<()> {
+        if let Some(value) = self.fold(node, env) {
+            return self.store_sv(dst, &Sv::Const(value));
+        }
+        let tool = self.tool;
+        match &tool.sema.node(node).data {
+            Data::Label(label) => self.write_into(label.body, env, dst),
+            Data::LetIn(let_in) => {
+                let inner = self.bind_lets(&let_in.op_defs, env)?;
+                self.write_into(let_in.body, &inner, dst)
+            }
+            Data::OpAppl(appl) => {
+                let args = &appl.operands;
+                match tool.op_code_of(appl.operator) {
+                    OPCODE_ITE if args.len() == 3 => {
+                        let cond = self.boolean(args[0], env)?;
+                        let (then_ops, ()) =
+                            self.capture_into(|cx| cx.write_into(args[1], env, dst))?;
+                        let (else_ops, ()) =
+                            self.capture_into(|cx| cx.write_into(args[2], env, dst))?;
+                        self.push_if(cond, then_ops, else_ops);
+                        Ok(())
+                    }
+                    OPCODE_EXC if args.len() >= 2 => self.except_into(args, env, dst),
+                    OPCODE_FC => self.fcn_into(node, env, dst),
+                    0 if args.is_empty() => match self.resolve(appl.operator, env, false)? {
+                        Resolved::Value(sv) => self.store_sv(dst, &sv),
+                        Resolved::Body(body) => self.write_into(body, &Env::default(), dst),
+                    },
+                    0 => {
+                        let (body, callee) = self.user_op_body(appl.operator, args, env)?;
+                        self.write_into(body, &callee, dst)
+                    }
+                    _ => {
+                        let sv = self.val(node, env, Some(&dst.ty))?;
+                        self.store_sv(dst, &sv)
+                    }
+                }
+            }
+            _ => {
+                let sv = self.val(node, env, Some(&dst.ty))?;
+                self.store_sv(dst, &sv)
+            }
+        }
+    }
+
+    pub fn except_into(&mut self, args: &[Nid], env: &Env, dst: &Place) -> Res<()> {
+        let base = self.val(args[0], env, Some(&dst.ty))?;
+        match &base {
+            Sv::Place(place) if same_place(place, dst) => {}
+            other => self.store_sv(dst, other)?,
+        }
+        for &pair in &args[1..] {
+            let operands = self.tool.sema.op_appl(pair).operands.clone();
+            let selectors = self.tool.sema.op_appl(operands[0]).operands.clone();
+            let mut place = dst.clone();
+            for &selector in &selectors {
+                let key = self.val(selector, env, None)?;
+                match self.apply(&Sv::Place(place), &key)? {
+                    Sv::Place(next) => place = next,
+                    _ => return Err("an EXCEPT selector that leaves the stored value".to_string()),
+                }
+            }
+            let inner = env.bind(AT, Sv::Place(place.clone()));
+            self.write_into(operands[1], &inner, &place)?;
+        }
+        Ok(())
+    }
+
+    fn fcn_into(&mut self, node: Nid, env: &Env, dst: &Place) -> Res<()> {
+        let (pairs, body) = self.bound_pairs(node)?;
+        if pairs.len() != 1 {
+            return Err("a function constructor over several bound symbols".to_string());
+        }
+        let Kind::Fcn { domain, range } = dst.ty.kind() else {
+            return Err(
+                "a function constructor stored into a value that is not a function".to_string(),
+            );
+        };
+        let (sym, set_node) = pairs[0];
+        let set = self
+            .fold(set_node, env)
+            .ok_or_else(|| "a function constructor over a set that is not constant".to_string())?;
+        if !domain_matches(domain, &set) {
+            return Err("a function constructor whose domain differs from the layout".to_string());
+        }
+        let count = domain.len();
+        if count == 0 {
+            return Ok(());
+        }
+        let var = self.b.reg();
+        let lo = self.b.konst(0);
+        let hi = self.b.konst(count as i64 - 1);
+        let stride = range.slots();
+        let (ops, ()) = self.capture_into(|cx| {
+            let key = match domain {
+                Domain::Keys(universe) => {
+                    let ty = FiniteType::enumeration(
+                        Universe::new(universe.elems().to_vec()).map_err(|e| e.to_string())?,
+                    );
+                    Sv::Reg(var, ty)
+                }
+                Domain::Interval { low, high } => {
+                    let shift = cx.b.konst(i64::from(*low));
+                    let value = cx.b.bin(tla_flat::BinOp::AddW, var, shift);
+                    Sv::Reg(value, FiniteType::int(*low, *high))
+                }
+            };
+            let inner = env.bind(sym, key);
+            let elem = cx.place_at(dst, Index::Dynamic(var), stride, (**range).clone());
+            cx.write_into(body, &inner, &elem)
+        })?;
+        self.b.push(Op::ForRange {
+            var,
+            low: lo,
+            high: hi,
+            body: ops,
+        });
+        Ok(())
+    }
+}

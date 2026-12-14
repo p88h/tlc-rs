@@ -193,6 +193,81 @@ impl FiniteType {
             _ => None,
         }
     }
+
+    pub fn same_as(&self, other: &FiniteType) -> bool {
+        if self.slots != other.slots {
+            return false;
+        }
+        match (&self.kind, &other.kind) {
+            (Kind::Bool, Kind::Bool) => true,
+            (Kind::Int { low: a, high: b }, Kind::Int { low: c, high: d }) => a == c && b == d,
+            (Kind::Enum(a), Kind::Enum(b)) => {
+                Arc::ptr_eq(a, b)
+                    || (a.len() == b.len()
+                        && a.elems()
+                            .iter()
+                            .enumerate()
+                            .all(|(i, v)| b.index_of(v) == Some(i)))
+            }
+            (
+                Kind::Fcn {
+                    domain: da,
+                    range: ra,
+                },
+                Kind::Fcn {
+                    domain: db,
+                    range: rb,
+                },
+            ) => same_domain(da, db) && ra.same_as(rb),
+            (Kind::Record(a), Kind::Record(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(b)
+                        .all(|(x, y)| x.name == y.name && x.ty.same_as(&y.ty))
+            }
+            (Kind::Tuple(a), Kind::Tuple(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_as(y))
+            }
+            (
+                Kind::Subset {
+                    elem: ea,
+                    members: ma,
+                },
+                Kind::Subset {
+                    elem: eb,
+                    members: mb,
+                },
+            ) => {
+                ea.same_as(eb)
+                    && ma.len() == mb.len()
+                    && ma
+                        .iter()
+                        .zip(mb.iter())
+                        .all(|(x, y)| x.equals(y).unwrap_or(false))
+            }
+            (Kind::Union(a), Kind::Union(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_as(y))
+            }
+            _ => false,
+        }
+    }
+}
+
+fn same_domain(a: &Domain, b: &Domain) -> bool {
+    match (a, b) {
+        (Domain::Interval { low: a, high: b }, Domain::Interval { low: c, high: d }) => {
+            a == c && b == d
+        }
+        (Domain::Keys(a), Domain::Keys(b)) => {
+            Arc::ptr_eq(a, b)
+                || (a.len() == b.len()
+                    && a.elems()
+                        .iter()
+                        .enumerate()
+                        .all(|(i, v)| b.index_of(v) == Some(i)))
+        }
+        _ => false,
+    }
 }
 
 pub(crate) fn member_index(members: &[Value], value: &Value) -> Result<Option<usize>, LayoutError> {

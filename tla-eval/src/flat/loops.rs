@@ -1,0 +1,177 @@
+use tla_flat::{Op, Reg};
+use tla_layout::{enumerate, FiniteType, Universe};
+use tla_sema::graph::Nid;
+use tla_value::Value;
+
+use super::convert::{bit_to_elem, Conv};
+use super::cx::Cx;
+use super::value::{Env, Res, Sv};
+
+pub(super) enum Bound {
+    Empty,
+    Range { low: i32, high: i32 },
+    Values { ty: FiniteType, count: usize },
+    Bits { mask: Reg, ty: FiniteType },
+}
+
+impl Cx<'_> {
+    pub fn bound_of(&mut self, range: Nid, env: &Env) -> Res<Bound> {
+        if let Some(set) = self.fold(range, env) {
+            if let Value::Interval(interval) = &set {
+                return Ok(if interval.low > interval.high {
+                    Bound::Empty
+                } else {
+                    Bound::Range {
+                        low: interval.low,
+                        high: interval.high,
+                    }
+                });
+            }
+            let elems = enumerate(&set).map_err(|e| e.to_string())?;
+            if elems.is_empty() {
+                return Ok(Bound::Empty);
+            }
+            let count = elems.len();
+            let universe = Universe::new(elems).map_err(|e| e.to_string())?;
+            return Ok(Bound::Values {
+                ty: FiniteType::enumeration(universe),
+                count,
+            });
+        }
+        let sv = self.val(range, env, None)?;
+        let (mask, ty) = self.reg_of(&sv)?;
+        Self::subset_members(&ty)?;
+        Ok(Bound::Bits { mask, ty })
+    }
+
+    pub fn looped(
+        &mut self,
+        bound: &Bound,
+        sym: Nid,
+        env: &Env,
+        body: impl FnOnce(&mut Self, &Env) -> Res<()>,
+    ) -> Res<()> {
+        match bound {
+            Bound::Empty => Ok(()),
+            Bound::Range { low, high } => {
+                let var = self.b.reg();
+                let (lo, hi) = (
+                    self.b.konst(i64::from(*low)),
+                    self.b.konst(i64::from(*high)),
+                );
+                let inner = env.bind(sym, Sv::Reg(var, FiniteType::int(*low, *high)));
+                let (ops, ()) = self.capture_into(|cx| body(cx, &inner))?;
+                self.b.push(Op::ForRange {
+                    var,
+                    low: lo,
+                    high: hi,
+                    body: ops,
+                });
+                Ok(())
+            }
+            Bound::Values { ty, count } => {
+                let var = self.b.reg();
+                let (lo, hi) = (self.b.konst(0), self.b.konst(*count as i64 - 1));
+                let inner = env.bind(sym, Sv::Reg(var, ty.clone()));
+                let (ops, ()) = self.capture_into(|cx| body(cx, &inner))?;
+                self.b.push(Op::ForRange {
+                    var,
+                    low: lo,
+                    high: hi,
+                    body: ops,
+                });
+                Ok(())
+            }
+            Bound::Bits { mask, ty } => {
+                let (elem, members) = Self::subset_members(ty)?;
+                let conv = bit_to_elem(&elem, &members)
+                    .ok_or_else(|| "a set whose elements have no register form".to_string())?;
+                let var = self.b.reg();
+                let (ops, ()) = self.capture_into(|cx| {
+                    let value = match conv {
+                        Conv::Id => var,
+                        other => cx.convert(var, other),
+                    };
+                    let inner = env.bind(sym, Sv::Reg(value, elem.clone()));
+                    body(cx, &inner)
+                })?;
+                self.b.push(Op::ForBits {
+                    var,
+                    mask: *mask,
+                    body: ops,
+                });
+                Ok(())
+            }
+        }
+    }
+
+    pub fn bound_pairs(&self, node: Nid) -> Res<(Vec<(Nid, Nid)>, Nid)> {
+        let appl = self.tool.sema.op_appl(node);
+        let symbols = appl
+            .bounded_bound_symbols
+            .as_ref()
+            .ok_or_else(|| "an unbounded quantifier".to_string())?;
+        let tuple_ors = appl
+            .tuple_ors
+            .as_ref()
+            .ok_or_else(|| "an unbounded quantifier".to_string())?;
+        if symbols.len() != appl.ranges.len()
+            || tuple_ors.len() != appl.ranges.len()
+            || tuple_ors.iter().any(|&tuple| tuple)
+        {
+            return Err("a quantifier over tuples of bound symbols".to_string());
+        }
+        let mut pairs = Vec::new();
+        for (group, &range) in symbols.iter().zip(&appl.ranges) {
+            for &sym in group {
+                pairs.push((sym, range));
+            }
+        }
+        Ok((pairs, appl.operands[0]))
+    }
+
+    pub fn quantified(&mut self, forall: bool, node: Nid, env: &Env) -> Res<Reg> {
+        let (pairs, body) = self.bound_pairs(node)?;
+        let out = self.b.reg();
+        self.b.push(Op::Const {
+            dst: out,
+            value: i64::from(forall),
+        });
+        self.quant_level(forall, &pairs, 0, body, env, out)?;
+        Ok(out)
+    }
+
+    fn quant_level(
+        &mut self,
+        forall: bool,
+        pairs: &[(Nid, Nid)],
+        at: usize,
+        body: Nid,
+        env: &Env,
+        out: Reg,
+    ) -> Res<()> {
+        if at == pairs.len() {
+            let result = self.boolean(body, env)?;
+            let decided = if forall { self.not(result) } else { result };
+            let (ops, ()) = self.capture_into(|cx| {
+                let verdict = cx.b.konst(i64::from(!forall));
+                cx.b.assign(out, verdict);
+                let always = cx.b.konst(1);
+                cx.b.push(Op::Break { cond: always });
+                Ok(())
+            })?;
+            self.push_if(decided, ops, Vec::new());
+            return Ok(());
+        }
+        let (sym, range) = pairs[at];
+        let bound = self.bound_of(range, env)?;
+        self.looped(&bound, sym, env, |cx, inner| {
+            cx.quant_level(forall, pairs, at + 1, body, inner, out)?;
+            if at + 1 < pairs.len() {
+                let decided = if forall { cx.not(out) } else { out };
+                cx.b.push(Op::Break { cond: decided });
+            }
+            Ok(())
+        })
+    }
+}

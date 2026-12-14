@@ -11,6 +11,7 @@ pub mod context;
 pub mod coverage;
 pub mod dump;
 pub mod fast_map;
+pub mod flat;
 pub mod lock;
 pub mod modules;
 pub mod obj;

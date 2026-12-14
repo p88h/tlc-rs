@@ -62,6 +62,7 @@ use tla_value::error::VResult;
 use tla_value::spin::Spin;
 use tla_value::{Fp64, MVPerm};
 
+pub(crate) use const_fold::collect_substituted_ops;
 pub use contexts::{ContextEnumerator, QuantVar};
 pub use type_infer::{InferredLayout, Refusal};
 

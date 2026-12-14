@@ -7,6 +7,7 @@ use tla_layout::{LayoutError, StateLayout, StateShape};
 use tla_value::error::{catch_throwable, ErrorClass, Thrown};
 use tla_value::{Fp64, VResult, Value, ValueError};
 
+use super::flat_check::{FlatCheck, FlatReport};
 use super::{construct_catching, STACK_BYTES};
 use crate::action::Action;
 use crate::spec::SpecSource;
@@ -20,6 +21,7 @@ pub struct LayoutProbeRequest {
     pub cfg: PathBuf,
     pub max_states: usize,
     pub learn: usize,
+    pub flat: bool,
 }
 
 #[derive(Debug)]
@@ -31,6 +33,7 @@ pub enum LayoutProbe {
         outside: usize,
         mismatches: Vec<String>,
         learned: bool,
+        flat: Option<FlatReport>,
     },
     Skipped(String),
 }
@@ -87,7 +90,7 @@ fn probe(request: &LayoutProbeRequest) -> LayoutProbe {
         Err(described) => return LayoutProbe::Skipped(format!("construct: {described}")),
     };
     let caught = catch_unwind(AssertUnwindSafe(|| {
-        walk(&tool, request.max_states, request.learn)
+        walk(&tool, request.max_states, request.learn, request.flat)
     }));
     match caught {
         Ok(result) => result,
@@ -98,7 +101,7 @@ fn probe(request: &LayoutProbeRequest) -> LayoutProbe {
     }
 }
 
-fn walk(tool: &Tool, max_states: usize, learn: usize) -> LayoutProbe {
+fn walk(tool: &Tool, max_states: usize, learn: usize, flat: bool) -> LayoutProbe {
     let inferred = tool.infer_layout();
     let (layout, shape) = match inferred.layout {
         Some(layout) => (Some(layout), None),
@@ -120,7 +123,12 @@ fn walk(tool: &Tool, max_states: usize, learn: usize) -> LayoutProbe {
         outside: 0,
         mismatches: Vec::new(),
         buffer: Vec::new(),
+        flat: FlatCheck::new(flat),
+        early: Vec::new(),
     };
+    if let Some(layout) = state.layout.as_ref() {
+        state.flat.arm(tool, layout);
+    }
     let init = catch_throwable(|| tool.get_init_states(&mut state));
     if let Err(thrown) = init {
         if let Some(reason) = failure("init", &thrown) {
@@ -128,17 +136,29 @@ fn walk(tool: &Tool, max_states: usize, learn: usize) -> LayoutProbe {
         }
     }
     while let Some(current) = state.queue.pop_front() {
-        let from = State::Mut(current);
+        let from = State::Mut(Arc::clone(&current));
+        if state.flat.waiting() {
+            state.early.push(Arc::clone(&current));
+        }
+        state.flat.begin();
         if let Err(thrown) = catch_throwable(|| tool.get_next_states(&mut state, &from)) {
             if let Some(reason) = failure("next", &thrown) {
                 return LayoutProbe::Skipped(reason);
             }
             break;
         }
+        if state.flat.active() {
+            if let Some(layout) = state.layout.as_ref() {
+                let values = values_of(&current);
+                state.flat.compare(layout, &values);
+                state.flat.check_invariants(tool, layout, &from, &values);
+            }
+        }
     }
     if state.layout.is_none() && state.conflict.is_none() {
         state.finish_learning();
     }
+    state.replay_early();
     if let Some(reason) = state.conflict.take() {
         return LayoutProbe::Refused(vec![Refusal {
             variable: "<learned>".to_string(),
@@ -152,6 +172,7 @@ fn walk(tool: &Tool, max_states: usize, learn: usize) -> LayoutProbe {
             outside: state.outside,
             mismatches: state.mismatches,
             learned,
+            flat: state.flat.finish(),
         },
         None => LayoutProbe::Skipped("no state was reached".to_string()),
     }
@@ -182,6 +203,16 @@ struct Probe<'a> {
     outside: usize,
     mismatches: Vec<String>,
     buffer: Vec<u64>,
+    flat: FlatCheck,
+    early: Vec<Arc<StateMut>>,
+}
+
+fn values_of(state: &Arc<StateMut>) -> Vec<Value> {
+    state
+        .values()
+        .into_iter()
+        .map(|v| v.unwrap_or(Value::Null))
+        .collect()
 }
 
 impl Probe<'_> {
@@ -224,12 +255,38 @@ impl Probe<'_> {
         Ok(())
     }
 
+    fn replay_early(&mut self) {
+        let early = std::mem::take(&mut self.early);
+        let Some(layout) = self.layout.as_ref() else {
+            return;
+        };
+        if !self.flat.active() {
+            return;
+        }
+        for current in early {
+            let from = State::Mut(Arc::clone(&current));
+            self.flat.begin();
+            let mut sink = Replay {
+                flat: &mut self.flat,
+                layout,
+            };
+            if catch_throwable(|| self.tool.get_next_states(&mut sink, &from)).is_err() {
+                continue;
+            }
+            let values = values_of(&current);
+            self.flat.compare(layout, &values);
+            self.flat
+                .check_invariants(self.tool, layout, &from, &values);
+        }
+    }
+
     fn finish_learning(&mut self) {
         let Some(shape) = self.shape.take() else {
             return;
         };
         match shape.into_layout() {
             Ok(layout) => {
+                self.flat.arm(self.tool, &layout);
                 self.layout = Some(layout);
                 for (values, fp) in std::mem::take(&mut self.sample) {
                     self.check(&values, fp);
@@ -296,6 +353,23 @@ impl Probe<'_> {
     }
 }
 
+struct Replay<'a> {
+    flat: &'a mut FlatCheck,
+    layout: &'a StateLayout,
+}
+
+impl NextStateFunctor for Replay<'_> {
+    fn add_next(
+        &mut self,
+        _current: &State,
+        _action: &Action,
+        successor: Arc<StateMut>,
+    ) -> VResult<()> {
+        self.flat.record(self.layout, &values_of(&successor));
+        Ok(())
+    }
+}
+
 impl StateFunctor for Probe<'_> {
     fn add_state(&mut self, state: Arc<StateMut>) -> VResult<()> {
         let current = State::Mut(Arc::clone(&state));
@@ -316,6 +390,11 @@ impl NextStateFunctor for Probe<'_> {
         _action: &Action,
         successor: Arc<StateMut>,
     ) -> VResult<()> {
+        if self.flat.active() {
+            if let Some(layout) = self.layout.as_ref() {
+                self.flat.record(layout, &values_of(&successor));
+            }
+        }
         let succ = State::Mut(Arc::clone(&successor));
         if !self.tool.is_good_state(&succ)
             || !self.tool.is_in_model(&succ)?

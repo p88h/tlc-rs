@@ -1,0 +1,164 @@
+use std::sync::Arc;
+
+use tla_layout::{enumerate, Domain, FiniteType, Kind, LayoutError};
+use tla_value::Value;
+
+use super::value::Res;
+
+pub(super) enum Conv {
+    Id,
+    Table(Vec<u64>),
+    Range(i32, i32),
+}
+
+pub(super) fn members_equal(a: &[Value], b: &[Value]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.equals(y).unwrap_or(false))
+}
+
+pub(super) fn plan(from: &FiniteType, to: &FiniteType) -> Option<Conv> {
+    if from.same_as(to) {
+        return Some(Conv::Id);
+    }
+    match (from.kind(), to.kind()) {
+        (Kind::Enum(a), Kind::Enum(b)) => {
+            let table: Option<Vec<u64>> = a
+                .elems()
+                .iter()
+                .map(|value| b.index_of(value).map(|at| at as u64))
+                .collect();
+            let table = table?;
+            if table.iter().enumerate().all(|(i, at)| *at == i as u64) {
+                Some(Conv::Id)
+            } else {
+                Some(Conv::Table(table))
+            }
+        }
+        (Kind::Int { low: a, high: b }, Kind::Int { low: c, high: d }) => {
+            if c <= a && b <= d {
+                Some(Conv::Id)
+            } else {
+                Some(Conv::Range(*c, *d))
+            }
+        }
+        (Kind::Subset { members: a, .. }, Kind::Subset { members: b, .. }) => {
+            members_equal(a, b).then_some(Conv::Id)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn encode_one(ty: &FiniteType, value: &Value) -> Res<Option<u64>> {
+    if ty.slots() != 1 {
+        return Err(format!("a constant cannot fill {} slots here", ty.slots()));
+    }
+    let mut out = [0u64; 1];
+    match ty.encode(value, &mut out) {
+        Ok(()) => Ok(Some(out[0])),
+        Err(LayoutError::Outside(_)) => Ok(None),
+        Err(other) => Err(other.to_string()),
+    }
+}
+
+pub(super) fn encode_all(ty: &FiniteType, value: &Value) -> Res<Vec<u64>> {
+    let mut out = vec![0u64; ty.slots()];
+    ty.encode(value, &mut out)
+        .map_err(|error| error.to_string())?;
+    Ok(out)
+}
+
+pub(super) fn subset_parts(ty: &FiniteType) -> Option<(&FiniteType, &Arc<Vec<Value>>)> {
+    match ty.kind() {
+        Kind::Subset { elem, members } if ty.slots() == 1 => Some((elem, members)),
+        _ => None,
+    }
+}
+
+pub(super) fn const_mask(members: &[Value], value: &Value) -> Res<(u64, bool)> {
+    let elems = enumerate(value).map_err(|error| error.to_string())?;
+    let mut mask = 0u64;
+    let mut hits = 0usize;
+    for (bit, member) in members.iter().enumerate() {
+        let present = elems
+            .iter()
+            .any(|elem| elem.equals(member).unwrap_or(false));
+        if present {
+            mask |= 1u64 << bit;
+            hits += 1;
+        }
+    }
+    Ok((mask, hits == elems.len()))
+}
+
+fn position_of(members: &[Value], value: &Value) -> Option<usize> {
+    members
+        .iter()
+        .position(|member| member.equals(value).unwrap_or(false))
+}
+
+pub(super) fn elem_to_bit(elem: &FiniteType, members: &[Value]) -> Option<Conv> {
+    let Kind::Enum(universe) = elem.kind() else {
+        return None;
+    };
+    let table: Option<Vec<u64>> = universe
+        .elems()
+        .iter()
+        .map(|value| position_of(members, value).map(|at| at as u64))
+        .collect();
+    let table = table?;
+    if table.iter().enumerate().all(|(i, at)| *at == i as u64) {
+        Some(Conv::Id)
+    } else {
+        Some(Conv::Table(table))
+    }
+}
+
+pub(super) fn bit_to_elem(elem: &FiniteType, members: &[Value]) -> Option<Conv> {
+    match elem.kind() {
+        Kind::Enum(universe) => {
+            let table: Option<Vec<u64>> = members
+                .iter()
+                .map(|value| universe.index_of(value).map(|at| at as u64))
+                .collect();
+            let table = table?;
+            if table.iter().enumerate().all(|(i, at)| *at == i as u64) {
+                Some(Conv::Id)
+            } else {
+                Some(Conv::Table(table))
+            }
+        }
+        Kind::Int { .. } => {
+            let table: Option<Vec<u64>> = members
+                .iter()
+                .map(|value| match value {
+                    Value::Int(number) => Some(i64::from(*number) as u64),
+                    _ => None,
+                })
+                .collect();
+            Some(Conv::Table(table?))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn domain_position(domain: &Domain, value: &Value) -> Option<usize> {
+    match domain {
+        Domain::Keys(universe) => universe.index_of(value),
+        Domain::Interval { low, high } => match value {
+            Value::Int(number) if number >= low && number <= high => {
+                Some((i64::from(*number) - i64::from(*low)) as usize)
+            }
+            _ => None,
+        },
+    }
+}
+
+pub(super) fn domain_matches(domain: &Domain, set: &Value) -> bool {
+    let Ok(elems) = enumerate(set) else {
+        return false;
+    };
+    elems.len() == domain.len()
+        && elems
+            .iter()
+            .enumerate()
+            .all(|(at, value)| domain_position(domain, value) == Some(at))
+}
