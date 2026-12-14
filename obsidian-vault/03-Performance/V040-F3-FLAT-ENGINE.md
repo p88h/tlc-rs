@@ -60,6 +60,8 @@ The differential mode runs two engines on every state and compares successors in
 
 ## 6. Milestones
 
+The construct map is in `V040-F3-ONTOLOGY.md`.
+
 | Id | Content | State |
 | :--- | :--- | :--- |
 | `M1` | `tla-flat`: IR, validator, interpreter, port, `Const` region. | Done. 10 tests. |
