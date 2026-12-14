@@ -14,6 +14,10 @@ struct Run {
 }
 
 fn run(name: &str, kind: EngineKind) -> Run {
+    run_pool(name, kind, 1)
+}
+
+fn run_pool(name: &str, kind: EngineKind, pool: usize) -> Run {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let local = root.join("tests/fixtures");
     let dir = if local.join(format!("{name}.tla")).exists() {
@@ -32,6 +36,9 @@ fn run(name: &str, kind: EngineKind) -> Run {
                 kind,
                 factory: None,
             },
+            pool,
+            workers: pool,
+            pool_explicit: pool > 1,
             ..ProcessOptions::default()
         },
     });
@@ -162,5 +169,48 @@ fn the_auto_request_falls_back_and_names_the_reason() {
         assert_eq!(reference.lines, auto.lines, "{name}");
         assert_eq!(auto.flat_states, 0, "{name}");
         assert!(!auto.refusals.is_empty(), "{name}: no reason was reported");
+    }
+}
+
+fn totals(run: &Run) -> String {
+    run.lines
+        .iter()
+        .find(|line| line.contains("states generated, "))
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_parallel_search_runs_the_flat_engine_and_keeps_the_totals() {
+    for name in [
+        "Diamond",
+        "Cycle",
+        "SharedSuccessor",
+        "MultiInit",
+        "WitnessCount",
+        "StateConstraint",
+        "DivisionInNext",
+    ] {
+        for pool in [2, 4] {
+            let reference = run_pool(name, EngineKind::Interp, pool);
+            let flat = run_pool(name, EngineKind::Flat, pool);
+            assert_eq!(reference.outcome, flat.outcome, "{name} pool {pool}");
+            assert_eq!(totals(&reference), totals(&flat), "{name} pool {pool}");
+            assert!(flat.flat_states > 0, "{name} pool {pool}: no flat state");
+        }
+    }
+}
+
+#[test]
+fn the_parallel_search_finds_the_same_violation() {
+    for name in ["InvariantLater", "Deadlock"] {
+        let reference = run(name, EngineKind::Interp);
+        let flat = run_pool(name, EngineKind::Flat, 2);
+        assert_eq!(reference.outcome, flat.outcome, "{name}");
+        assert!(
+            flat.lines.iter().any(|line| line.contains("rror")),
+            "{name}: {:?}",
+            flat.lines
+        );
     }
 }

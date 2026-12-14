@@ -138,7 +138,7 @@ SPEC_DATA	<any untrusted Print/PrintT/Assert text emitted by the specification>
 | `--tlcrs-action-params` | `TLCRS_ACTION_PARAMS` | `on`, `off`, `1`, `0` | Show action parameter values in trace headers (`<Step(p1) line ...>`). Default output keeps byte parity. |
 | `--tlcrs-max-time` | `TLCRS_MAX_TIME` | `90`, `60s`, `10m`, `2h`, `1d` (`<= 365d`) | Stop search cleanly at wall-clock deadline with partial totals (`exit 4`). |
 | — | `TLCRS_EVAL_NOTICE` | `30` default, seconds, `0`, `off` | Print a `stderr` notice when one set filter, set map, or quantifier runs long. The notice shows place, progress, speed, and estimate. It does not stop the run. A limit stop adds `Stopped inside: ...`. |
-| — | `TLCRS_ENGINE` | `interp`, `auto`, `flat` (`interp` default; `auto` in `tlc-rs-jit`) | Pick the flat engine for one-worker searches. `auto` falls back to `interp` for symmetry, `VIEW`, action constraints, and liveness. One `tlc-rs engine:` line goes to `stderr`. Verdict, counts, and traces stay the same. |
+| — | `TLCRS_ENGINE` | `interp`, `auto`, `flat` (`interp` default; `auto` in `tlc-rs-jit`) | Pick the flat engine for breadth-first searches. `auto` falls back to `interp` for symmetry, `VIEW`, action constraints, and liveness. One `tlc-rs engine:` line goes to `stderr`. Verdict, counts, and traces stay the same. |
 | `--tlcrs-max-memory` | `TLCRS_MAX_MEMORY` | `512MiB`, `2GiB` (`1B..1TiB`) | Cap live allocated heap bytes in the slab allocator (`exit 4`). |
 | `--tlcrs-max-output` | `TLCRS_MAX_OUTPUT` | `10MiB` (`1B..1TiB`) | Cap combined `stdout` + `stderr` bytes (`exit 4`). |
 | `--tlcrs-max-disk` | `TLCRS_MAX_DISK` | `1GiB` or `1%..100%` | Cap run-history disk usage by bytes or free disk percentage (`exit 4`). |

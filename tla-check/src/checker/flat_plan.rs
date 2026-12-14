@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use tla_eval::state::StateMut;
-use tla_flat::{Engine, Reference};
+use tla_flat::{Compiled, Engine, Reference};
 use tla_layout::StateLayout;
 
 use super::Checker;
-use crate::engine::{self, EngineChoice, EngineKind, EngineReport};
+use crate::engine::{self, EngineChoice, EngineFactory, EngineKind, EngineReport};
 
 const LAYOUT_SAMPLE: usize = 4096;
 
@@ -19,6 +19,8 @@ pub(crate) struct FlatPlan {
     pub out: Vec<u64>,
     pub model: Vec<bool>,
     pub constraints: usize,
+    pub compiled: Compiled,
+    pub factory: Option<EngineFactory>,
     pub report: EngineReport,
 }
 
@@ -39,7 +41,6 @@ impl Checker {
         note(self.use_view, "-view");
         note(self.coverage, "-coverage");
         note(self.liveness.is_some(), "temporal properties");
-        note(self.parallelizable(), "the parallel search");
         found
     }
 
@@ -54,8 +55,8 @@ impl Checker {
             .compile_flat(&layout)
             .map_err(|refusals| refusals.iter().map(ToString::to_string).collect::<Vec<_>>())?;
         let engine = match choice.factory {
-            Some(factory) => factory(compiled).map_err(|reason| vec![reason])?,
-            None => Box::new(Reference::new(compiled)) as Box<dyn Engine>,
+            Some(factory) => factory(compiled.clone()).map_err(|reason| vec![reason])?,
+            None => Box::new(Reference::new(compiled.clone())) as Box<dyn Engine>,
         };
         let slots = layout.slots();
         let report = EngineReport {
@@ -73,6 +74,8 @@ impl Checker {
             out: Vec::new(),
             model: Vec::new(),
             constraints: self.tool.flat_constraint_count(),
+            compiled,
+            factory: choice.factory,
             report,
         })
     }
@@ -100,6 +103,9 @@ impl Checker {
     }
 
     pub(crate) fn adopt_flat_rows(&mut self) {
+        if self.parallelizable() {
+            return;
+        }
         if let Some(plan) = self.flat.as_ref() {
             self.queue.adopt_rows(plan.layout.slots());
         }

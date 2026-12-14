@@ -29,7 +29,7 @@ The flat path runs only when all conditions hold.
 
 | Condition | Reason |
 | :--- | :--- |
-| One worker | The parallel flat path is not built yet. |
+| Several workers | Each worker owns one engine. The queue keeps interpreter states and workers encode them. |
 | No symmetry, `VIEW`, action constraints, action properties | The engine has no slot form for them yet. |
 | No liveness, coverage, dump, checkpoint, recover, `dfid` | These need full states. |
 | Next compiles to the flat IR | Else the refusal names the construct. |
@@ -105,8 +105,23 @@ The state count `states generated` includes these repeats.
 3. A successor outside the model is not put in the fingerprint set and not queued. Invariants still run on it, as in TLC.
 4. Layout learning widens the shape with out-of-model successors. Without it, the boundary states trap on range checks.
 
-## 11. Open Work
+## 11. Parallel Search
 
-1. Parallel flat expansion.
+1. `Shared.flat` holds the layout, the compiled program and the engine factory. Each worker builds its own engine.
+2. `expand` calls `FlatWorker::prepare`. A `None` result sends that state to the interpreter successor loop.
+3. The worker encodes the entry, expands it, and decodes only the unseen in-model successors into queue entries.
+4. Invariant violations and traps run `Adapter::check_invariants` on the decoded successor. A disagreement panics.
+5. Counters go to the engine report when the workers end.
+
+| Elevator Medium | `interp` | `flat-jit` | Ratio |
+| :--- | :--- | :--- | :--- |
+| 4 workers | 66.6 s | 22.1 s | 0.33 |
+| 8 workers | 49.7 s | 21.7 s | 0.44 |
+
+Counts match: `120792180` generated, `17997111` distinct. The speedup stops growing after 4 workers.
+
+## 12. Open Work
+
+1. Slot queue for the parallel path. It removes the decode of each unseen successor and the encode of each entry.
 2. Slot form for symmetry, `VIEW`, action constraints and liveness.
 3. Remaining cost: fingerprint set `put` and `extend_bytes`.

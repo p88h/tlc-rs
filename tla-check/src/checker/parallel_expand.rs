@@ -9,6 +9,10 @@ use tla_value::error::{catch_throwable, Thrown, VResult, ValueError};
 
 use crate::store::OutDegree;
 
+mod flat;
+
+pub(super) use flat::{FlatCounters, FlatShared, FlatWorker};
+
 use super::fault::{self, Fault};
 use super::liveness::{EvalPlan, EvalScratch, PreparedLiveStep};
 use super::pool::Shared;
@@ -17,13 +21,19 @@ use super::Entry;
 
 pub(super) type LiveExpandCtx<'a> = (&'a EvalPlan, &'a mut EvalScratch, &'a mut usize);
 
+#[derive(Clone, Copy)]
+pub(super) struct Checks<'a> {
+    pub invariants: &'a [(Action, String)],
+    pub implied_actions: &'a [(Action, String)],
+}
+
 pub(super) fn expand(
     shared: &Shared,
     tool: &tla_eval::tool::Tool,
-    invariants: &[(Action, String)],
-    implied_actions: &[(Action, String)],
+    checks: Checks<'_>,
     entry: Entry,
     local: &mut OutDegree,
+    mut flat: Option<&mut FlatWorker>,
     live_ctx: Option<LiveExpandCtx<'_>>,
 ) -> (
     Vec<Entry>,
@@ -32,6 +42,10 @@ pub(super) fn expand(
     Option<Entry>,
     Option<PreparedLiveStep>,
 ) {
+    let Checks {
+        invariants,
+        implied_actions,
+    } = checks;
     tla_eval::modules::set_current_state(Some((
         Arc::as_ptr(&entry.state) as usize,
         entry.fingerprint,
@@ -55,7 +69,15 @@ pub(super) fn expand(
         collect_live,
         live_successors: Vec::new(),
     };
-    let outcome = catch_throwable(|| tool.get_next_states(&mut adapter, &state));
+    let flat_count = flat
+        .as_deref_mut()
+        .and_then(|worker| worker.prepare(&entry));
+    let outcome = match (flat, flat_count) {
+        (Some(worker), Some(count)) => {
+            catch_throwable(|| flat::successors(worker, &mut adapter, count))
+        }
+        _ => catch_throwable(|| tool.get_next_states(&mut adapter, &state)),
+    };
     let added = adapter.added;
     let unseen = adapter.unseen;
     let failed = adapter.failed;
@@ -197,6 +219,12 @@ impl NextStateFunctor for Adapter<'_> {
         self.added += 1;
         self.stage = EvalStage::Next;
         let res = self.process(current, action, successor);
+        self.settle(res)
+    }
+}
+
+impl Adapter<'_> {
+    fn settle(&mut self, res: VResult<()>) -> VResult<()> {
         self.stage = EvalStage::Next;
         match res {
             Ok(()) => Ok(()),
@@ -208,9 +236,7 @@ impl NextStateFunctor for Adapter<'_> {
             }
         }
     }
-}
 
-impl Adapter<'_> {
     fn process(
         &mut self,
         current: &State,

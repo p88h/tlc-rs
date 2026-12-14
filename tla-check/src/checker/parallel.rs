@@ -7,7 +7,7 @@ use crate::store::{AtomicFpShard, OutDegree, RamSlabBudget, SideTable, PARALLEL_
 
 use super::fault::{self, Fault};
 use super::liveness::{EvalPlan, EvalScratch, Liveness, PreparedLiveStep};
-use super::parallel_expand::expand;
+use super::parallel_expand::{expand, Checks, FlatCounters, FlatShared, FlatWorker};
 use super::pool::{
     flush_worker_lines, CachePadded, Shared, WorkerQueue, BATCH, MAX_USEFUL_THREADS,
     WORKER_STACK_BYTES,
@@ -39,6 +39,11 @@ impl Checker {
             q.enqueue(item.into_raw());
             wq.refresh_state(&q);
         }
+        let flat_counters = Arc::new(FlatCounters::default());
+        let flat_plan = self.flat.take();
+        let flat_shared = flat_plan
+            .as_ref()
+            .map(|plan| FlatShared::new(plan, Arc::clone(&flat_counters)));
         let live_plan = self.liveness.as_ref().map(Liveness::plan_unshared_copy);
         let liveness = self.liveness.take().map(Mutex::new);
         let shared = Arc::new(Shared {
@@ -75,6 +80,7 @@ impl Checker {
             fault: Mutex::new(None),
             stop: AtomicBool::new(false),
             warnings: self.warnings,
+            flat: flat_shared,
         });
         if std::env::var_os("TLARS_LOCK_STATS").is_some() {
             tla_value::spin::reset_contended();
@@ -133,6 +139,13 @@ impl Checker {
             );
         }
         let (fault, periodic_found) = Shared::adopt_into_checker(shared, self, threads);
+        if let Some(mut plan) = flat_plan {
+            plan.report.flat_states += flat_counters.flat.load(Ordering::Relaxed);
+            plan.report.interpreted_states += flat_counters.interpreted.load(Ordering::Relaxed);
+            plan.report.outside_layout += flat_counters.outside.load(Ordering::Relaxed);
+            plan.report.trapped += flat_counters.trapped.load(Ordering::Relaxed);
+            self.flat = Some(plan);
+        }
         self.publish();
         if let Some(fault) = fault {
             fault::replay(self, fault);
@@ -189,6 +202,10 @@ fn worker(
     let mut live_scratch = EvalScratch::default();
     let mut live_multiplier = 1usize;
     let mut local = OutDegree::new();
+    let mut flat = shared
+        .flat
+        .as_ref()
+        .map(|template| FlatWorker::new(template, invariants.len()));
     'search: loop {
         if shared.stop.load(Ordering::Acquire) {
             break;
@@ -216,10 +233,13 @@ fn worker(
             let (pending, added, drop_last_pending, aborted, live_step) = expand(
                 shared,
                 &tool,
-                &invariants,
-                &implied_actions,
+                Checks {
+                    invariants: &invariants,
+                    implied_actions: &implied_actions,
+                },
                 entry,
                 &mut local,
+                flat.as_mut(),
                 live_ctx,
             );
             done_since_commit += 1;
@@ -294,6 +314,9 @@ fn worker(
                 generated_since_commit = 0;
             }
         }
+    }
+    if let Some(worker) = flat.as_ref() {
+        worker.flush();
     }
     shared.finish_worker(&local, sender);
 }
