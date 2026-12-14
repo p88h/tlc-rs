@@ -36,10 +36,10 @@ Supported types:
 
 | Type | Slots |
 | :--- | :--- |
-| Boolean, integer range, string enum, model value enum | 1 |
+| Boolean, integer range, enum of integers, strings and model values | 1 |
 | Function over interval or scalar keys | keys times range |
 | Record, tuple | sum of fields |
-| Subset of a scalar universe | bitmask, 64 elements per slot |
+| Subset of any enumerated universe, scalar or composite | bitmask, 64 elements per slot |
 
 ## 4. Measurements
 
@@ -47,28 +47,28 @@ Probe: 3000 states per spec, `-fp 0` polynomial.
 
 | Corpus | Equal | Refused | Skipped | Divergent |
 | :--- | ---: | ---: | ---: | ---: |
-| Slow-17 | 4 | 13 | 0 | 0 |
+| Slow-17 | 9 | 8 | 0 | 0 |
 | tlaplus Examples (206 cfg) | 26 | 114 | 66 | 0 |
 
 1. Every encoded state round trips. `Fp64` is identical to the `Value` path.
-2. The unit corpus has `11` tests. The probe has `2` integration tests.
+2. The unit corpus has `12` tests. The probe has `2` integration tests.
 
 ## 5. Gate finding
 
-The four gate models are all refused.
+Three of the four gate models now infer. One is refused.
 
-| Model | Reason |
+| Model | State |
 | :--- | :--- |
-| `ElevatorSafetyMedium`, `ElevatorSafetyLarge` | `SUBSET` of records, and the union `Floor \cup Elevator` mixes integers and model values. |
-| `MCKVSSafetyMedium` | The invariant types `tx` with `\subseteq`, not `\in SUBSET`. |
-| `dijkstra-mutex` | No invariant gives a type. Types need Init and Next. |
+| `ElevatorSafetyMedium`, `ElevatorSafetyLarge` | Equal. 22 and 18 slots. |
+| `MCKVSSafetyMedium` | Equal. 14 slots. |
+| `dijkstra-mutex` | Refused. No invariant gives a type. Needs `G-5`. |
 
-## 6. Gaps to close
+## 6. Gaps
 
-| Id | Gap | Cost |
+| Id | Gap | State |
 | :--- | :--- | :--- |
-| `G-1` | Accept `x \subseteq S` as `x \in SUBSET S`. | Low |
-| `G-2` | `SUBSET` of a composite universe (bitmask over enumerated records). | Medium |
-| `G-3` | Union types with a tag slot (`Floor \cup Elevator`). | Medium |
-| `G-4` | Bounded sequences (`Seq(S)` with a length bound). | Medium |
-| `G-5` | Types from Init and Next when no type invariant exists. | High. Needs an owner decision on soundness. |
+| `G-1` | Accept `x \subseteq S` as `x \in SUBSET S`. | Closed |
+| `G-2` | `SUBSET` of a composite universe. | Closed. Bitmask over the sorted members. |
+| `G-3` | Mixed universes (`Floor \cup Elevator`). | Closed. One enum slot, no tag. |
+| `G-4` | Bounded sequences (`Seq(S)` with a length bound). | Open |
+| `G-5` | Types from Init and Next, with a runtime guard. | Open. Owner chose: explicit error, no silent fallback. |

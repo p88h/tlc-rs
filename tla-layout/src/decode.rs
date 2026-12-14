@@ -1,6 +1,6 @@
 use tla_value::Value;
 
-use crate::error::{unsupported, LayoutError};
+use crate::error::LayoutError;
 use crate::types::{Domain, FiniteType, Kind};
 
 impl FiniteType {
@@ -9,8 +9,9 @@ impl FiniteType {
         match self.kind() {
             Kind::Bool => Ok(Value::Bool(slots[0] != 0)),
             Kind::Int { .. } => Ok(Value::Int(slots[0] as i64 as i32)),
-            Kind::Str(_) | Kind::Model(_) => self
-                .scalar_value(slots[0] as usize)
+            Kind::Enum(universe) => universe
+                .value_at(slots[0] as usize)
+                .cloned()
                 .ok_or_else(|| LayoutError::Outside(format!("universe index {}", slots[0]))),
             Kind::Fcn { domain, range } => {
                 let width = range.slots();
@@ -43,17 +44,14 @@ impl FiniteType {
                 }
                 Ok(Value::tuple(values))
             }
-            Kind::Subset { elem, count } => {
-                let mut members = Vec::new();
-                for position in 0..*count {
+            Kind::Subset { members, .. } => {
+                let mut chosen = Vec::new();
+                for (position, member) in members.iter().enumerate() {
                     if slots[position / 64] >> (position % 64) & 1 == 1 {
-                        members.push(
-                            elem.scalar_value(position)
-                                .ok_or_else(|| unsupported("a subset element outside its universe"))?,
-                        );
+                        chosen.push(member.clone());
                     }
                 }
-                Ok(Value::set(members, true))
+                Ok(Value::set(chosen, true))
             }
         }
     }

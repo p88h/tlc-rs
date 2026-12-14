@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use tla_layout::{FiniteType, StateLayout};
 use tla_sema::ast::*;
 use tla_sema::graph::{Data, Nid};
@@ -6,6 +8,8 @@ use crate::context::Context;
 use crate::obj::Obj;
 use crate::opcode::*;
 use crate::tool::ToolInner;
+use tla_value::lazy::SetSubset;
+use tla_value::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -19,6 +23,13 @@ pub struct InferredLayout {
     pub refusals: Vec<Refusal>,
 }
 
+struct Membership {
+    variable: Nid,
+    set: Nid,
+    context: Context,
+    power: bool,
+}
+
 const MAX_DEPTH: usize = 32;
 
 impl ToolInner {
@@ -27,7 +38,7 @@ impl ToolInner {
             let spec = crate::lock::lock(&self.spec);
             (spec.variables.clone(), spec.invariants.clone())
         };
-        let mut found: Vec<(Nid, Nid, Context)> = Vec::new();
+        let mut found: Vec<Membership> = Vec::new();
         for (action, _) in &invariants {
             if action.substs.is_empty() {
                 self.collect_memberships(action.pred, &variables, &action.con, &mut found, 0);
@@ -39,7 +50,7 @@ impl ToolInner {
         for &variable in &variables {
             let name = self.name_tok(variable);
             let label = self.node_text(variable);
-            let Some((_, set, context)) = found.iter().find(|(var, _, _)| *var == variable) else {
+            let Some(Membership { set, context, power, .. }) = found.iter().find(|entry| entry.variable == variable) else {
                 refusals.push(Refusal {
                     variable: label,
                     reason: "no invariant of the form `var \\in Set` gives it a type".to_string(),
@@ -49,6 +60,13 @@ impl ToolInner {
             let outcome = self
                 .eval(*set, context, &empty, Some(&empty), eval_control::CLEAR)
                 .map_err(|error| error.message.clone())
+                .map(|value| {
+                    if *power {
+                        Value::Subset(Arc::new(SetSubset::new(value)))
+                    } else {
+                        value
+                    }
+                })
                 .and_then(|value| FiniteType::from_set(&value).map_err(|error| error.to_string()));
             match outcome {
                 Ok(ty) => typed.push((name, ty)),
@@ -72,7 +90,7 @@ impl ToolInner {
         node: Nid,
         variables: &[Nid],
         context: &Context,
-        out: &mut Vec<(Nid, Nid, Context)>,
+        out: &mut Vec<Membership>,
         depth: usize,
     ) {
         if node.is_null() || depth > MAX_DEPTH {
@@ -90,9 +108,14 @@ impl ToolInner {
                             self.collect_memberships(arg, variables, context, out, depth + 1);
                         }
                     }
-                    OPCODE_IN if appl.operands.len() == 2 => {
+                    OPCODE_IN | OPCODE_SUBSETEQ if appl.operands.len() == 2 => {
                         if let Some(variable) = self.variable_ref(appl.operands[0], variables) {
-                            out.push((variable, appl.operands[1], context.clone()));
+                            out.push(Membership {
+                                variable,
+                                set: appl.operands[1],
+                                context: context.clone(),
+                                power: opcode == OPCODE_SUBSETEQ,
+                            });
                         }
                     }
                     0 if appl.operands.is_empty()

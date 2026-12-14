@@ -7,52 +7,35 @@ use crate::error::{unsupported, LayoutError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Key {
+    Bool(bool),
     Int(i32),
-    Name(Tok),
+    Str(Tok),
+    Model(Tok),
 }
 
 pub(crate) fn key_of(value: &Value) -> Option<Key> {
     match value {
+        Value::Bool(flag) => Some(Key::Bool(*flag)),
         Value::Int(number) => Some(Key::Int(*number)),
-        Value::Str(tok) => Some(Key::Name(*tok)),
-        Value::Model(model) => Some(Key::Name(model.val)),
+        Value::Str(tok) => Some(Key::Str(*tok)),
+        Value::Model(model) => Some(Key::Model(model.val)),
         _ => None,
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScalarKind {
-    Int,
-    Str,
-    Model,
-}
-
 #[derive(Debug)]
 pub struct Universe {
-    kind: ScalarKind,
     elems: Vec<Value>,
     index: HashMap<Key, u32>,
 }
 
 impl Universe {
     pub fn new(values: Vec<Value>) -> Result<Universe, LayoutError> {
-        let kind = match values.first() {
-            Some(Value::Int(_)) => ScalarKind::Int,
-            Some(Value::Str(_)) => ScalarKind::Str,
-            Some(Value::Model(_)) => ScalarKind::Model,
-            Some(_) => return Err(unsupported("a universe holds only integers, strings or model values")),
-            None => return Err(unsupported("an empty universe has no scalar kind")),
-        };
-        for value in &values {
-            let same = matches!(
-                (kind, value),
-                (ScalarKind::Int, Value::Int(_))
-                    | (ScalarKind::Str, Value::Str(_))
-                    | (ScalarKind::Model, Value::Model(_))
-            );
-            if !same {
-                return Err(unsupported("a universe mixes scalar kinds"));
-            }
+        if values.is_empty() {
+            return Err(unsupported("an empty universe has no members"));
+        }
+        if values.iter().any(|value| key_of(value).is_none()) {
+            return Err(unsupported("a universe holds only booleans, integers, strings or model values"));
         }
         let Value::Set(set) = Value::set(values, false) else {
             return Err(unsupported("a non-empty set is a set enumeration"));
@@ -64,11 +47,7 @@ impl Universe {
                 index.insert(key, position as u32);
             }
         }
-        Ok(Universe { kind, elems, index })
-    }
-
-    pub fn kind(&self) -> ScalarKind {
-        self.kind
+        Ok(Universe { elems, index })
     }
 
     pub fn len(&self) -> usize {

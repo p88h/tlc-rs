@@ -2,7 +2,7 @@ use tla_value::Value;
 
 use crate::error::{unsupported, LayoutError};
 use crate::types::{Domain, Field, FiniteType};
-use crate::universe::Universe;
+use crate::universe::{key_of, Universe};
 
 impl FiniteType {
     pub fn from_set(set: &Value) -> Result<FiniteType, LayoutError> {
@@ -25,7 +25,10 @@ impl FiniteType {
                 }
                 FiniteType::tuple(elems)
             }
-            Value::Subset(lazy) => FiniteType::subset(FiniteType::from_set(&lazy.set)?),
+            Value::Subset(lazy) => {
+                let elem = FiniteType::from_set(&lazy.set)?;
+                FiniteType::subset(elem, members(&lazy.set)?)
+            }
             _ => scalar_set(set),
         }
     }
@@ -51,11 +54,8 @@ fn scalar_set(set: &Value) -> Result<FiniteType, LayoutError> {
             let high = numbers.iter().copied().max().unwrap_or(0);
             Ok(FiniteType::int(low, high))
         }
-        Some(Value::Str(_)) if elems.iter().all(|e| matches!(e, Value::Str(_))) => {
-            FiniteType::strings(Universe::new(elems)?)
-        }
-        Some(Value::Model(_)) if elems.iter().all(|e| matches!(e, Value::Model(_))) => {
-            FiniteType::models(Universe::new(elems)?)
+        Some(_) if elems.iter().all(|e| key_of(e).is_some()) => {
+            Ok(FiniteType::enumeration(Universe::new(elems)?))
         }
         Some(_) => Err(unsupported("the type set is not a set of one scalar kind")),
     }

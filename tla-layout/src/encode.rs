@@ -1,7 +1,7 @@
 use tla_value::Value;
 
 use crate::error::{outside, unsupported, LayoutError};
-use crate::types::{interval_len, Domain, FiniteType, Kind};
+use crate::types::{interval_len, member_index, Domain, FiniteType, Kind};
 
 impl FiniteType {
     pub fn encode(&self, value: &Value, out: &mut [u64]) -> Result<(), LayoutError> {
@@ -21,7 +21,7 @@ impl FiniteType {
                 }
                 _ => Err(outside(&format!("an integer in {low}..{high}"), value)),
             },
-            Kind::Str(_) | Kind::Model(_) => match self.scalar_index(value) {
+            Kind::Enum(_) => match self.enum_index(value) {
                 Some(position) => {
                     out[0] = position as u64;
                     Ok(())
@@ -55,7 +55,7 @@ impl FiniteType {
                 }
                 Ok(())
             }
-            Kind::Subset { elem, .. } => encode_subset(elem, value, out),
+            Kind::Subset { members, .. } => encode_subset(members, value, out),
         }
     }
 }
@@ -136,7 +136,7 @@ fn check_domain(
     }
 }
 
-fn encode_subset(elem: &FiniteType, value: &Value, out: &mut [u64]) -> Result<(), LayoutError> {
+fn encode_subset(members: &[Value], value: &Value, out: &mut [u64]) -> Result<(), LayoutError> {
     out.fill(0);
     let elems: Vec<Value> = match value {
         Value::Set(set) => set.normalized_elems()?.to_vec(),
@@ -144,7 +144,7 @@ fn encode_subset(elem: &FiniteType, value: &Value, out: &mut [u64]) -> Result<()
         _ => return Err(outside("an enumerated set", value)),
     };
     for member in &elems {
-        let Some(position) = elem.scalar_index(member) else {
+        let Some(position) = member_index(members, member)? else {
             return Err(outside("a subset of the declared universe", member));
         };
         out[position / 64] |= 1u64 << (position % 64);

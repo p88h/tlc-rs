@@ -33,7 +33,19 @@ fn roundtrip(ty: &FiniteType, value: &Value) {
 
 fn strings(names: &[&str]) -> FiniteType {
     let values = names.iter().map(|n| Value::string(n)).collect();
-    FiniteType::strings(Universe::new(values).expect("universe")).expect("strings")
+    FiniteType::enumeration(Universe::new(values).expect("universe"))
+}
+
+fn models(names: &[&str]) -> FiniteType {
+    let values = names.iter().map(|n| Value::model(n)).collect();
+    FiniteType::enumeration(Universe::new(values).expect("universe"))
+}
+
+fn universe_of(ty: &FiniteType) -> Arc<Universe> {
+    match ty.kind() {
+        crate::Kind::Enum(universe) => Arc::clone(universe),
+        _ => unreachable!("an enumeration"),
+    }
 }
 
 fn lazy_fcns(domain: Value, range: Value) -> Value {
@@ -55,12 +67,15 @@ fn scalars_round_trip_with_the_value_fingerprint() {
     for name in ["zeta", "alpha", "mid"] {
         roundtrip(&names, &Value::string(name));
     }
-    let models = FiniteType::models(
-        Universe::new(vec![Value::model("p1"), Value::model("p2"), Value::model("p3")]).unwrap(),
-    )
-    .unwrap();
+    let procs = models(&["p1", "p2", "p3"]);
     for name in ["p3", "p1"] {
-        roundtrip(&models, &Value::model(name));
+        roundtrip(&procs, &Value::model(name));
+    }
+    let mixed = FiniteType::enumeration(
+        Universe::new(vec![Value::Int(2), Value::model("none"), Value::Int(1)]).unwrap(),
+    );
+    for member in [Value::Int(1), Value::model("none"), Value::Int(2)] {
+        roundtrip(&mixed, &member);
     }
 }
 
@@ -117,29 +132,30 @@ fn a_tuple_type_holds_mixed_positions() {
 #[test]
 fn a_subset_uses_a_bitmask_across_words() {
     let _gate = fresh();
-    let ty = FiniteType::subset(FiniteType::int(1, 70)).unwrap();
+    let ty = FiniteType::subset(FiniteType::int(1, 70), (1..=70).map(Value::Int).collect()).unwrap();
     assert_eq!(ty.slots(), 2);
     for members in [vec![], vec![1], vec![64, 65, 70], vec![1, 63, 64, 70]] {
         let elems: Vec<Value> = members.iter().map(|n| Value::Int(*n)).collect();
         roundtrip(&ty, &Value::set(elems.into_iter().rev().collect(), false));
     }
     roundtrip(&ty, &ints(10, 20));
-    let named = FiniteType::subset(strings(&["q", "r", "s"])).unwrap();
+    let named = FiniteType::subset(
+        strings(&["q", "r", "s"]),
+        vec![Value::string("q"), Value::string("r"), Value::string("s")],
+    )
+    .unwrap();
     roundtrip(&named, &Value::set(vec![Value::string("s"), Value::string("q")], false));
 }
 
 #[test]
 fn nested_types_round_trip() {
     let _gate = fresh();
-    let procs = FiniteType::models(
-        Universe::new(vec![Value::model("n1"), Value::model("n2")]).unwrap(),
+    let domain = Domain::Keys(universe_of(&models(&["n1", "n2"])));
+    let inner = FiniteType::subset(
+        strings(&["m1", "m2", "m3"]),
+        vec![Value::string("m1"), Value::string("m2"), Value::string("m3")],
     )
     .unwrap();
-    let domain = Domain::Keys(match procs.kind() {
-        crate::Kind::Model(universe) => Arc::clone(universe),
-        _ => unreachable!("a model type"),
-    });
-    let inner = FiniteType::subset(strings(&["m1", "m2", "m3"])).unwrap();
     let ty = FiniteType::fcn(domain, inner).unwrap();
     let value = Value::fcn(
         vec![Value::model("n2"), Value::model("n1")],
@@ -150,6 +166,31 @@ fn nested_types_round_trip() {
         false,
     );
     roundtrip(&ty, &value);
+}
+
+#[test]
+fn a_subset_of_records_uses_one_bit_per_record() {
+    let _gate = fresh();
+    let (floor, direction) = (intern("floor"), intern("direction"));
+    let calls = Value::SetOfRcds(Arc::new(
+        SetOfRcds::new(
+            vec![floor, direction],
+            vec![ints(1, 3), Value::set(vec![Value::string("Up"), Value::string("Down")], false)],
+            false,
+        )
+        .unwrap(),
+    ));
+    let power = Value::Subset(Arc::new(SetSubset::new(calls)));
+    let ty = FiniteType::from_set(&power).unwrap();
+    assert_eq!(ty.slots(), 1);
+    let call = |n: i32, d: &str| {
+        Value::record(vec![floor, direction], vec![Value::Int(n), Value::string(d)], false)
+    };
+    roundtrip(&ty, &Value::set(vec![], true));
+    roundtrip(&ty, &Value::set(vec![call(3, "Up"), call(1, "Down")], false));
+    let mut slots = vec![0u64; 1];
+    let stray = Value::set(vec![call(4, "Up")], false);
+    assert!(matches!(ty.encode(&stray, &mut slots), Err(LayoutError::Outside(_))));
 }
 
 #[test]

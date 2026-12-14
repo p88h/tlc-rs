@@ -4,7 +4,7 @@ use tla_intern::Tok;
 use tla_value::Value;
 
 use crate::error::{unsupported, LayoutError};
-use crate::universe::{ScalarKind, Universe};
+use crate::universe::Universe;
 
 pub const MAX_SLOTS: usize = 1 << 22;
 pub const MAX_SUBSET_BITS: usize = 1 << 16;
@@ -56,12 +56,11 @@ pub struct Field {
 pub enum Kind {
     Bool,
     Int { low: i32, high: i32 },
-    Str(Arc<Universe>),
-    Model(Arc<Universe>),
+    Enum(Arc<Universe>),
     Fcn { domain: Domain, range: Box<FiniteType> },
     Record(Vec<Field>),
     Tuple(Vec<FiniteType>),
-    Subset { elem: Box<FiniteType>, count: usize },
+    Subset { elem: Box<FiniteType>, members: Arc<Vec<Value>> },
 }
 
 #[derive(Debug, Clone)]
@@ -86,18 +85,8 @@ impl FiniteType {
         FiniteType { kind: Kind::Int { low, high }, slots: 1 }
     }
 
-    pub fn strings(universe: Universe) -> Result<FiniteType, LayoutError> {
-        if universe.kind() != ScalarKind::Str {
-            return Err(unsupported("a string type needs a universe of strings"));
-        }
-        Ok(FiniteType { kind: Kind::Str(Arc::new(universe)), slots: 1 })
-    }
-
-    pub fn models(universe: Universe) -> Result<FiniteType, LayoutError> {
-        if universe.kind() != ScalarKind::Model {
-            return Err(unsupported("a model type needs a universe of model values"));
-        }
-        Ok(FiniteType { kind: Kind::Model(Arc::new(universe)), slots: 1 })
+    pub fn enumeration(universe: Universe) -> FiniteType {
+        FiniteType { kind: Kind::Enum(Arc::new(universe)), slots: 1 }
     }
 
     pub fn fcn(domain: Domain, range: FiniteType) -> Result<FiniteType, LayoutError> {
@@ -119,15 +108,13 @@ impl FiniteType {
         Ok(FiniteType { kind: Kind::Tuple(elems), slots })
     }
 
-    pub fn subset(elem: FiniteType) -> Result<FiniteType, LayoutError> {
-        let count = elem
-            .scalar_count()
-            .ok_or_else(|| unsupported("SUBSET needs a scalar element type"))?;
+    pub fn subset(elem: FiniteType, members: Vec<Value>) -> Result<FiniteType, LayoutError> {
+        let count = members.len();
         if count > MAX_SUBSET_BITS {
             return Err(unsupported(format!("SUBSET of {count} elements exceeds {MAX_SUBSET_BITS}")));
         }
         Ok(FiniteType {
-            kind: Kind::Subset { elem: Box::new(elem), count },
+            kind: Kind::Subset { elem: Box::new(elem), members: Arc::new(members) },
             slots: count.div_ceil(64),
         })
     }
@@ -140,36 +127,23 @@ impl FiniteType {
         self.slots
     }
 
-    pub fn scalar_count(&self) -> Option<usize> {
+    pub fn enum_index(&self, value: &Value) -> Option<usize> {
         match &self.kind {
-            Kind::Bool => Some(2),
-            Kind::Int { low, high } => Some(interval_len(*low, *high)),
-            Kind::Str(universe) | Kind::Model(universe) => Some(universe.len()),
+            Kind::Enum(universe) => universe.index_of(value),
             _ => None,
         }
     }
+}
 
-    pub fn scalar_value(&self, position: usize) -> Option<Value> {
-        match &self.kind {
-            Kind::Bool if position < 2 => Some(Value::Bool(position == 1)),
-            Kind::Int { low, high } if position < interval_len(*low, *high) => {
-                Some(Value::Int(low.wrapping_add(position as i32)))
-            }
-            Kind::Str(universe) | Kind::Model(universe) => universe.value_at(position).cloned(),
-            _ => None,
+pub(crate) fn member_index(members: &[Value], value: &Value) -> Result<Option<usize>, LayoutError> {
+    let (mut low, mut high) = (0usize, members.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        match members[middle].compare_to(value)? {
+            0 => return Ok(Some(middle)),
+            order if order < 0 => low = middle + 1,
+            _ => high = middle,
         }
     }
-
-    pub fn scalar_index(&self, value: &Value) -> Option<usize> {
-        match (&self.kind, value) {
-            (Kind::Bool, Value::Bool(flag)) => Some(usize::from(*flag)),
-            (Kind::Int { low, high }, Value::Int(number)) if number >= low && number <= high => {
-                Some((i64::from(*number) - i64::from(*low)) as usize)
-            }
-            (Kind::Str(universe), Value::Str(_)) | (Kind::Model(universe), Value::Model(_)) => {
-                universe.index_of(value)
-            }
-            _ => None,
-        }
-    }
+    Ok(None)
 }

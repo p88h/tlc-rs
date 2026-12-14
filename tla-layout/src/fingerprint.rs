@@ -12,15 +12,9 @@ impl FiniteType {
                 if slots[0] != 0 { b't' } else { b'f' },
             )),
             Kind::Int { .. } => Ok(fp64.extend_byte_int(fp, kind::INTVALUE, slots[0] as i64 as i32)),
-            Kind::Str(universe) => match universe.value_at(slots[0] as usize) {
-                Some(tla_value::Value::Str(tok)) => Ok(fp64.extend_str_tok(fp, *tok)),
-                _ => Err(LayoutError::Outside(format!("universe index {}", slots[0]))),
-            },
-            Kind::Model(universe) => match universe.value_at(slots[0] as usize) {
-                Some(tla_value::Value::Model(model)) => {
-                    Ok(fp64.extend_byte_int(fp, kind::MODELVALUE, model.val.get() as i32))
-                }
-                _ => Err(LayoutError::Outside(format!("universe index {}", slots[0]))),
+            Kind::Enum(universe) => match universe.value_at(slots[0] as usize) {
+                Some(member) => Ok(member.fingerprint(fp64, fp)?),
+                None => Err(LayoutError::Outside(format!("universe index {}", slots[0]))),
             },
             Kind::Fcn { domain, range } => {
                 let width = range.slots();
@@ -61,14 +55,11 @@ impl FiniteType {
                 }
                 Ok(fp)
             }
-            Kind::Subset { elem, count } => {
-                let members: i32 = slots.iter().map(|word| word.count_ones() as i32).sum();
-                let mut fp = fp64.extend_byte_int(fp, kind::SETENUMVALUE, members);
-                for position in 0..*count {
+            Kind::Subset { members, .. } => {
+                let chosen: i32 = slots.iter().map(|word| word.count_ones() as i32).sum();
+                let mut fp = fp64.extend_byte_int(fp, kind::SETENUMVALUE, chosen);
+                for (position, member) in members.iter().enumerate() {
                     if slots[position / 64] >> (position % 64) & 1 == 1 {
-                        let member = elem.scalar_value(position).ok_or_else(|| {
-                            LayoutError::Unsupported("a subset element outside its universe".into())
-                        })?;
                         fp = member.fingerprint(fp64, fp)?;
                     }
                 }
