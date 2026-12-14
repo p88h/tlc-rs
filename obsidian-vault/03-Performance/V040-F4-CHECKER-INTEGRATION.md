@@ -79,7 +79,26 @@ Spec: `DijkstraMutex` Safety-4-processors. `33288512` distinct states. One worke
 
 Output is byte identical to `interp`.
 
-## 9. Open Work
+Spec: `MultiCarElevator` `ElevatorSafetyMedium`. `17997111` distinct states. `120792180` states generated. One worker.
+
+| Engine | Wall time | Ratio to `interp` |
+| :--- | :--- | :--- |
+| `interp` | `229 s` | `1.00` |
+| `flat-jit` | `50 s` | `0.22` |
+
+Java TLC 2.19 reports the same counts.
+
+## 9. Successor Multiplicity
+
+TLC repeats the rest of an action once per witness of an unprimed `\E` or `\A` in action position.
+The state count `states generated` includes these repeats.
+
+1. The compiler computes a count register for `\A` and `=>` in action position.
+2. `Emit` repeats the count. The successor does not depend on the witness.
+3. After all variables are assigned, the interpreter checks the rest as booleans. The compiler does the same.
+4. The `WitnessCount` fixture and the Elevator counts prove the rule.
+
+## 10. Open Work
 
 1. Parallel flat expansion.
 2. Slot form for symmetry, `VIEW`, constraints and liveness.

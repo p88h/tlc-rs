@@ -14,7 +14,13 @@ struct Run {
 }
 
 fn run(name: &str, kind: EngineKind) -> Run {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../xtask/check-fixtures");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let local = root.join("tests/fixtures");
+    let dir = if local.join(format!("{name}.tla")).exists() {
+        local
+    } else {
+        root.join("../xtask/check-fixtures")
+    };
     tla_msg::sink::reset();
     let outcome = process(&ProcessRequest {
         tla: dir.join(format!("{name}.tla")),
@@ -74,6 +80,20 @@ fn the_flat_engine_checks_the_eligible_fixtures_like_the_interpreter() {
         assert!(flat.flat_states > 0, "{name}: the engine expanded nothing");
         assert_eq!(flat.interpreted_states, 0, "{name}: states left the engine");
     }
+}
+
+#[test]
+fn a_quantifier_in_action_position_repeats_the_successor_once_per_witness() {
+    let flat = same("WitnessCount");
+    assert!(flat.flat_states > 0);
+    assert_eq!(flat.interpreted_states, 0);
+    let generated = flat
+        .lines
+        .iter()
+        .find(|line| line.contains("states generated"))
+        .cloned()
+        .unwrap_or_default();
+    assert!(generated.contains("distinct states found"), "{generated}");
 }
 
 #[test]

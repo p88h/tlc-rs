@@ -13,9 +13,10 @@ impl Cx<'_> {
         }
         let found = self.b.konst(0);
         let base = self.b.scratch(self.layout.slots());
-        let saved = (self.assigned, std::mem::take(&mut self.flags));
+        let saved = (self.assigned, std::mem::take(&mut self.flags), self.mult);
         self.sink = Some((found, base));
         self.assigned = 0;
+        self.mult = None;
         let work = vec![Pend {
             node: arg,
             env: env.clone(),
@@ -24,6 +25,7 @@ impl Cx<'_> {
         self.sink = None;
         self.assigned = saved.0;
         self.flags = saved.1;
+        self.mult = saved.2;
         let (ops, ()) = outcome?;
         self.b.push(Op::Branch { body: ops });
         Ok(found)

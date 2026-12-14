@@ -17,6 +17,7 @@ impl Cx<'_> {
     ) -> Res<()> {
         let bound = self.bound_of(range, env)?;
         let saved = self.assigned;
+        let kept = self.mult;
         let dst = self.var_place(index, true);
         let table = match &bound {
             Bound::Values { members, .. } | Bound::Table { members } => {
@@ -36,6 +37,7 @@ impl Cx<'_> {
         let slots = dst.ty.slots() as u32;
         self.each(&bound, |cx, sv, bit| {
             cx.assigned = saved;
+            cx.mult = kept;
             match table {
                 Some(base) => cx.b.copy(
                     dst.addr(),
@@ -48,6 +50,7 @@ impl Cx<'_> {
             cx.run(work)
         })?;
         self.assigned = saved;
+        self.mult = kept;
         Ok(())
     }
 }

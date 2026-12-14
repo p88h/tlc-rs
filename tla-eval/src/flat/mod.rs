@@ -12,6 +12,7 @@ mod fcnconst;
 mod filter;
 mod logic;
 mod loops;
+mod mult;
 mod nondet;
 mod purity;
 mod records;
