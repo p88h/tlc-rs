@@ -13,8 +13,20 @@ impl fmt::Display for LayoutError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LayoutError::Outside(detail) => write!(f, "value outside the finite type: {detail}"),
-            LayoutError::Unsupported(detail) => write!(f, "unsupported by the flat layout: {detail}"),
+            LayoutError::Unsupported(detail) => {
+                write!(f, "unsupported by the flat layout: {detail}")
+            }
             LayoutError::Value(detail) => write!(f, "value error: {detail}"),
+        }
+    }
+}
+
+impl LayoutError {
+    pub fn detail(&self) -> &str {
+        match self {
+            LayoutError::Outside(detail)
+            | LayoutError::Unsupported(detail)
+            | LayoutError::Value(detail) => detail,
         }
     }
 }

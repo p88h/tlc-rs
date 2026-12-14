@@ -21,7 +21,9 @@ impl FiniteType {
                 }
                 match domain {
                     Domain::Interval { low, high } => Ok(Value::fcn_interval(*low, *high, values)),
-                    Domain::Keys(universe) => Ok(Value::fcn(universe.elems().to_vec(), values, true)),
+                    Domain::Keys(universe) => {
+                        Ok(Value::fcn(universe.elems().to_vec(), values, true))
+                    }
                 }
             }
             Kind::Record(fields) => {
@@ -32,7 +34,11 @@ impl FiniteType {
                     values.push(field.ty.decode(&slots[at..next])?);
                     at = next;
                 }
-                Ok(Value::record(fields.iter().map(|f| f.name).collect(), values, true))
+                Ok(Value::record(
+                    fields.iter().map(|f| f.name).collect(),
+                    values,
+                    true,
+                ))
             }
             Kind::Tuple(elems) => {
                 let mut values = Vec::with_capacity(elems.len());
@@ -43,6 +49,12 @@ impl FiniteType {
                     at = next;
                 }
                 Ok(Value::tuple(values))
+            }
+            Kind::Union(variants) => {
+                let variant = variants
+                    .get(slots[0] as usize)
+                    .ok_or_else(|| LayoutError::Outside(format!("union tag {}", slots[0])))?;
+                variant.decode(&slots[1..=variant.slots()])
             }
             Kind::Subset { members, .. } => {
                 let mut chosen = Vec::new();

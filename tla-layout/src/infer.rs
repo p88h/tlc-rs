@@ -14,7 +14,10 @@ impl FiniteType {
                 let names = lazy.names.to_vec();
                 let mut fields = Vec::with_capacity(names.len());
                 for (name, member) in names.into_iter().zip(&lazy.values) {
-                    fields.push(Field { name, ty: FiniteType::from_set(member)? });
+                    fields.push(Field {
+                        name,
+                        ty: FiniteType::from_set(member)?,
+                    });
                 }
                 FiniteType::record(fields)
             }
@@ -73,7 +76,10 @@ fn ints(elems: &[Value]) -> Vec<i32> {
 
 fn domain_of(set: &Value) -> Result<Domain, LayoutError> {
     if let Value::Interval(interval) = set {
-        return Ok(Domain::Interval { low: interval.low, high: interval.high });
+        return Ok(Domain::Interval {
+            low: interval.low,
+            high: interval.high,
+        });
     }
     let elems = members(set)?;
     if elems.is_empty() {

@@ -29,7 +29,10 @@ impl StateLayout {
             laid.push(VarLayout { name, ty, offset });
             offset = next;
         }
-        Ok(StateLayout { vars: laid, slots: offset })
+        Ok(StateLayout {
+            vars: laid,
+            slots: offset,
+        })
     }
 
     pub fn vars(&self) -> &[VarLayout] {
@@ -42,19 +45,23 @@ impl StateLayout {
 
     pub fn encode(&self, values: &[Value], out: &mut [u64]) -> Result<(), LayoutError> {
         if values.len() != self.vars.len() || out.len() != self.slots {
-            return Err(LayoutError::Unsupported("the state does not match the layout".into()));
+            return Err(LayoutError::Unsupported(
+                "the state does not match the layout".into(),
+            ));
         }
         for (var, value) in self.vars.iter().zip(values) {
             let end = var.offset + var.ty.slots();
-            var.ty.encode(value, &mut out[var.offset..end]).map_err(|error| match error {
-                LayoutError::Outside(detail) => {
-                    let name = tla_intern::text_of(var.name)
-                        .map(|text| text.to_string())
-                        .unwrap_or_default();
-                    LayoutError::Outside(format!("variable {name}: {detail}"))
-                }
-                other => other,
-            })?;
+            var.ty
+                .encode(value, &mut out[var.offset..end])
+                .map_err(|error| match error {
+                    LayoutError::Outside(detail) => {
+                        let name = tla_intern::text_of(var.name)
+                            .map(|text| text.to_string())
+                            .unwrap_or_default();
+                        LayoutError::Outside(format!("variable {name}: {detail}"))
+                    }
+                    other => other,
+                })?;
         }
         Ok(())
     }
@@ -62,7 +69,10 @@ impl StateLayout {
     pub fn decode(&self, slots: &[u64]) -> Result<Vec<Value>, LayoutError> {
         self.vars
             .iter()
-            .map(|var| var.ty.decode(&slots[var.offset..var.offset + var.ty.slots()]))
+            .map(|var| {
+                var.ty
+                    .decode(&slots[var.offset..var.offset + var.ty.slots()])
+            })
             .collect()
     }
 

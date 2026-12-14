@@ -18,15 +18,22 @@ fn fresh() -> tla_intern::Exclusive {
 }
 
 fn value_fp(value: &Value) -> u64 {
-    value.fingerprint(&fp64(), fp64().new_fp()).expect("value fingerprint")
+    value
+        .fingerprint(&fp64(), fp64().new_fp())
+        .expect("value fingerprint")
 }
 
 fn roundtrip(ty: &FiniteType, value: &Value) {
     let mut slots = vec![0u64; ty.slots()];
     ty.encode(value, &mut slots).expect("encode");
     let decoded = ty.decode(&slots).expect("decode");
-    assert!(decoded.equals(value).expect("equals"), "{decoded:?} vs {value:?}");
-    let flat = ty.fingerprint(&fp64(), &slots, fp64().new_fp()).expect("flat fp");
+    assert!(
+        decoded.equals(value).expect("equals"),
+        "{decoded:?} vs {value:?}"
+    );
+    let flat = ty
+        .fingerprint(&fp64(), &slots, fp64().new_fp())
+        .expect("flat fp");
     assert_eq!(flat, value_fp(value), "flat fingerprint of {value:?}");
     assert_eq!(flat, value_fp(&decoded), "decoded fingerprint of {value:?}");
 }
@@ -89,14 +96,23 @@ fn a_function_over_an_interval_matches_the_function_and_the_tuple() {
     roundtrip(&ty, &Value::tuple(values.clone()));
     roundtrip(
         &ty,
-        &Value::fcn(vec![Value::Int(1), Value::Int(2), Value::Int(3)], values, true),
+        &Value::fcn(
+            vec![Value::Int(1), Value::Int(2), Value::Int(3)],
+            values,
+            true,
+        ),
     );
 }
 
 #[test]
 fn a_function_over_strings_normalizes_the_domain_like_the_value() {
     let _gate = fresh();
-    let universe = Universe::new(vec![Value::string("b"), Value::string("a"), Value::string("c")]).unwrap();
+    let universe = Universe::new(vec![
+        Value::string("b"),
+        Value::string("a"),
+        Value::string("c"),
+    ])
+    .unwrap();
     let ty = FiniteType::fcn(Domain::Keys(Arc::new(universe)), FiniteType::bool()).unwrap();
     let unordered = Value::fcn(
         vec![Value::string("c"), Value::string("a"), Value::string("b")],
@@ -111,20 +127,39 @@ fn a_record_follows_the_interning_order_of_its_names() {
     let _gate = fresh();
     let (second, first) = (intern("zz"), intern("aa"));
     let ty = FiniteType::record(vec![
-        Field { name: first, ty: FiniteType::int(0, 3) },
-        Field { name: second, ty: FiniteType::bool() },
+        Field {
+            name: first,
+            ty: FiniteType::int(0, 3),
+        },
+        Field {
+            name: second,
+            ty: FiniteType::bool(),
+        },
     ])
     .unwrap();
-    let record = Value::record(vec![first, second], vec![Value::Int(2), Value::Bool(true)], false);
+    let record = Value::record(
+        vec![first, second],
+        vec![Value::Int(2), Value::Bool(true)],
+        false,
+    );
     roundtrip(&ty, &record);
-    let reversed = Value::record(vec![second, first], vec![Value::Bool(true), Value::Int(2)], false);
+    let reversed = Value::record(
+        vec![second, first],
+        vec![Value::Bool(true), Value::Int(2)],
+        false,
+    );
     roundtrip(&ty, &reversed);
 }
 
 #[test]
 fn a_tuple_type_holds_mixed_positions() {
     let _gate = fresh();
-    let ty = FiniteType::tuple(vec![FiniteType::int(0, 9), strings(&["x", "y"]), FiniteType::bool()]).unwrap();
+    let ty = FiniteType::tuple(vec![
+        FiniteType::int(0, 9),
+        strings(&["x", "y"]),
+        FiniteType::bool(),
+    ])
+    .unwrap();
     let tuple = Value::tuple(vec![Value::Int(4), Value::string("y"), Value::Bool(false)]);
     roundtrip(&ty, &tuple);
 }
@@ -132,7 +167,8 @@ fn a_tuple_type_holds_mixed_positions() {
 #[test]
 fn a_subset_uses_a_bitmask_across_words() {
     let _gate = fresh();
-    let ty = FiniteType::subset(FiniteType::int(1, 70), (1..=70).map(Value::Int).collect()).unwrap();
+    let ty =
+        FiniteType::subset(FiniteType::int(1, 70), (1..=70).map(Value::Int).collect()).unwrap();
     assert_eq!(ty.slots(), 2);
     for members in [vec![], vec![1], vec![64, 65, 70], vec![1, 63, 64, 70]] {
         let elems: Vec<Value> = members.iter().map(|n| Value::Int(*n)).collect();
@@ -144,7 +180,10 @@ fn a_subset_uses_a_bitmask_across_words() {
         vec![Value::string("q"), Value::string("r"), Value::string("s")],
     )
     .unwrap();
-    roundtrip(&named, &Value::set(vec![Value::string("s"), Value::string("q")], false));
+    roundtrip(
+        &named,
+        &Value::set(vec![Value::string("s"), Value::string("q")], false),
+    );
 }
 
 #[test]
@@ -153,7 +192,11 @@ fn nested_types_round_trip() {
     let domain = Domain::Keys(universe_of(&models(&["n1", "n2"])));
     let inner = FiniteType::subset(
         strings(&["m1", "m2", "m3"]),
-        vec![Value::string("m1"), Value::string("m2"), Value::string("m3")],
+        vec![
+            Value::string("m1"),
+            Value::string("m2"),
+            Value::string("m3"),
+        ],
     )
     .unwrap();
     let ty = FiniteType::fcn(domain, inner).unwrap();
@@ -175,7 +218,10 @@ fn a_subset_of_records_uses_one_bit_per_record() {
     let calls = Value::SetOfRcds(Arc::new(
         SetOfRcds::new(
             vec![floor, direction],
-            vec![ints(1, 3), Value::set(vec![Value::string("Up"), Value::string("Down")], false)],
+            vec![
+                ints(1, 3),
+                Value::set(vec![Value::string("Up"), Value::string("Down")], false),
+            ],
             false,
         )
         .unwrap(),
@@ -184,22 +230,36 @@ fn a_subset_of_records_uses_one_bit_per_record() {
     let ty = FiniteType::from_set(&power).unwrap();
     assert_eq!(ty.slots(), 1);
     let call = |n: i32, d: &str| {
-        Value::record(vec![floor, direction], vec![Value::Int(n), Value::string(d)], false)
+        Value::record(
+            vec![floor, direction],
+            vec![Value::Int(n), Value::string(d)],
+            false,
+        )
     };
     roundtrip(&ty, &Value::set(vec![], true));
-    roundtrip(&ty, &Value::set(vec![call(3, "Up"), call(1, "Down")], false));
+    roundtrip(
+        &ty,
+        &Value::set(vec![call(3, "Up"), call(1, "Down")], false),
+    );
     let mut slots = vec![0u64; 1];
     let stray = Value::set(vec![call(4, "Up")], false);
-    assert!(matches!(ty.encode(&stray, &mut slots), Err(LayoutError::Outside(_))));
+    assert!(matches!(
+        ty.encode(&stray, &mut slots),
+        Err(LayoutError::Outside(_))
+    ));
 }
 
 #[test]
 fn values_outside_the_type_are_refused_with_the_reason() {
     let _gate = fresh();
     let mut slots = vec![0u64; 1];
-    let error = FiniteType::int(0, 3).encode(&Value::Int(4), &mut slots).unwrap_err();
+    let error = FiniteType::int(0, 3)
+        .encode(&Value::Int(4), &mut slots)
+        .unwrap_err();
     assert!(matches!(error, LayoutError::Outside(_)));
-    let error = strings(&["a"]).encode(&Value::string("b"), &mut slots).unwrap_err();
+    let error = strings(&["a"])
+        .encode(&Value::string("b"), &mut slots)
+        .unwrap_err();
     assert!(matches!(error, LayoutError::Outside(_)));
     let ty = FiniteType::fcn(Domain::Interval { low: 1, high: 2 }, FiniteType::bool()).unwrap();
     let mut slots = vec![0u64; ty.slots()];
@@ -261,9 +321,15 @@ fn a_set_that_is_not_one_scalar_kind_is_refused() {
     let bools_and_ints = Value::set(vec![Value::Bool(true), Value::Bool(false)], true);
     assert!(FiniteType::from_set(&bools_and_ints).is_ok());
     let empty = Value::set(vec![], true);
-    assert!(matches!(FiniteType::from_set(&empty), Err(LayoutError::Unsupported(_))));
+    assert!(matches!(
+        FiniteType::from_set(&empty),
+        Err(LayoutError::Unsupported(_))
+    ));
     let huge = lazy_fcns(ints(1, 3000), lazy_fcns(ints(1, 3000), ints(1, 3000)));
-    assert!(matches!(FiniteType::from_set(&huge), Err(LayoutError::Unsupported(_))));
+    assert!(matches!(
+        FiniteType::from_set(&huge),
+        Err(LayoutError::Unsupported(_))
+    ));
 }
 
 #[test]
@@ -272,10 +338,16 @@ fn a_state_fingerprint_folds_the_variables_in_order() {
     let (x, y) = (intern("x"), intern("y"));
     let layout = StateLayout::new(vec![
         (x, FiniteType::int(0, 9)),
-        (y, FiniteType::fcn(Domain::Interval { low: 1, high: 2 }, FiniteType::bool()).unwrap()),
+        (
+            y,
+            FiniteType::fcn(Domain::Interval { low: 1, high: 2 }, FiniteType::bool()).unwrap(),
+        ),
     ])
     .unwrap();
-    let state = vec![Value::Int(5), Value::fcn_interval(1, 2, vec![Value::Bool(false), Value::Bool(true)])];
+    let state = vec![
+        Value::Int(5),
+        Value::fcn_interval(1, 2, vec![Value::Bool(false), Value::Bool(true)]),
+    ];
     let mut slots = vec![0u64; layout.slots()];
     layout.encode(&state, &mut slots).unwrap();
     assert_eq!(

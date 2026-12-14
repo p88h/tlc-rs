@@ -50,7 +50,13 @@ impl ToolInner {
         for &variable in &variables {
             let name = self.name_tok(variable);
             let label = self.node_text(variable);
-            let Some(Membership { set, context, power, .. }) = found.iter().find(|entry| entry.variable == variable) else {
+            let Some(Membership {
+                set,
+                context,
+                power,
+                ..
+            }) = found.iter().find(|entry| entry.variable == variable)
+            else {
                 refusals.push(Refusal {
                     variable: label,
                     reason: "no invariant of the form `var \\in Set` gives it a type".to_string(),
@@ -70,19 +76,39 @@ impl ToolInner {
                 .and_then(|value| FiniteType::from_set(&value).map_err(|error| error.to_string()));
             match outcome {
                 Ok(ty) => typed.push((name, ty)),
-                Err(reason) => refusals.push(Refusal { variable: label, reason }),
+                Err(reason) => refusals.push(Refusal {
+                    variable: label,
+                    reason,
+                }),
             }
         }
         if !refusals.is_empty() {
-            return InferredLayout { layout: None, refusals };
+            return InferredLayout {
+                layout: None,
+                refusals,
+            };
         }
         match StateLayout::new(typed) {
-            Ok(layout) => InferredLayout { layout: Some(layout), refusals },
+            Ok(layout) => InferredLayout {
+                layout: Some(layout),
+                refusals,
+            },
             Err(error) => InferredLayout {
                 layout: None,
-                refusals: vec![Refusal { variable: "<state>".to_string(), reason: error.to_string() }],
+                refusals: vec![Refusal {
+                    variable: "<state>".to_string(),
+                    reason: error.to_string(),
+                }],
             },
         }
+    }
+
+    pub fn variable_toks(&self) -> Vec<tla_intern::Tok> {
+        let variables = crate::lock::lock(&self.spec).variables.clone();
+        variables
+            .into_iter()
+            .map(|variable| self.name_tok(variable))
+            .collect()
     }
 
     fn collect_memberships(
@@ -139,7 +165,9 @@ impl ToolInner {
 
     fn variable_ref(&self, node: Nid, variables: &[Nid]) -> Option<Nid> {
         match &self.sema.node(node).data {
-            Data::OpAppl(appl) if appl.operands.is_empty() && variables.contains(&appl.operator) => {
+            Data::OpAppl(appl)
+                if appl.operands.is_empty() && variables.contains(&appl.operator) =>
+            {
                 Some(appl.operator)
             }
             _ => None,

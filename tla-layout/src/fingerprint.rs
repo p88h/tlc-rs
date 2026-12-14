@@ -11,7 +11,9 @@ impl FiniteType {
                 kind::BOOLVALUE,
                 if slots[0] != 0 { b't' } else { b'f' },
             )),
-            Kind::Int { .. } => Ok(fp64.extend_byte_int(fp, kind::INTVALUE, slots[0] as i64 as i32)),
+            Kind::Int { .. } => {
+                Ok(fp64.extend_byte_int(fp, kind::INTVALUE, slots[0] as i64 as i32))
+            }
             Kind::Enum(universe) => match universe.value_at(slots[0] as usize) {
                 Some(member) => Ok(member.fingerprint(fp64, fp)?),
                 None => Err(LayoutError::Outside(format!("universe index {}", slots[0]))),
@@ -29,7 +31,11 @@ impl FiniteType {
                         ),
                         Domain::Keys(_) => domain.key_at(position).fingerprint(fp64, fp)?,
                     };
-                    fp = range.fingerprint(fp64, &slots[position * width..(position + 1) * width], fp)?;
+                    fp = range.fingerprint(
+                        fp64,
+                        &slots[position * width..(position + 1) * width],
+                        fp,
+                    )?;
                 }
                 Ok(fp)
             }
@@ -54,6 +60,12 @@ impl FiniteType {
                     at = next;
                 }
                 Ok(fp)
+            }
+            Kind::Union(variants) => {
+                let variant = variants
+                    .get(slots[0] as usize)
+                    .ok_or_else(|| LayoutError::Outside(format!("union tag {}", slots[0])))?;
+                variant.fingerprint(fp64, &slots[1..=variant.slots()], fp)
             }
             Kind::Subset { members, .. } => {
                 let chosen: i32 = slots.iter().map(|word| word.count_ones() as i32).sum();

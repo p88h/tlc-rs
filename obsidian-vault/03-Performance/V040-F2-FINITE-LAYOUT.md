@@ -43,25 +43,35 @@ Supported types:
 
 ## 4. Measurements
 
-Probe: 3000 states per spec, `-fp 0` polynomial.
+Probe: `-fp 0` polynomial. Declared mode uses 3000 states. Learned mode learns from 2000 states and checks up to 20000.
 
-| Corpus | Equal | Refused | Skipped | Divergent |
-| :--- | ---: | ---: | ---: | ---: |
-| Slow-17 | 9 | 8 | 0 | 0 |
-| tlaplus Examples (206 cfg) | 26 | 114 | 66 | 0 |
+| Class | Meaning |
+| :--- | :--- |
+| equal | Layout from the INVARIANT sets. Every state round trips. |
+| learned | Layout from sampled states. Every checked state is inside. |
+| guard | Layout from sampled states. A later state left the layout. The probe counts it. |
+| refused | No layout. The reason names the variable. |
+
+| Corpus | Equal | Learned | Guard | Refused | Skipped | Divergent |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Slow-17 declared | 9 | 0 | 0 | 8 | 0 | 0 |
+| Slow-17 learned | 9 | 0 | 6 | 1 | 0 | 0 |
+| Examples (206 cfg) declared | 35 | 0 | 0 | 105 | 66 | 0 |
+| Examples (206 cfg) learned | 35 | 66 | 35 | 3 | 66 | 0 |
 
 1. Every encoded state round trips. `Fp64` is identical to the `Value` path.
-2. The unit corpus has `12` tests. The probe has `2` integration tests.
+2. The unit corpus has `18` tests. The probe has `4` integration tests.
+3. The skipped specs fail to construct. The cause is not the layout.
 
 ## 5. Gate finding
 
-Three of the four gate models now infer. One is refused.
+All four gate models have a layout.
 
-| Model | State |
-| :--- | :--- |
-| `ElevatorSafetyMedium`, `ElevatorSafetyLarge` | Equal. 22 and 18 slots. |
-| `MCKVSSafetyMedium` | Equal. 14 slots. |
-| `dijkstra-mutex` | Refused. No invariant gives a type. Needs `G-5`. |
+| Model | Source | State |
+| :--- | :--- | :--- |
+| `ElevatorSafetyMedium`, `ElevatorSafetyLarge` | Declared | Equal. 22 and 18 slots. |
+| `MCKVSSafetyMedium` | Declared | Equal. 14 slots. |
+| `dijkstra-mutex` | Learned | 300000 states, 0 outside, 21 slots. Needs a window of 20000 states. A window of 2000 misses 256 `pc` labels. |
 
 ## 6. Gaps
 
@@ -70,5 +80,19 @@ Three of the four gate models now infer. One is refused.
 | `G-1` | Accept `x \subseteq S` as `x \in SUBSET S`. | Closed |
 | `G-2` | `SUBSET` of a composite universe. | Closed. Bitmask over the sorted members. |
 | `G-3` | Mixed universes (`Floor \cup Elevator`). | Closed. One enum slot, no tag. |
-| `G-4` | Bounded sequences (`Seq(S)` with a length bound). | Open |
-| `G-5` | Types from Init and Next, with a runtime guard. | Open. Owner chose: explicit error, no silent fallback. |
+| `G-4` | Sequences. | Closed for up to 8 distinct lengths. A union variant per length. |
+| `G-5` | Types from sampled states, with a guard. | Closed. `StateShape` learns, `encode` returns `Outside` with the variable name. |
+
+## 7. Types added in this step
+
+| Type | Slots |
+| :--- | :--- |
+| Union of up to 8 variants | 1 tag slot plus the widest variant. |
+| Tuple with mixed element types | Sum of elements. |
+
+## 8. Risk for F3 and F4
+
+1. A learned layout is a sample. A later state can leave it.
+2. The engine must stop with an explicit error. It must not fall back without a message.
+3. Six of the 17 Slow-17 models hit the guard. The causes are late integers and growing sets of messages.
+4. F4 needs an owner decision. Options: wider learning window, or a restart with a widened layout.

@@ -39,7 +39,6 @@ mod range_plan;
 mod range_quant;
 mod resolved;
 mod state_fp;
-mod type_infer;
 mod state_ir;
 mod state_ir_coll;
 mod state_ir_coll_compile;
@@ -49,6 +48,7 @@ mod state_ir_inline;
 mod state_ir_val;
 mod state_ir_val_compile;
 mod strict_analysis;
+mod type_infer;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicI32, Ordering};

@@ -9,9 +9,16 @@ use super::options::Options;
 use super::DEFAULT_CORPUS;
 use crate::domain::errors::{Result, XtaskError};
 
-pub(super) const LAYOUT_CHECK_FLAGS: &[&str] =
-    &["corpus", "list", "filter", "limit", "max-states", "timeout-secs"];
-pub(super) const LAYOUT_PROBE_FLAGS: &[&str] = &["tla", "cfg", "max-states"];
+pub(super) const LAYOUT_CHECK_FLAGS: &[&str] = &[
+    "corpus",
+    "list",
+    "filter",
+    "limit",
+    "max-states",
+    "learn",
+    "timeout-secs",
+];
+pub(super) const LAYOUT_PROBE_FLAGS: &[&str] = &["tla", "cfg", "max-states", "learn"];
 
 const DEFAULT_LIST: &str = "golden/check-corpus.tsv";
 
@@ -20,6 +27,7 @@ pub(super) fn layout_probe_command(options: &Options) -> Result<()> {
         tla: PathBuf::from(options.required("tla")?),
         cfg: PathBuf::from(options.required("cfg")?),
         max_states: options.number::<usize>("max-states")?.unwrap_or(2000),
+        learn: options.number::<usize>("learn")?.unwrap_or(0),
     };
     let line = match layout_probe(request) {
         LayoutProbe::Refused(refusals) => {
@@ -29,8 +37,18 @@ pub(super) fn layout_probe_command(options: &Options) -> Result<()> {
                 .collect();
             format!("refused\t{}", reasons.join(" | "))
         }
-        LayoutProbe::Checked { states, slots, outside, mismatches } => {
-            format!("checked\t{states}\t{slots}\t{outside}\t{}", mismatches.join(" | "))
+        LayoutProbe::Checked {
+            states,
+            slots,
+            outside,
+            mismatches,
+            learned,
+        } => {
+            format!(
+                "checked\t{states}\t{slots}\t{outside}\t{}\t{}",
+                u8::from(learned),
+                mismatches.join(" | ")
+            )
         }
         LayoutProbe::Skipped(reason) => format!("skipped\t{reason}"),
     };
@@ -40,7 +58,13 @@ pub(super) fn layout_probe_command(options: &Options) -> Result<()> {
 
 enum Verdict {
     Refused(String),
-    Checked { states: usize, slots: usize, outside: usize, mismatches: String },
+    Checked {
+        states: usize,
+        slots: usize,
+        outside: usize,
+        learned: bool,
+        mismatches: String,
+    },
     Skipped(String),
     TimedOut,
 }
@@ -51,10 +75,12 @@ pub(super) fn layout_check(options: &Options) -> Result<()> {
     let filter = options.get("filter").map(str::to_string);
     let limit = options.number::<usize>("limit")?;
     let max_states = options.number::<usize>("max-states")?.unwrap_or(2000);
+    let learn = options.number::<usize>("learn")?.unwrap_or(0);
     let timeout = Duration::from_secs(options.number::<u64>("timeout-secs")?.unwrap_or(60));
     let text = std::fs::read_to_string(&list)
         .map_err(|e| XtaskError::io(format!("lendo {}", list.display()), e))?;
-    let exe = std::env::current_exe().map_err(|e| XtaskError::io("localizando o xtask".to_string(), e))?;
+    let exe = std::env::current_exe()
+        .map_err(|e| XtaskError::io("localizando o xtask".to_string(), e))?;
     let mut entries: Vec<(&str, PathBuf, PathBuf)> = Vec::new();
     for line in text.lines().skip(1) {
         let mut columns = line.split('\t');
@@ -65,7 +91,10 @@ pub(super) fn layout_check(options: &Options) -> Result<()> {
             (Some(tla), Some(cfg)) if tla.ends_with(".tla") && cfg.ends_with(".cfg") => {
                 (corpus.join(tla), corpus.join(cfg))
             }
-            _ => (corpus.join(format!("{id}.tla")), corpus.join(format!("{id}.cfg"))),
+            _ => (
+                corpus.join(format!("{id}.tla")),
+                corpus.join(format!("{id}.cfg")),
+            ),
         };
         entries.push((id, tla, cfg));
     }
@@ -85,7 +114,7 @@ pub(super) fn layout_check(options: &Options) -> Result<()> {
             break;
         }
         ran += 1;
-        let verdict = run_probe(&exe, &tla, &cfg, max_states, timeout);
+        let verdict = run_probe(&exe, &tla, &cfg, (max_states, learn), timeout);
         match verdict {
             Verdict::Refused(reason) => {
                 *counts.entry("refused").or_default() += 1;
@@ -95,11 +124,37 @@ pub(super) fn layout_check(options: &Options) -> Result<()> {
                 }
                 println!("refused  {id}: {reason}");
             }
-            Verdict::Checked { states, slots, outside, mismatches } => {
+            Verdict::Checked {
+                states,
+                slots,
+                outside,
+                learned,
+                mismatches,
+            } => {
                 total_states += states;
-                let class = if mismatches.is_empty() && outside == 0 { "equal" } else { "DIFF" };
+                let other = mismatches
+                    .split(" | ")
+                    .any(|m| !m.is_empty() && !m.starts_with("outside:"));
+                let class = if mismatches.is_empty() && outside == 0 {
+                    if learned {
+                        "learned"
+                    } else {
+                        "equal"
+                    }
+                } else if learned && !other {
+                    "guard"
+                } else {
+                    "DIFF"
+                };
                 *counts.entry(class).or_default() += 1;
-                println!("{class:<8} {id}: states={states} slots={slots} outside={outside}");
+                println!(
+                    "{class:<8} {id}: states={states} slots={slots} outside={outside} {}",
+                    if class == "guard" {
+                        mismatches.as_str()
+                    } else {
+                        ""
+                    }
+                );
                 if class == "DIFF" {
                     failures.push(format!("{id}: {mismatches}"));
                 }
@@ -127,11 +182,20 @@ pub(super) fn layout_check(options: &Options) -> Result<()> {
     if failures.is_empty() {
         Ok(())
     } else {
-        Err(XtaskError::Process(format!("layout divergences:\n{}", failures.join("\n"))))
+        Err(XtaskError::Process(format!(
+            "layout divergences:\n{}",
+            failures.join("\n")
+        )))
     }
 }
 
-fn run_probe(exe: &Path, tla: &Path, cfg: &Path, max_states: usize, timeout: Duration) -> Verdict {
+fn run_probe(
+    exe: &Path,
+    tla: &Path,
+    cfg: &Path,
+    limits: (usize, usize),
+    timeout: Duration,
+) -> Verdict {
     let child = Command::new(exe)
         .arg("layout-probe")
         .arg("--tla")
@@ -139,7 +203,9 @@ fn run_probe(exe: &Path, tla: &Path, cfg: &Path, max_states: usize, timeout: Dur
         .arg("--cfg")
         .arg(cfg)
         .arg("--max-states")
-        .arg(max_states.to_string())
+        .arg(limits.0.to_string())
+        .arg("--learn")
+        .arg(limits.1.to_string())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn();
@@ -167,7 +233,7 @@ fn run_probe(exe: &Path, tla: &Path, cfg: &Path, max_states: usize, timeout: Dur
 }
 
 fn parse(line: &str) -> Verdict {
-    let mut parts = line.splitn(5, '\t');
+    let mut parts = line.splitn(6, '\t');
     match parts.next() {
         Some("refused") => Verdict::Refused(parts.next().unwrap_or("").to_string()),
         Some("checked") => {
@@ -175,7 +241,14 @@ fn parse(line: &str) -> Verdict {
             let states = number(parts.next());
             let slots = number(parts.next());
             let outside = number(parts.next());
-            Verdict::Checked { states, slots, outside, mismatches: parts.next().unwrap_or("").to_string() }
+            let learned = number(parts.next()) == 1;
+            Verdict::Checked {
+                states,
+                slots,
+                outside,
+                learned,
+                mismatches: parts.next().unwrap_or("").to_string(),
+            }
         }
         Some("skipped") => Verdict::Skipped(parts.next().unwrap_or("").to_string()),
         _ => Verdict::Skipped(format!("no verdict (crash): {line}")),

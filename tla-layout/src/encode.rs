@@ -34,7 +34,9 @@ impl FiniteType {
                     return Err(outside("a record", value));
                 };
                 let (names, values) = record.normalized_parts()?;
-                if names.len() != fields.len() || names.iter().zip(fields).any(|(n, f)| *n != f.name) {
+                if names.len() != fields.len()
+                    || names.iter().zip(fields).any(|(n, f)| *n != f.name)
+                {
                     return Err(outside("a record with the declared field names", value));
                 }
                 let mut at = 0;
@@ -56,6 +58,7 @@ impl FiniteType {
                 Ok(())
             }
             Kind::Subset { members, .. } => encode_subset(members, value, out),
+            Kind::Union(variants) => encode_union(variants, value, out),
         }
     }
 }
@@ -120,7 +123,10 @@ fn check_domain(
         (None, Some(found)) => match domain {
             Domain::Interval { low, high } => found.low == *low && found.high == *high,
             Domain::Keys(_) => (0..count).all(|i| {
-                domain.key_at(i).equals(&Value::Int(found.low.wrapping_add(i as i32))).unwrap_or(false)
+                domain
+                    .key_at(i)
+                    .equals(&Value::Int(found.low.wrapping_add(i as i32)))
+                    .unwrap_or(false)
             }),
         },
         (Some(keys), _) => keys
@@ -138,11 +144,10 @@ fn check_domain(
 
 fn encode_subset(members: &[Value], value: &Value, out: &mut [u64]) -> Result<(), LayoutError> {
     out.fill(0);
-    let elems: Vec<Value> = match value {
-        Value::Set(set) => set.normalized_elems()?.to_vec(),
-        Value::Interval(interval) => interval.as_values()?,
-        _ => return Err(outside("an enumerated set", value)),
-    };
+    let elems = crate::observe::enumerate(value).map_err(|error| match error {
+        LayoutError::Unsupported(_) => outside("an enumerated set", value),
+        other => other,
+    })?;
     for member in &elems {
         let Some(position) = member_index(members, member)? else {
             return Err(outside("a subset of the declared universe", member));
@@ -150,4 +155,29 @@ fn encode_subset(members: &[Value], value: &Value, out: &mut [u64]) -> Result<()
         out[position / 64] |= 1u64 << (position % 64);
     }
     Ok(())
+}
+
+fn encode_union(
+    variants: &[FiniteType],
+    value: &Value,
+    out: &mut [u64],
+) -> Result<(), LayoutError> {
+    let mut refusals: Vec<String> = Vec::new();
+    for (tag, variant) in variants.iter().enumerate() {
+        let mut scratch = vec![0u64; variant.slots()];
+        match variant.encode(value, &mut scratch) {
+            Ok(()) => {
+                out.fill(0);
+                out[0] = tag as u64;
+                out[1..=scratch.len()].copy_from_slice(&scratch);
+                return Ok(());
+            }
+            Err(LayoutError::Outside(detail)) => refusals.push(detail),
+            Err(other) => return Err(other),
+        }
+    }
+    Err(LayoutError::Outside(format!(
+        "no variant of the union holds the value: {}",
+        refusals.join("; ")
+    )))
 }

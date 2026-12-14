@@ -35,7 +35,9 @@ impl Universe {
             return Err(unsupported("an empty universe has no members"));
         }
         if values.iter().any(|value| key_of(value).is_none()) {
-            return Err(unsupported("a universe holds only booleans, integers, strings or model values"));
+            return Err(unsupported(
+                "a universe holds only booleans, integers, strings or model values",
+            ));
         }
         let Value::Set(set) = Value::set(values, false) else {
             return Err(unsupported("a non-empty set is a set enumeration"));

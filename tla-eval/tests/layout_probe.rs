@@ -42,8 +42,19 @@ fn write_spec(name: &str, cfg: &str) -> (PathBuf, PathBuf) {
 #[test]
 fn every_state_round_trips_with_the_value_fingerprint() {
     let (tla, cfg) = write_spec("ok", "SPECIFICATION Spec\nINVARIANT TypeOK\n");
-    match layout_probe(LayoutProbeRequest { tla, cfg, max_states: 5000 }) {
-        LayoutProbe::Checked { states, outside, mismatches, slots } => {
+    match layout_probe(LayoutProbeRequest {
+        tla,
+        cfg,
+        max_states: 5000,
+        learn: 0,
+    }) {
+        LayoutProbe::Checked {
+            states,
+            outside,
+            mismatches,
+            slots,
+            ..
+        } => {
             assert!(states > 100, "states: {states}");
             assert_eq!((outside, mismatches.len()), (0, 0), "{mismatches:?}");
             assert!(slots > 8, "slots: {slots}");
@@ -55,10 +66,63 @@ fn every_state_round_trips_with_the_value_fingerprint() {
 #[test]
 fn a_variable_without_a_type_invariant_is_refused_by_name() {
     let (tla, cfg) = write_spec("none", "SPECIFICATION Spec\n");
-    match layout_probe(LayoutProbeRequest { tla, cfg, max_states: 100 }) {
+    match layout_probe(LayoutProbeRequest {
+        tla,
+        cfg,
+        max_states: 100,
+        learn: 0,
+    }) {
         LayoutProbe::Refused(refusals) => {
             assert_eq!(refusals.len(), 6, "{refusals:?}");
             assert!(refusals[0].reason.contains("no invariant"), "{refusals:?}");
+        }
+        other => panic!("unexpected probe result: {other:?}"),
+    }
+}
+
+#[test]
+fn a_learned_layout_round_trips_every_state_without_a_type_invariant() {
+    let (tla, cfg) = write_spec("learn", "SPECIFICATION Spec\n");
+    match layout_probe(LayoutProbeRequest {
+        tla,
+        cfg,
+        max_states: 5000,
+        learn: 5000,
+    }) {
+        LayoutProbe::Checked {
+            states,
+            outside,
+            mismatches,
+            learned,
+            ..
+        } => {
+            assert!(learned && states > 100, "states: {states}");
+            assert_eq!((outside, mismatches.len()), (0, 0), "{mismatches:?}");
+        }
+        other => panic!("unexpected probe result: {other:?}"),
+    }
+}
+
+#[test]
+fn a_state_outside_the_learned_layout_is_counted_not_hidden() {
+    let (tla, cfg) = write_spec("guard", "SPECIFICATION Spec\n");
+    match layout_probe(LayoutProbeRequest {
+        tla,
+        cfg,
+        max_states: 5000,
+        learn: 3,
+    }) {
+        LayoutProbe::Checked {
+            outside,
+            mismatches,
+            learned,
+            ..
+        } => {
+            assert!(learned && outside > 0, "outside: {outside}");
+            assert!(
+                mismatches.iter().all(|m| m.starts_with("outside:")),
+                "{mismatches:?}"
+            );
         }
         other => panic!("unexpected probe result: {other:?}"),
     }
