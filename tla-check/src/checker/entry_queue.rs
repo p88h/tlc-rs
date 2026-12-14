@@ -5,7 +5,6 @@ use tla_eval::state::StateMut;
 
 use crate::store::{RamSlabBudget, RawQueueEntry, SideTable, SlabQueue};
 
-/// Um estado na fila: o estado e a posição dele no traço (o `uid` do `TLCState`).
 #[derive(Clone)]
 pub(crate) struct Entry {
     pub state: Arc<StateMut>,
