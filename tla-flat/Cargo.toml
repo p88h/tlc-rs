@@ -1,0 +1,8 @@
+[package]
+name = "tla-flat"
+version = "0.3.0"
+edition = "2021"
+publish = false
+description = "IR plano de transicao de estados, validador, interpretador de referencia e porta do motor de execucao do tla-rs"
+
+[dependencies]
