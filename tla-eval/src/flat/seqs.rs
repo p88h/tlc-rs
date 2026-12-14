@@ -91,7 +91,7 @@ impl Cx<'_> {
         len
     }
 
-    fn zeroed(&mut self, dst: &Place, from: usize, count: usize) {
+    pub(super) fn zeroed(&mut self, dst: &Place, from: usize, count: usize) {
         if count == 0 {
             return;
         }

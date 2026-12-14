@@ -1,5 +1,5 @@
 use tla_flat::{Addr, BinOp, Op, Reg, Region};
-use tla_layout::{enumerate, FiniteType, Universe};
+use tla_layout::{enumerate, FiniteType, Kind, Universe};
 use tla_sema::graph::Nid;
 use tla_value::Value;
 
@@ -57,6 +57,7 @@ impl Cx<'_> {
             });
         }
         let sv = self.val(range, env, None)?;
+        let sv = self.pick(&sv, |ty| matches!(ty.kind(), Kind::Subset { .. }))?;
         let (mask, ty) = self.reg_of(&sv)?;
         Self::subset_members(&ty)?;
         Ok(Bound::Bits { mask, ty })

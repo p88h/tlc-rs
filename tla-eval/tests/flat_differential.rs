@@ -113,6 +113,44 @@ Spec == Init /\ [][Next]_<<q, out>>
 ====
 "#;
 
+const UNIONS: &str = r#"---- MODULE Unions ----
+EXTENDS Integers, Sequences
+Procs == {"a", "b", "c"}
+VARIABLES kind, t, stack, out, b
+TypeOK == /\ kind \in {"none", "proc", "set"}
+          /\ out \in 0..3
+Linked == kind = "proc" => b[t] \in BOOLEAN
+Pending == kind = "set" => t # {}
+Init == /\ kind = "none" /\ t = "none" /\ stack = <<>> /\ out = 0
+        /\ b = [p \in Procs |-> FALSE]
+Share == /\ kind = "none" /\ kind' = "set" /\ t' = Procs \ {"a"}
+         /\ UNCHANGED <<stack, out, b>>
+Choose == /\ kind = "none"
+          /\ \E p \in Procs : kind' = "proc" /\ t' = p
+          /\ UNCHANGED <<stack, out, b>>
+Mark == /\ kind = "proc"
+        /\ b' = [b EXCEPT ![t] = TRUE]
+        /\ kind' = "none" /\ t' = "none"
+        /\ UNCHANGED <<stack, out>>
+Drain == /\ kind = "set"
+         /\ \E j \in t : /\ t' = t \ {j}
+                         /\ kind' = IF t \ {j} = {} THEN "none" ELSE "set"
+         /\ UNCHANGED <<stack, out, b>>
+PushX == /\ Len(stack) < 2
+         /\ stack' = Append(stack, [pc |-> "x", n |-> out])
+         /\ UNCHANGED <<kind, t, out, b>>
+PushY == /\ Len(stack) < 2
+         /\ stack' = Append(stack, [pc |-> "y"])
+         /\ UNCHANGED <<kind, t, out, b>>
+Pop == /\ stack # <<>>
+       /\ out' = IF Head(stack).pc = "x" THEN Head(stack).n ELSE 3
+       /\ stack' = Tail(stack)
+       /\ UNCHANGED <<kind, t, b>>
+Next == Share \/ Choose \/ Mark \/ Drain \/ PushX \/ PushY \/ Pop
+Spec == Init /\ [][Next]_<<kind, t, stack, out, b>>
+====
+"#;
+
 fn write_spec(name: &str, learn: usize, spec: &str, cfg_text: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!("tla-flat-{name}-{learn}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create dir");
@@ -197,4 +235,10 @@ fn the_flat_engine_matches_the_interpreter_on_nondeterministic_assignment_when_l
 fn the_flat_engine_matches_the_interpreter_on_sequences() {
     let cfg = "SPECIFICATION Spec\nINVARIANT TypeOK Bounded\n";
     assert_checked(probe("Seqs", SEQS, cfg, 5000), 2);
+}
+
+#[test]
+fn the_flat_engine_matches_the_interpreter_on_union_values() {
+    let cfg = "SPECIFICATION Spec\nINVARIANT TypeOK Linked Pending\n";
+    assert_checked(probe("Unions", UNIONS, cfg, 5000), 3);
 }

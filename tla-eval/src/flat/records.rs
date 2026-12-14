@@ -33,13 +33,26 @@ impl Cx<'_> {
     }
 
     pub fn record_val(&mut self, args: &[Nid], env: &Env, want: Option<&FiniteType>) -> Res<Sv> {
-        let mut named = Vec::with_capacity(args.len());
+        let mut pairs = Vec::with_capacity(args.len());
         for &pair in args {
             let operands = self.tool.sema.op_appl(pair).operands.clone();
             if operands.len() != 2 {
                 return Err("a record field without a value".to_string());
             }
-            let name = self.field_name(operands[0])?;
+            pairs.push((self.field_name(operands[0])?, operands[1]));
+        }
+        let narrowed = Self::narrow(want, |variant| match variant.kind() {
+            Kind::Record(fields) => {
+                fields.len() == pairs.len()
+                    && fields
+                        .iter()
+                        .all(|f| pairs.iter().any(|(n, _)| *n == f.name))
+            }
+            _ => false,
+        });
+        let want = narrowed.as_ref();
+        let mut named = Vec::with_capacity(args.len());
+        for (name, value) in pairs {
             let hint = match want.map(FiniteType::kind) {
                 Some(Kind::Record(fields)) => fields
                     .iter()
@@ -47,7 +60,7 @@ impl Cx<'_> {
                     .map(|field| field.ty.clone()),
                 _ => None,
             };
-            let sv = self.val(operands[1], env, hint.as_ref())?;
+            let sv = self.val(value, env, hint.as_ref())?;
             named.push((name, sv));
         }
         let ty = match want {
@@ -86,6 +99,12 @@ impl Cx<'_> {
     }
 
     pub fn tuple_val(&mut self, args: &[Nid], env: &Env, want: Option<&FiniteType>) -> Res<Sv> {
+        let narrowed = Self::narrow(want, |variant| match variant.kind() {
+            Kind::Seq { .. } => true,
+            Kind::Tuple(elems) => elems.len() == args.len(),
+            _ => false,
+        });
+        let want = narrowed.as_ref();
         if let Some(ty) = want.filter(|ty| matches!(ty.kind(), Kind::Seq { .. })) {
             return self.seq_literal(args, env, ty);
         }

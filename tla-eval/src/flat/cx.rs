@@ -8,7 +8,7 @@ use tla_value::error::catch_throwable;
 use tla_value::Value;
 
 use super::builder::Builder;
-use super::convert::{encode_all, encode_one, plan, Conv};
+use super::convert::{encode_all, encode_one, encode_opt, partial, plan, Conv, ABSENT};
 use super::value::{Env, Place, Res, Sv};
 use crate::context::Context;
 use crate::obj::Obj;
@@ -269,9 +269,19 @@ impl<'a> Cx<'a> {
             Sv::Const(value) => Ok(encode_one(ty, value)?.map(|word| self.b.konst(word as i64))),
             other => {
                 let (reg, from) = self.reg_of(other)?;
-                let conv = plan(&from, ty)
-                    .ok_or_else(|| "the value does not fit the target type".to_string())?;
-                Ok(Some(self.convert(reg, conv)))
+                match plan(&from, ty) {
+                    Some(conv) => Ok(Some(self.convert(reg, conv))),
+                    None if !self.flags.is_empty() => {
+                        let conv = partial(&from, ty)
+                            .ok_or_else(|| format!("the value of type {from} does not fit {ty}"))?;
+                        let index = self.convert(reg, conv);
+                        let absent = self.b.konst(ABSENT as i64);
+                        let outside = self.b.bin(BinOp::Eq, index, absent);
+                        self.soft_violation(outside);
+                        Ok(Some(index))
+                    }
+                    None => Err(format!("the value of type {from} does not fit {ty}")),
+                }
             }
         }
     }
@@ -311,11 +321,33 @@ impl<'a> Cx<'a> {
             Sv::Const(Value::Bool(flag)) => Ok(self.b.konst(i64::from(*flag))),
             Sv::Const(_) => Err("a non-boolean constant used as a condition".to_string()),
             other => {
-                let (reg, ty) = self.reg_of(other)?;
+                let other = self.pick(other, |ty| matches!(ty.kind(), Kind::Bool))?;
+                let (reg, ty) = self.reg_of(&other)?;
+                if let Kind::Enum(universe) = ty.kind() {
+                    let words: Vec<u64> = universe
+                        .elems()
+                        .iter()
+                        .map(|value| match value {
+                            Value::Bool(flag) => u64::from(*flag),
+                            _ => 2,
+                        })
+                        .collect();
+                    if words.iter().any(|word| *word < 2) {
+                        let all = words.iter().all(|word| *word < 2);
+                        let truth = self.convert(reg, Conv::Table(words));
+                        if !all {
+                            let two = self.b.konst(2);
+                            let bad = self.b.bin(BinOp::Eq, truth, two);
+                            self.b
+                                .trap_if(bad, "a value that is not boolean used as a condition");
+                        }
+                        return Ok(truth);
+                    }
+                }
                 if matches!(ty.kind(), Kind::Bool) {
                     Ok(reg)
                 } else {
-                    Err("a non-boolean value used as a condition".to_string())
+                    Err(format!("a value of type {ty} used as a condition"))
                 }
             }
         }
@@ -324,7 +356,15 @@ impl<'a> Cx<'a> {
     pub fn store_sv(&mut self, dst: &Place, sv: &Sv) -> Res<()> {
         match sv {
             Sv::Const(value) => {
-                let words = encode_all(&dst.ty, value)?;
+                let words = match encode_opt(&dst.ty, value)? {
+                    Some(words) => words,
+                    None if !self.flags.is_empty() => {
+                        let always = self.b.konst(1);
+                        self.soft_violation(always);
+                        return Ok(());
+                    }
+                    None => return Err(encode_all(&dst.ty, value).err().unwrap_or_default()),
+                };
                 if let [word] = words[..] {
                     let reg = self.b.konst(word as i64);
                     self.b.store(dst.addr(), reg);
@@ -343,6 +383,9 @@ impl<'a> Cx<'a> {
                 Ok(())
             }
             other => {
+                if matches!(dst.ty.kind(), Kind::Union(_)) {
+                    return self.store_union(dst, other);
+                }
                 if dst.ty.slots() != 1 {
                     return Err("a value of another type cannot fill a composite place".to_string());
                 }
@@ -415,10 +458,7 @@ impl<'a> Cx<'a> {
     pub fn check_flags(&mut self) {
         let flags = self.flags.clone();
         for flag in flags {
-            let message = format!(
-                "a value left the integer range of the state layout in {}",
-                self.label
-            );
+            let message = format!("a value left the state layout in {}", self.label);
             self.b.trap_if(flag, &message);
         }
     }

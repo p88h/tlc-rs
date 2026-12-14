@@ -24,16 +24,26 @@ impl Cx<'_> {
         }
     }
 
-    fn pair(&mut self, a: Nid, b: Nid, env: &Env) -> Res<(Sv, Sv)> {
+    fn pair(&mut self, a: Nid, b: Nid, env: &Env, sets: bool) -> Res<(Sv, Sv)> {
+        let unwrap = |cx: &mut Self, sv: Sv| -> Res<Sv> {
+            if sets {
+                cx.pick(&sv, |ty| matches!(ty.kind(), Kind::Subset { .. }))
+            } else {
+                Ok(sv)
+            }
+        };
         if self.is_enum_node(a) && !self.is_enum_node(b) {
             let sb = self.val(b, env, None)?;
+            let sb = unwrap(self, sb)?;
             let want = type_of(&sb);
             let sa = self.val(a, env, want.as_ref())?;
             Ok((sa, sb))
         } else {
             let sa = self.val(a, env, None)?;
+            let sa = unwrap(self, sa)?;
             let want = type_of(&sa);
             let sb = self.val(b, env, want.as_ref())?;
+            let sb = unwrap(self, sb)?;
             Ok((sa, sb))
         }
     }
@@ -43,7 +53,7 @@ impl Cx<'_> {
     }
 
     pub fn equal(&mut self, a: Nid, b: Nid, env: &Env, negate: bool) -> Res<Reg> {
-        let (sa, sb) = self.pair(a, b, env)?;
+        let (sa, sb) = self.pair(a, b, env, false)?;
         self.eq_sv(&sa, &sb, negate)
     }
 
@@ -133,6 +143,7 @@ impl Cx<'_> {
             return Ok(out);
         }
         let ss = self.val(set, env, None)?;
+        let ss = self.pick(&ss, |ty| matches!(ty.kind(), Kind::Subset { .. }))?;
         let (mask, ty) = self.reg_of(&ss)?;
         let (_, members) = Self::subset_members(&ty)?;
         match self.bit_of(sx, &members)? {
@@ -218,7 +229,7 @@ impl Cx<'_> {
     }
 
     pub fn subseteq(&mut self, a: Nid, b: Nid, env: &Env) -> Res<Reg> {
-        let (sa, sb) = self.pair(a, b, env)?;
+        let (sa, sb) = self.pair(a, b, env, true)?;
         let ty = Self::reference_type(&sa, &sb)?;
         let (ma, ea) = self.mask_in(&sa, &ty)?;
         let (mb, _) = self.mask_in(&sb, &ty)?;
@@ -232,7 +243,7 @@ impl Cx<'_> {
     }
 
     pub fn set_op(&mut self, opcode: i32, a: Nid, b: Nid, env: &Env) -> Res<Sv> {
-        let (sa, sb) = self.pair(a, b, env)?;
+        let (sa, sb) = self.pair(a, b, env, true)?;
         let ty = Self::reference_type(&sa, &sb)?;
         let (ma, ea) = self.mask_in(&sa, &ty)?;
         let (mb, eb) = self.mask_in(&sb, &ty)?;

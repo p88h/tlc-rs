@@ -78,6 +78,20 @@ pub(super) fn plan(from: &FiniteType, to: &FiniteType) -> Option<Conv> {
     }
 }
 
+pub(super) fn partial(from: &FiniteType, to: &FiniteType) -> Option<Conv> {
+    let Kind::Enum(target) = to.kind() else {
+        return None;
+    };
+    let find = |value: &Value| target.index_of(value).map_or(ABSENT, |at| at as u64);
+    match from.kind() {
+        Kind::Enum(source) => Some(Conv::Table(source.elems().iter().map(find).collect())),
+        Kind::Int { low, high } => {
+            int_lookup(*low, *high, |number| Some(find(&Value::Int(number))))
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn encode_one(ty: &FiniteType, value: &Value) -> Res<Option<u64>> {
     if ty.slots() != 1 {
         return Err(format!("a constant cannot fill {} slots here", ty.slots()));

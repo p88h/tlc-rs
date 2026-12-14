@@ -3,7 +3,7 @@ use tla_layout::{Domain, FiniteType, Kind};
 use tla_sema::graph::{Data, Nid};
 use tla_value::Value;
 
-use super::convert::{domain_position, plan, subset_parts};
+use super::convert::{domain_position, int_lookup, subset_parts, Conv, ABSENT};
 use super::cx::{Cx, Index, Resolved, AT};
 use super::value::{Env, Res, Sv};
 use crate::opcode::*;
@@ -265,24 +265,7 @@ impl Cx<'_> {
                     .map_err(|error| error.to_string()),
             }
         };
-        let (left, right) = (typed(a)?, typed(b)?);
-        if left.slots() != 1 || right.slots() != 1 {
-            return Ok(want.cloned().unwrap_or(left));
-        }
-        match (left.kind(), right.kind()) {
-            (Kind::Int { low: a, high: b }, Kind::Int { low: c, high: d }) => {
-                Ok(FiniteType::int(*a.min(c), *b.max(d)))
-            }
-            (Kind::Enum(x), Kind::Enum(y)) => {
-                let mut elems = x.elems().to_vec();
-                elems.extend(y.elems().iter().cloned());
-                let universe =
-                    tla_layout::Universe::new(elems).map_err(|error| error.to_string())?;
-                Ok(FiniteType::enumeration(universe))
-            }
-            _ if left.same_as(&right) => Ok(left),
-            _ => Ok(want.cloned().unwrap_or(left)),
-        }
+        join_ty(want, &typed(a)?, &typed(b)?)
     }
 
     fn if_val(&mut self, args: &[Nid], env: &Env, want: Option<&FiniteType>) -> Res<Sv> {
@@ -354,6 +337,7 @@ impl Cx<'_> {
                 Err("a record selection of a field the layout does not have".to_string())
             }
             (Kind::Seq { .. }, key) => self.seq_index(place, key),
+            (Kind::Union(_), key) => self.union_apply(place, key),
             _ => Err("an application of a value that is neither function nor record".to_string()),
         }
     }
@@ -364,22 +348,14 @@ impl Cx<'_> {
                 .map(Index::Static)
                 .ok_or_else(|| "a constant argument outside the function domain".to_string()),
             other => {
-                let (reg, ty) = self.reg_of(other)?;
-                match (domain, ty.kind()) {
-                    (Domain::Keys(universe), Kind::Enum(from)) => {
-                        let source = FiniteType::enumeration(
-                            tla_layout::Universe::new(from.elems().to_vec())
-                                .map_err(|e| e.to_string())?,
-                        );
-                        let target = FiniteType::enumeration(
-                            tla_layout::Universe::new(universe.elems().to_vec())
-                                .map_err(|e| e.to_string())?,
-                        );
-                        let conv = plan(&source, &target).ok_or_else(|| {
-                            "an argument that may fall outside the function domain".to_string()
-                        })?;
-                        Ok(Index::Dynamic(self.convert(reg, conv)))
+                let other = match domain {
+                    Domain::Keys(_) => self.pick(other, |ty| matches!(ty.kind(), Kind::Enum(_)))?,
+                    Domain::Interval { .. } => {
+                        self.pick(other, |ty| matches!(ty.kind(), Kind::Int { .. }))?
                     }
+                };
+                let (reg, ty) = self.reg_of(&other)?;
+                match (domain, ty.kind()) {
                     (Domain::Interval { low, high }, Kind::Int { low: lo, high: hi }) => {
                         if lo < low || hi > high {
                             let floor = self.b.konst(i64::from(*low));
@@ -392,15 +368,78 @@ impl Cx<'_> {
                         let shift = self.b.konst(-i64::from(*low));
                         Ok(Index::Dynamic(self.b.bin(BinOp::AddW, reg, shift)))
                     }
-                    _ => Err("an argument of a type that does not match the domain".to_string()),
+                    _ => self.key_table(domain, reg, &ty).map(Index::Dynamic),
                 }
             }
         }
+    }
+
+    fn key_table(&mut self, domain: &Domain, reg: Reg, ty: &FiniteType) -> Res<Reg> {
+        let position =
+            |value: &Value| domain_position(domain, value).map_or(ABSENT, |at| at as u64);
+        let conv = match ty.kind() {
+            Kind::Enum(universe) => {
+                let words: Vec<u64> = universe.elems().iter().map(position).collect();
+                if words
+                    .iter()
+                    .enumerate()
+                    .all(|(at, word)| *word == at as u64)
+                {
+                    Conv::Id
+                } else {
+                    Conv::Table(words)
+                }
+            }
+            Kind::Bool => Conv::Table(vec![
+                position(&Value::Bool(false)),
+                position(&Value::Bool(true)),
+            ]),
+            Kind::Int { low, high } => {
+                int_lookup(*low, *high, |number| Some(position(&Value::Int(number))))
+                    .ok_or_else(|| "an integer argument over a range too wide".to_string())?
+            }
+            _ => return Err("an argument of a type that does not match the domain".to_string()),
+        };
+        let total = match &conv {
+            Conv::Table(words) | Conv::Shifted(_, words) => words.iter().all(|w| *w != ABSENT),
+            _ => true,
+        };
+        let index = self.convert(reg, conv);
+        if !total {
+            let absent = self.b.konst(ABSENT as i64);
+            let outside = self.b.bin(BinOp::Eq, index, absent);
+            self.b
+                .trap_if(outside, "function applied outside its domain");
+        }
+        Ok(index)
     }
 
     pub fn subset_members(ty: &FiniteType) -> Res<(FiniteType, std::sync::Arc<Vec<Value>>)> {
         subset_parts(ty)
             .map(|(elem, members)| (elem.clone(), members.clone()))
             .ok_or_else(|| "a set that does not fit one machine word".to_string())
+    }
+}
+
+pub(super) fn join_ty(
+    want: Option<&FiniteType>,
+    left: &FiniteType,
+    right: &FiniteType,
+) -> Res<FiniteType> {
+    if left.slots() != 1 || right.slots() != 1 {
+        return Ok(want.cloned().unwrap_or_else(|| left.clone()));
+    }
+    match (left.kind(), right.kind()) {
+        (Kind::Int { low: a, high: b }, Kind::Int { low: c, high: d }) => {
+            Ok(FiniteType::int(*a.min(c), *b.max(d)))
+        }
+        (Kind::Enum(x), Kind::Enum(y)) => {
+            let mut elems = x.elems().to_vec();
+            elems.extend(y.elems().iter().cloned());
+            let universe = tla_layout::Universe::new(elems).map_err(|error| error.to_string())?;
+            Ok(FiniteType::enumeration(universe))
+        }
+        _ if left.same_as(right) => Ok(left.clone()),
+        _ => Ok(want.cloned().unwrap_or_else(|| left.clone())),
     }
 }

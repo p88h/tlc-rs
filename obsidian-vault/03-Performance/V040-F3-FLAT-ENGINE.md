@@ -68,11 +68,11 @@ The construct map is in `V040-F3-ONTOLOGY.md`.
 | `M2` | Compiler subset for `KeyValueStore`: functions, `EXCEPT`, sets as masks, `\E`, `UNCHANGED`. | Done. |
 | `M3` | Differential harness: flat engine against the interpreter on every probed state. | Done. `xtask flat-check`. |
 | `M4` | Compiler coverage for `Elevator`: records, `CHOOSE`, set filter and map, `ENABLED`. | Done for the `Elevator` subset. Open items in section 7. |
-| `M5` | Compiler coverage for `dijkstra-mutex`: unions, string labels. | Open |
+| `M5` | Compiler coverage for `dijkstra-mutex`: unions, string labels. | Done. Open items in section 7. |
 | `M6` | `jit/tla-jit`: Cranelift lowering and differential against `Reference`. | Open |
 | `M7` | Gate `G2`: JIT against F1 on the four models. | Open |
 
-## 7. Results of M2, M3 and M4
+## 7. Results of M2 to M5
 
 | Run | Result |
 | :--- | :--- |
@@ -80,8 +80,9 @@ The construct map is in `V040-F3-ONTOLOGY.md`.
 | `Elevator` Small | `4122` states, `14232` successors, `8244` invariant checks. Zero diffs. |
 | `Elevator` Medium | `20595` states, `183248` successors, `41190` invariant checks. Zero diffs. |
 | `Elevator` Large, `1500000` limit | `541025` states, `7430471` successors, `1082050` invariant checks. Zero diffs. |
-| Corpus A, `3000` states, learned layout | `87` equal, `0` DIFF, `26` idle, `79` refused, `51` skipped, `4` no layout. |
-| Integration test `flat_differential` | Declared layout, learned layout, and the `Arith`, `NonDet` and `Seqs` specs. All equal. |
+| `dijkstra-mutex` Safety-4-processors, `20000` limit | `13839` states compared, `61026` successors, `13935` invariant checks. Zero diffs. |
+| Corpus A, `3000` states, learned layout | `92` equal, `0` DIFF, `28` idle, `72` refused, `51` skipped, `4` no layout. |
+| Integration test `flat_differential` | Declared layout, learned layout, and the `Arith`, `NonDet`, `Seqs` and `Unions` specs. All equal. |
 | Unit tests `tla-flat` | `15` tests. Five cover floor division and positive modulus. |
 
 1. A learned layout arrives late. The harness replays the early states after the layout is known.
@@ -110,18 +111,29 @@ The construct map is in `V040-F3-ONTOLOGY.md`.
 | `x' \in S` | A loop over the set. Each member fills the primed variable. The rest of the action runs inside the loop. |
 | Composite equality | A slot loop. Zero padding makes the compare exact. |
 
-### Refusal work list (top reasons, corpus A)
+### Unions and soft violations (M5)
+
+| Item | Decision |
+| :--- | :--- |
+| Store into a `Union` | Pick the first variant that holds every value of the source. Write the tag. Zero the unused payload. |
+| Ambiguity | The compiler refuses a store when an earlier variant can hold the same value. |
+| Read of a scalar or set | `pick` selects the one variant the use needs. A tag check traps on another variant. |
+| Selection `u.f`, `u[k]` | One variant applies: tag check, then direct place. Several apply: one arm per variant, result in `Scratch`. |
+| `EXCEPT` through a `Union` | Refused. The result would not alias the stored value. |
+| Constant or enum value outside the layout | A soft flag marks the path. The state leaves the layout. The check reports it. |
+| Function argument outside the domain | Lookup table with `ABSENT`. A trap fires only when the argument is absent. |
+
+### Refusal work list (top reasons, corpus A, after M5)
 
 | Count | Reason | Milestone |
 | :--- | :--- | :--- |
-| `41` | Field access on a `Union` element | `M5` |
-| `38` | The value does not fit the target type | `M5` |
-| `21` | `TLC!Print` | `M4` |
-| `16` | An argument may fall outside the function domain | `M4` |
-| `11` | A value of another type cannot fill a composite place | `M5` |
-| `10` | `Naturals!DotDot` with runtime bounds | `M4` |
-| `8` | `TLC!Assert` | `M4` |
-| `6` | A bound symbol over a set of composite constants | `M4` |
+| `23` | `TLC!Print` | `M4` open |
+| `15` | Operator with code `49` | `M4` open |
+| `12` | `Naturals!DotDot` with runtime bounds | `M4` open |
+| `11` | `Nat` as a value | `M4` open |
+| `10` | Operator with code `29` | `M4` open |
+| `8` | `TLC!Assert` | `M4` open |
+| `6` | A bound symbol over a set of composite constants | `M4` open |
 
 ## 8. Risks
 

@@ -16,6 +16,7 @@ mod nondet;
 mod purity;
 mod records;
 mod seqs;
+mod unions;
 mod value;
 
 use tla_flat::{validate, Compiled, Program, Refusal};

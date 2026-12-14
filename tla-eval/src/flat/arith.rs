@@ -3,6 +3,7 @@ use tla_layout::{FiniteType, Kind};
 use tla_sema::graph::Nid;
 use tla_value::Value;
 
+use super::convert::Conv;
 use super::cx::Cx;
 use super::value::{Env, Res, Sv};
 use crate::context::Context;
@@ -102,14 +103,36 @@ impl Cx<'_> {
                 high: i64::from(*number),
             });
         }
-        let (reg, ty) = self.reg_of(sv)?;
+        let sv = self.pick(sv, |ty| matches!(ty.kind(), Kind::Int { .. }))?;
+        let (reg, ty) = self.reg_of(&sv)?;
+        if let Kind::Enum(universe) = ty.kind() {
+            let numbers: Option<Vec<i32>> = universe
+                .elems()
+                .iter()
+                .map(|value| match value {
+                    Value::Int(number) => Some(*number),
+                    _ => None,
+                })
+                .collect();
+            if let Some(numbers) = numbers {
+                let words = numbers.iter().map(|n| i64::from(*n) as u64).collect();
+                let reg = self.convert(reg, Conv::Table(words));
+                return Ok(Operand {
+                    reg,
+                    low: i64::from(numbers.iter().copied().min().unwrap_or(0)),
+                    high: i64::from(numbers.iter().copied().max().unwrap_or(0)),
+                });
+            }
+        }
         match ty.kind() {
             Kind::Int { low, high } => Ok(Operand {
                 reg,
                 low: i64::from(*low),
                 high: i64::from(*high),
             }),
-            _ => Err("an arithmetic operand that is not an integer".to_string()),
+            _ => Err(format!(
+                "an arithmetic operand of type {ty} is not an integer"
+            )),
         }
     }
 

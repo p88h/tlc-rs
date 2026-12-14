@@ -4,6 +4,7 @@ use tla_sema::graph::{Data, Nid};
 
 use super::convert::domain_matches;
 use super::cx::{Cx, Index, Resolved, AT};
+use super::unions::variants_of;
 use super::value::{Env, Place, Res, Sv};
 use crate::opcode::*;
 
@@ -80,6 +81,9 @@ impl Cx<'_> {
             let selectors = self.tool.sema.op_appl(operands[0]).operands.clone();
             let mut place = dst.clone();
             for &selector in &selectors {
+                if matches!(place.ty.kind(), Kind::Union(_)) {
+                    return Err("an EXCEPT selector through a union value".to_string());
+                }
                 let key = self.val(selector, env, None)?;
                 match self.apply(&Sv::Place(place), &key)? {
                     Sv::Place(next) => place = next,
@@ -96,6 +100,22 @@ impl Cx<'_> {
         let (pairs, body) = self.bound_pairs(node)?;
         if pairs.len() != 1 {
             return Err("a function constructor over several bound symbols".to_string());
+        }
+        if let Some(variants) = variants_of(&dst.ty) {
+            let set = self.fold(pairs[0].1, env).ok_or_else(|| {
+                "a function constructor over a set that is not constant".to_string()
+            })?;
+            let hits: Vec<usize> = (0..variants.len())
+                .filter(|&at| {
+                    matches!(variants[at].kind(), Kind::Fcn { domain, .. } if domain_matches(domain, &set))
+                })
+                .collect();
+            let [at] = hits[..] else {
+                return Err("a function constructor no single union variant takes".to_string());
+            };
+            let variant = variants[at].clone();
+            let payload = self.enter_variant(dst, at, &variant)?;
+            return self.fcn_into(node, env, &payload);
         }
         let Kind::Fcn { domain, range } = dst.ty.kind() else {
             return Err(

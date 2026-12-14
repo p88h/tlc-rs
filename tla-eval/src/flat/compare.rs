@@ -2,10 +2,17 @@ use tla_flat::{Addr, BinOp, Op, Region, UnOp};
 
 use super::convert::encode_opt;
 use super::cx::Cx;
+use super::unions::variants_of;
 use super::value::{Place, Res, Sv};
 
 impl Cx<'_> {
     pub fn composite_eq(&mut self, sa: &Sv, sb: &Sv, negate: bool) -> Res<Option<tla_flat::Reg>> {
+        let union = |sv: &Sv| matches!(sv, Sv::Place(p) if variants_of(&p.ty).is_some());
+        let (sa, sb) = if union(sb) && !union(sa) {
+            (sb, sa)
+        } else {
+            (sa, sb)
+        };
         let (left, other) = match (sa, sb) {
             (Sv::Place(a), b) if a.ty.slots() > 1 => (a, b),
             (a, Sv::Place(b)) if b.ty.slots() > 1 => (b, a),
@@ -23,6 +30,11 @@ impl Cx<'_> {
                 }
             },
             Sv::Place(place) if place.ty.same_as(&left.ty) => place.clone(),
+            Sv::Reg(..) | Sv::Place(_) if variants_of(&left.ty).is_some() => {
+                let tmp = self.scratch_place(&left.ty);
+                self.store_union(&tmp, other)?;
+                tmp
+            }
             _ => return Err("a comparison between composite values of unrelated types".to_string()),
         };
         let differs = self.b.konst(0);

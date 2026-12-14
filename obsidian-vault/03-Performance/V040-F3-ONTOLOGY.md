@@ -48,8 +48,12 @@ Update this note in the same commit that changes the compiler.
 | `a..b` with runtime bounds | None | Refusal: `DotDot` | None | `M4` open |
 | `SubSeq`, `SelectSeq`, `s \in Seq(S)` | None | Refusal | None | `M4` open |
 | `TLC!Assert` | None | Refusal | None | `M4` open |
-| Field access or store on a `Union` | None | Refusal: neither function nor record | None | `M5` |
-| `Union` temp, string labels | None | Refusal: slot count above one | None | `M5` |
+| Store into a `Union` | Tag, zeroed payload, payload store | Refusal if two variants can hold the value | `Unions` differential, `dijkstra-mutex` | `M5` |
+| Scalar or set read from a `Union` | Tag check, payload place | `Trap` on another variant | `Unions` differential | `M5` |
+| `u.f`, `u[k]` on a `Union` | Tag check or one arm per variant | `Trap` on a variant without the key | `Unions` differential | `M5` |
+| `EXCEPT` through a `Union` | None | Refusal | None | `M5` open |
+| Value outside the learned universe | Soft flag per path | State leaves the layout | `dijkstra-mutex` | `M5` |
+| Function argument of another type | Table with `ABSENT` | `Trap` when absent | `dijkstra-mutex`, corpus A | `M5` |
 
 ## 4. Rules for the map
 
