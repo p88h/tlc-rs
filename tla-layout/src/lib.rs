@@ -2,6 +2,7 @@ mod decode;
 mod encode;
 mod error;
 mod fingerprint;
+mod fp_plan;
 mod infer;
 mod observe;
 mod state;

@@ -1,0 +1,15 @@
+[package]
+name = "tlc-rs-jit"
+version = "0.3.0"
+edition = "2021"
+publish = false
+description = "O tlc-rs com o motor nativo Cranelift ligado ao verificador"
+
+[[bin]]
+name = "tlc-rs-jit"
+path = "src/main.rs"
+
+[dependencies]
+tla-cli = { path = "../../tla-cli" }
+tla-flat = { path = "../../tla-flat" }
+tla-jit = { path = "../tla-jit" }

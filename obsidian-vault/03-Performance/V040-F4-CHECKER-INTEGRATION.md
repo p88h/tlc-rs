@@ -1,0 +1,86 @@
+---
+title: v0.4.0 F4 Checker Integration
+project: tlc-rs
+version: v0.3.0
+updated: 2026-12-14
+---
+
+# v0.4.0 F4 Checker Integration
+
+## 1. Problem
+
+F3 proves the flat engine on isolated runs. The checker still expands every state with the interpreter.
+F4 connects the engine to the real search. The verdict, the counts, the exit code and the trace must stay identical.
+
+## 2. Selection
+
+| Value of `TLCRS_ENGINE` | Behavior |
+| :--- | :--- |
+| `interp` | Tree interpreter. Default in `tlc-rs`. |
+| `auto` | Flat engine when the model allows it. Else `interp`. Default in `tlc-rs-jit`. |
+| `flat` | Flat engine required. A refusal stops the run with exit code `1`. |
+
+1. `tlc-rs` uses the reference flat interpreter. `tlc-rs-jit` installs the Cranelift engine.
+2. Any other value is a usage error.
+
+## 3. Eligibility
+
+The flat path runs only when all conditions hold.
+
+| Condition | Reason |
+| :--- | :--- |
+| One worker | The parallel flat path is not built yet. |
+| No symmetry, `VIEW`, constraints, action properties | The engine has no slot form for them yet. |
+| No liveness, coverage, dump, checkpoint, recover, `dfid` | These need full states. |
+| Next compiles to the flat IR | Else the refusal names the construct. |
+
+## 4. Layout
+
+1. Use the declared layout from the `TypeOK` sets when `infer_layout` succeeds.
+2. Else learn the layout from `4096` interpreter states. Learning runs under `sink::silenced`. Output stays identical.
+3. A state outside the layout runs on the interpreter for that state only.
+
+## 5. Search Loop
+
+| Step | Rule |
+| :--- | :--- |
+| Queue | Flat rows in `FlatRows`. Interpreter states stay as state rows. |
+| Expand | `engine.successors` writes slot rows. A `Trap` sends the state to the interpreter. |
+| Fingerprint | `StateLayout::fingerprint`. The value equals the `Value` fingerprint. |
+| Invariant | `engine.holds`. A false result or a trap runs the interpreter check on a decoded state. |
+| Disagreement | Flat says violated, interpreter says valid. The checker panics. It never hides the defect. |
+| Trace | Rebuilt by the interpreter from the fingerprint log. `materialize` makes a real state for `print_trace`. |
+
+## 6. Fingerprint Plan
+
+The plan compiles the layout to byte-emission ops. Constants merge into padded chunks.
+Enum and subset members use precomputed byte tables. Sequence and union nodes stay dynamic.
+One `extend_bytes` call hashes the whole stream. The recursive version stays as `fingerprint_reference`. Tests compare both.
+
+## 7. Output
+
+| Channel | Content |
+| :--- | :--- |
+| `stderr` | One line `tlc-rs engine: <name> (requested <kind>) flat-states=<n> interpreted-states=<n> ...`. |
+| `--tlcrs-llm` | `WHO` adds `engine`, `flat_states`, `interpreted_states`, `engine_refused`. |
+| `--tlcrs-trace-json` | Key `engine` with the same facts. Absent for `interp` runs. |
+
+## 8. Results
+
+Spec: `DijkstraMutex` Safety-4-processors. `33288512` distinct states. One worker. Release build.
+
+| Step | Wall time | Ratio to `interp` |
+| :--- | :--- | :--- |
+| `interp` | `88 s` | `1.00` |
+| Flat hybrid, first version | `93 s` | `1.06` |
+| Layout encode fix | `72 s` | `0.82` |
+| Slot queue | `41 s` | `0.47` |
+| Fingerprint plan | `32 s` | `0.36` |
+
+Output is byte identical to `interp`.
+
+## 9. Open Work
+
+1. Parallel flat expansion.
+2. Slot form for symmetry, `VIEW`, constraints and liveness.
+3. Remaining cost: fingerprint set `put` and `extend_bytes`.

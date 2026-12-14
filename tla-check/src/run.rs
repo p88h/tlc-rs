@@ -121,6 +121,7 @@ pub struct ProcessOptions {
     /// O metadir da execução (`makeMetaDir`): criado antes da linha de início e apagado no fim da
     /// busca, como o jar. `None` quando a linha de comando não o preparou.
     pub metadir: Option<PathBuf>,
+    pub engine: crate::engine::EngineChoice,
 }
 
 impl Default for ProcessOptions {
@@ -154,6 +155,7 @@ impl Default for ProcessOptions {
             checkpoint: None,
             recover: None,
             metadir: None,
+            engine: crate::engine::EngineChoice::default(),
         }
     }
 }
@@ -394,6 +396,10 @@ fn process_unlimited(request: &ProcessRequest) -> Outcome {
                             return Outcome::Finished(tla_msg::ec::GENERAL);
                         }
                         None => {}
+                    }
+                    if let Err(message) = checker.arm_flat(request.options.engine) {
+                        tla_eval::modules::remove_checker();
+                        return Outcome::Refused(message);
                     }
                     checker.run()
                 }

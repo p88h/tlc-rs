@@ -59,6 +59,10 @@ fn a_layout_learned_from_samples_encodes_every_sampled_state() {
             layout.fingerprint(&fp64(), &slots).unwrap(),
             state_fingerprint(&fp64(), sample).unwrap()
         );
+        assert_eq!(
+            layout.fingerprint(&fp64(), &slots).unwrap(),
+            layout.fingerprint_reference(&fp64(), &slots).unwrap()
+        );
     }
     let stray = keyed([true, true], 0, "Li9");
     let mut slots = vec![0u64; layout.slots()];
@@ -105,6 +109,10 @@ fn functions_over_one_to_n_of_many_lengths_learn_a_sequence_capacity() {
     assert_eq!(
         layout.fingerprint(&fp64(), &slots).unwrap(),
         state_fingerprint(&fp64(), &[row(&[true, false])]).unwrap()
+    );
+    assert_eq!(
+        layout.fingerprint(&fp64(), &slots).unwrap(),
+        layout.fingerprint_reference(&fp64(), &slots).unwrap()
     );
 }
 
@@ -160,6 +168,10 @@ fn a_variable_that_changes_kind_learns_a_union_with_a_tag() {
             layout.fingerprint(&fp64(), &slots).unwrap(),
             state_fingerprint(&fp64(), std::slice::from_ref(sample)).unwrap()
         );
+        assert_eq!(
+            layout.fingerprint(&fp64(), &slots).unwrap(),
+            layout.fingerprint_reference(&fp64(), &slots).unwrap()
+        );
     }
     let mut slots = vec![0u64; layout.slots()];
     assert!(matches!(
@@ -202,6 +214,10 @@ fn records_with_different_fields_and_empty_tuples_become_variants() {
         assert_eq!(
             layout.fingerprint(&fp64(), &slots).unwrap(),
             state_fingerprint(&fp64(), &state).unwrap()
+        );
+        assert_eq!(
+            layout.fingerprint(&fp64(), &slots).unwrap(),
+            layout.fingerprint_reference(&fp64(), &slots).unwrap()
         );
     }
 }

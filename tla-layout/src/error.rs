@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::fmt;
 
 use tla_value::ValueError;
@@ -39,7 +40,35 @@ impl From<ValueError> for LayoutError {
     }
 }
 
+thread_local! {
+    static PROBING: Cell<u32> = const { Cell::new(0) };
+}
+
+pub(crate) fn probing<R>(run: impl FnOnce() -> R) -> R {
+    PROBING.with(|depth| depth.set(depth.get() + 1));
+    let result = run();
+    PROBING.with(|depth| depth.set(depth.get() - 1));
+    result
+}
+
+fn is_probing() -> bool {
+    PROBING.with(|depth| depth.get() > 0)
+}
+
+pub(crate) fn outside_with(
+    expected: impl FnOnce() -> String,
+    value: &tla_value::Value,
+) -> LayoutError {
+    if is_probing() {
+        return LayoutError::Outside(String::new());
+    }
+    outside(&expected(), value)
+}
+
 pub(crate) fn outside(expected: &str, value: &tla_value::Value) -> LayoutError {
+    if is_probing() {
+        return LayoutError::Outside(String::new());
+    }
     let mut text = format!("{value:?}");
     if text.len() > 96 {
         text.truncate(96);

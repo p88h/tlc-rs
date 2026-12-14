@@ -1,4 +1,4 @@
-use tla_value::{kind, Fp64};
+use tla_value::{kind, Fp64, Value};
 
 use crate::error::LayoutError;
 use crate::types::{Domain, FiniteType, Kind};
@@ -15,7 +15,7 @@ impl FiniteType {
                 Ok(fp64.extend_byte_int(fp, kind::INTVALUE, slots[0] as i64 as i32))
             }
             Kind::Enum(universe) => match universe.value_at(slots[0] as usize) {
-                Some(member) => Ok(member.fingerprint(fp64, fp)?),
+                Some(member) => scalar(fp64, member, fp),
                 None => Err(LayoutError::Outside(format!("universe index {}", slots[0]))),
             },
             Kind::Fcn { domain, range } => {
@@ -29,7 +29,12 @@ impl FiniteType {
                             kind::INTVALUE,
                             low.wrapping_add(position as i32),
                         ),
-                        Domain::Keys(_) => domain.key_at(position).fingerprint(fp64, fp)?,
+                        Domain::Keys(universe) => match universe.value_at(position) {
+                            Some(key) => scalar(fp64, key, fp)?,
+                            None => {
+                                return Err(LayoutError::Outside(format!("domain key {position}")))
+                            }
+                        },
                     };
                     fp = range.fingerprint(
                         fp64,
@@ -86,11 +91,26 @@ impl FiniteType {
                 let mut fp = fp64.extend_byte_int(fp, kind::SETENUMVALUE, chosen);
                 for (position, member) in members.iter().enumerate() {
                     if slots[position / 64] >> (position % 64) & 1 == 1 {
-                        fp = member.fingerprint(fp64, fp)?;
+                        fp = scalar(fp64, member, fp)?;
                     }
                 }
                 Ok(fp)
             }
         }
+    }
+}
+
+#[inline]
+fn scalar(fp64: &Fp64, value: &Value, fp: u64) -> Result<u64, LayoutError> {
+    match value {
+        Value::Bool(flag) => {
+            Ok(fp64.extend_byte_byte(fp, kind::BOOLVALUE, if *flag { b't' } else { b'f' }))
+        }
+        Value::Int(number) => Ok(fp64.extend_byte_int(fp, kind::INTVALUE, *number)),
+        Value::Str(tok) => Ok(fp64.extend_str_tok(fp, *tok)),
+        Value::Model(model) => {
+            Ok(fp64.extend_byte_int(fp, kind::MODELVALUE, model.val.get() as i32))
+        }
+        other => Ok(other.fingerprint(fp64, fp)?),
     }
 }

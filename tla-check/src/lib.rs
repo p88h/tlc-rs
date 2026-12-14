@@ -4,6 +4,7 @@
 
 mod checker;
 pub mod checkpoint;
+mod engine;
 pub mod exit_status;
 pub mod liveness;
 pub mod mermaid_dump;
@@ -16,6 +17,7 @@ pub mod store;
 mod writer;
 
 pub use checker::{CheckOutcome, Checker};
+pub use engine::{last_report, EngineChoice, EngineFactory, EngineKind, EngineReport};
 pub use mermaid_dump::{MermaidCollector, MermaidGraph};
 pub use run::{
     check_spec, probe_recover, process, CheckRequest, CheckRun, Defect, DumpOptions, LnCheck, Mode,

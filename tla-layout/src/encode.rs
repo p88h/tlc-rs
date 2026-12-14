@@ -1,6 +1,6 @@
 use tla_value::Value;
 
-use crate::error::{outside, unsupported, LayoutError};
+use crate::error::{outside, outside_with, probing, unsupported, LayoutError};
 use crate::types::{interval_len, member_index, Domain, FiniteType, Kind};
 
 impl FiniteType {
@@ -19,7 +19,10 @@ impl FiniteType {
                     out[0] = i64::from(*number) as u64;
                     Ok(())
                 }
-                _ => Err(outside(&format!("an integer in {low}..{high}"), value)),
+                _ => Err(outside_with(
+                    || format!("an integer in {low}..{high}"),
+                    value,
+                )),
             },
             Kind::Enum(_) => match self.enum_index(value) {
                 Some(position) => {
@@ -95,8 +98,8 @@ fn encode_seq(
 ) -> Result<(), LayoutError> {
     let items = seq_items(value)?;
     if items.len() > cap {
-        return Err(outside(
-            &format!("a sequence of at most {cap} elements"),
+        return Err(outside_with(
+            || format!("a sequence of at most {cap} elements"),
             value,
         ));
     }
@@ -209,18 +212,26 @@ fn encode_union(
     value: &Value,
     out: &mut [u64],
 ) -> Result<(), LayoutError> {
-    let mut refusals: Vec<String> = Vec::new();
+    let widest = variants.iter().map(FiniteType::slots).max().unwrap_or(0);
+    let mut scratch = vec![0u64; widest];
     for (tag, variant) in variants.iter().enumerate() {
-        let mut scratch = vec![0u64; variant.slots()];
-        match variant.encode(value, &mut scratch) {
+        let width = variant.slots();
+        match probing(|| variant.encode(value, &mut scratch[..width])) {
             Ok(()) => {
                 out.fill(0);
                 out[0] = tag as u64;
-                out[1..=scratch.len()].copy_from_slice(&scratch);
+                out[1..=width].copy_from_slice(&scratch[..width]);
                 return Ok(());
             }
-            Err(LayoutError::Outside(detail)) => refusals.push(detail),
+            Err(LayoutError::Outside(_)) => {}
             Err(other) => return Err(other),
+        }
+    }
+    let mut refusals: Vec<String> = Vec::new();
+    for variant in variants {
+        let mut again = vec![0u64; variant.slots()];
+        if let Err(error) = variant.encode(value, &mut again) {
+            refusals.push(error.detail().to_string());
         }
     }
     Err(LayoutError::Outside(format!(
