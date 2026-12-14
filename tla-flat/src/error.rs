@@ -3,6 +3,8 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trap {
     Overflow,
+    DivisionByZero,
+    BadModulus(i64),
     BadAddress { region: &'static str, slot: i64 },
     BadShift(i64),
     Program { code: u32, message: String },
@@ -13,6 +15,8 @@ impl fmt::Display for Trap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Trap::Overflow => write!(f, "Integer overflow"),
+            Trap::DivisionByZero => write!(f, "Division by zero"),
+            Trap::BadModulus(found) => write!(f, "the modulus {found} is not a positive number"),
             Trap::BadAddress { region, slot } => {
                 write!(f, "slot {slot} is outside the {region} region")
             }

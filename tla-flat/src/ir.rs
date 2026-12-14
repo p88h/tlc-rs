@@ -38,6 +38,8 @@ pub enum BinOp {
     AddI32,
     SubI32,
     MulI32,
+    DivFloorI32,
+    ModPosI32,
     AddW,
     MulW,
     And,

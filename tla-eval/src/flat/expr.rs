@@ -43,8 +43,7 @@ impl Cx<'_> {
                 return Err("a LET operator with parameters".to_string());
             }
             let body = self.tool.sema.op_def(def).body;
-            let sv = self.val(body, &inner, None)?;
-            inner = inner.bind(def, sv);
+            inner = inner.bind_lazy(def, body, inner.clone());
         }
         Ok(inner)
     }
@@ -61,14 +60,20 @@ impl Cx<'_> {
         match opcode {
             0 if args.is_empty() => match self.resolve(op, env, false)? {
                 Resolved::Value(sv) => Ok(sv),
-                Resolved::Body(body) => self.val(body, &Env::default(), want),
+                Resolved::Body(body, inner) => self.val(body, &inner, want),
             },
             0 => {
+                if let Some(sv) = self.std_appl(op, args, env)? {
+                    return Ok(sv);
+                }
                 let (body, callee) = self.user_op_body(op, args, env)?;
                 self.val(body, &callee, want)
             }
             OPCODE_PRIME if args.len() == 1 => self.primed(args[0]),
             OPCODE_FA if args.len() == 2 => {
+                if let Some(sv) = self.fcn_call(args[0], args[1], env, want)? {
+                    return Ok(sv);
+                }
                 let f = self.val(args[0], env, None)?;
                 let a = self.val(args[1], env, None)?;
                 self.apply(&f, &a)
@@ -119,6 +124,15 @@ impl Cx<'_> {
                 let reg = self.quantified(opcode == OPCODE_BF, node, env)?;
                 Ok(Sv::Reg(reg, Self::bool_ty()))
             }
+            OPCODE_SSO if args.len() == 1 => self.set_filter(node, env),
+            OPCODE_SOA if args.len() == 1 => self.set_map(node, env, want),
+            OPCODE_BC if args.len() == 1 => self.choose(node, env, want),
+            OPCODE_RC => self.record_val(args, env, want),
+            OPCODE_TUP => self.tuple_val(args, env, want),
+            OPCODE_ENABLED if args.len() == 1 => {
+                let reg = self.enabled(args[0], env)?;
+                Ok(Sv::Reg(reg, Self::bool_ty()))
+            }
             OPCODE_RS if args.len() == 2 => {
                 let record = self.val(args[0], env, None)?;
                 let field = self.val(args[1], env, None)?;
@@ -145,6 +159,60 @@ impl Cx<'_> {
                 "the operator with code {other} is not compiled yet"
             )),
         }
+    }
+
+    fn fcn_call(
+        &mut self,
+        f: Nid,
+        arg: Nid,
+        env: &Env,
+        want: Option<&FiniteType>,
+    ) -> Res<Option<Sv>> {
+        let Data::OpAppl(head) = &self.tool.sema.node(f).data else {
+            return Ok(None);
+        };
+        if !head.operands.is_empty()
+            || self.tool.op_code_of(head.operator) != 0
+            || env.has(head.operator)
+            || self.var_index(head.operator).is_some()
+        {
+            return Ok(None);
+        }
+        let def = match self.resolve(head.operator, env, false)? {
+            Resolved::Body(def, _) => def,
+            Resolved::Value(Sv::Const(fcn)) => return self.const_fcn_call(&fcn, arg, env),
+            Resolved::Value(_) => return Ok(None),
+        };
+        let Data::OpAppl(shape) = &self.tool.sema.node(def).data else {
+            return Ok(None);
+        };
+        if self.tool.op_code_of(shape.operator) != OPCODE_NRFS {
+            return Ok(None);
+        }
+        let (pairs, body) = self.bound_pairs(def)?;
+        let actuals: Vec<Nid> = if pairs.len() == 1 {
+            vec![arg]
+        } else {
+            match &self.tool.sema.node(arg).data {
+                Data::OpAppl(tuple)
+                    if self.tool.op_code_of(tuple.operator) == OPCODE_TUP
+                        && tuple.operands.len() == pairs.len() =>
+                {
+                    tuple.operands.clone()
+                }
+                _ => return Err("a function call with the wrong number of arguments".to_string()),
+            }
+        };
+        let mut callee = Env::default();
+        for (&(sym, range), &actual) in pairs.iter().zip(&actuals) {
+            let sv = self.val(actual, env, None)?;
+            let inside = self.member_sv(&sv, range, &callee)?;
+            let outside = self.b.un(UnOp::Not, inside);
+            self.b
+                .trap_if(outside, "function applied outside its domain");
+            callee = callee.bind(sym, sv);
+        }
+        self.val(body, &callee, want).map(Some)
     }
 
     pub fn capture_into<T>(&mut self, body: impl FnOnce(&mut Self) -> Res<T>) -> Res<(Vec<Op>, T)> {
@@ -184,7 +252,36 @@ impl Cx<'_> {
         }
         match self.resolve(appl.operator, &Env::default(), true)? {
             Resolved::Value(sv) => Ok(sv),
-            Resolved::Body(_) => Err("a prime on an operator".to_string()),
+            Resolved::Body(..) => Err("a prime on an operator".to_string()),
+        }
+    }
+
+    fn join_types(want: Option<&FiniteType>, a: &Sv, b: &Sv) -> Res<FiniteType> {
+        let typed = |sv: &Sv| -> Res<FiniteType> {
+            match sv {
+                Sv::Reg(_, ty) => Ok(ty.clone()),
+                Sv::Place(place) => Ok(place.ty.clone()),
+                Sv::Const(value) => FiniteType::from_set(&Value::set(vec![value.clone()], true))
+                    .map_err(|error| error.to_string()),
+            }
+        };
+        let (left, right) = (typed(a)?, typed(b)?);
+        if left.slots() != 1 || right.slots() != 1 {
+            return Ok(want.cloned().unwrap_or(left));
+        }
+        match (left.kind(), right.kind()) {
+            (Kind::Int { low: a, high: b }, Kind::Int { low: c, high: d }) => {
+                Ok(FiniteType::int(*a.min(c), *b.max(d)))
+            }
+            (Kind::Enum(x), Kind::Enum(y)) => {
+                let mut elems = x.elems().to_vec();
+                elems.extend(y.elems().iter().cloned());
+                let universe =
+                    tla_layout::Universe::new(elems).map_err(|error| error.to_string())?;
+                Ok(FiniteType::enumeration(universe))
+            }
+            _ if left.same_as(&right) => Ok(left),
+            _ => Ok(want.cloned().unwrap_or(left)),
         }
     }
 
@@ -192,15 +289,7 @@ impl Cx<'_> {
         let cond = self.boolean(args[0], env)?;
         let (then_ops, then_sv) = self.capture_into(|cx| cx.val(args[1], env, want))?;
         let (else_ops, else_sv) = self.capture_into(|cx| cx.val(args[2], env, want))?;
-        let ty =
-            match (want, &then_sv, &else_sv) {
-                (Some(ty), _, _) => ty.clone(),
-                (None, Sv::Reg(_, ty), _)
-                | (None, Sv::Place(super::value::Place { ty, .. }), _) => ty.clone(),
-                (None, _, Sv::Reg(_, ty))
-                | (None, _, Sv::Place(super::value::Place { ty, .. })) => ty.clone(),
-                _ => return Err("IF between two constants has no type".to_string()),
-            };
+        let ty = Self::join_types(want, &then_sv, &else_sv)?;
         if ty.slots() == 1 {
             let out = self.b.reg();
             let mut then_ops = then_ops;

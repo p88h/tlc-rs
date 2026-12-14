@@ -1,17 +1,27 @@
-use tla_flat::{Op, Reg};
+use tla_flat::{Addr, BinOp, Op, Reg, Region};
 use tla_layout::{enumerate, FiniteType, Universe};
 use tla_sema::graph::Nid;
 use tla_value::Value;
 
-use super::convert::{bit_to_elem, Conv};
+use super::convert::{bit_to_elem, encode_all, Conv};
 use super::cx::Cx;
 use super::value::{Env, Res, Sv};
 
 pub(super) enum Bound {
     Empty,
-    Range { low: i32, high: i32 },
-    Values { ty: FiniteType, count: usize },
-    Bits { mask: Reg, ty: FiniteType },
+    Range {
+        low: i32,
+        high: i32,
+    },
+    Values {
+        ty: FiniteType,
+        count: usize,
+        members: Vec<Value>,
+    },
+    Bits {
+        mask: Reg,
+        ty: FiniteType,
+    },
 }
 
 impl Cx<'_> {
@@ -33,9 +43,11 @@ impl Cx<'_> {
             }
             let count = elems.len();
             let universe = Universe::new(elems).map_err(|e| e.to_string())?;
+            let members = universe.elems().to_vec();
             return Ok(Bound::Values {
                 ty: FiniteType::enumeration(universe),
                 count,
+                members,
             });
         }
         let sv = self.val(range, env, None)?;
@@ -49,7 +61,7 @@ impl Cx<'_> {
         bound: &Bound,
         sym: Nid,
         env: &Env,
-        body: impl FnOnce(&mut Self, &Env) -> Res<()>,
+        body: impl FnOnce(&mut Self, &Env, Reg) -> Res<()>,
     ) -> Res<()> {
         match bound {
             Bound::Empty => Ok(()),
@@ -60,7 +72,11 @@ impl Cx<'_> {
                     self.b.konst(i64::from(*high)),
                 );
                 let inner = env.bind(sym, Sv::Reg(var, FiniteType::int(*low, *high)));
-                let (ops, ()) = self.capture_into(|cx| body(cx, &inner))?;
+                let (ops, ()) = self.capture_path(|cx| {
+                    let shift = cx.b.konst(-i64::from(*low));
+                    let bit = cx.b.bin(BinOp::AddW, var, shift);
+                    body(cx, &inner, bit)
+                })?;
                 self.b.push(Op::ForRange {
                     var,
                     low: lo,
@@ -69,11 +85,11 @@ impl Cx<'_> {
                 });
                 Ok(())
             }
-            Bound::Values { ty, count } => {
+            Bound::Values { ty, count, .. } => {
                 let var = self.b.reg();
                 let (lo, hi) = (self.b.konst(0), self.b.konst(*count as i64 - 1));
                 let inner = env.bind(sym, Sv::Reg(var, ty.clone()));
-                let (ops, ()) = self.capture_into(|cx| body(cx, &inner))?;
+                let (ops, ()) = self.capture_path(|cx| body(cx, &inner, var))?;
                 self.b.push(Op::ForRange {
                     var,
                     low: lo,
@@ -84,17 +100,34 @@ impl Cx<'_> {
             }
             Bound::Bits { mask, ty } => {
                 let (elem, members) = Self::subset_members(ty)?;
-                let conv = bit_to_elem(&elem, &members)
-                    .ok_or_else(|| "a set whose elements have no register form".to_string())?;
                 let var = self.b.reg();
-                let (ops, ()) = self.capture_into(|cx| {
-                    let value = match conv {
-                        Conv::Id => var,
-                        other => cx.convert(var, other),
-                    };
-                    let inner = env.bind(sym, Sv::Reg(value, elem.clone()));
-                    body(cx, &inner)
-                })?;
+                let (ops, ()) = match bit_to_elem(&elem, &members) {
+                    Some(conv) => self.capture_path(|cx| {
+                        let value = match conv {
+                            Conv::Id => var,
+                            other => cx.convert(var, other),
+                        };
+                        let inner = env.bind(sym, Sv::Reg(value, elem.clone()));
+                        body(cx, &inner, var)
+                    })?,
+                    None if elem.slots() > 1 => {
+                        let mut words = Vec::new();
+                        for member in members.iter() {
+                            words.extend(encode_all(&elem, member)?);
+                        }
+                        let base = self.b.table(&words);
+                        let place = self.scratch_place(&elem);
+                        self.capture_path(|cx| {
+                            let src = Addr::indexed(Region::Const, base, var, elem.slots() as u32);
+                            cx.b.copy(place.addr(), src, elem.slots() as u32);
+                            let inner = env.bind(sym, Sv::Place(place.clone()));
+                            body(cx, &inner, var)
+                        })?
+                    }
+                    None => {
+                        return Err("a set whose elements have no register form".to_string());
+                    }
+                };
                 self.b.push(Op::ForBits {
                     var,
                     mask: *mask,
@@ -165,7 +198,7 @@ impl Cx<'_> {
         }
         let (sym, range) = pairs[at];
         let bound = self.bound_of(range, env)?;
-        self.looped(&bound, sym, env, |cx, inner| {
+        self.looped(&bound, sym, env, |cx, inner, _| {
             cx.quant_level(forall, pairs, at + 1, body, inner, out)?;
             if at + 1 < pairs.len() {
                 let decided = if forall { cx.not(out) } else { out };

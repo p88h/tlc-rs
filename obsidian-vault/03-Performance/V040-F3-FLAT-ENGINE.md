@@ -65,33 +65,53 @@ The differential mode runs two engines on every state and compares successors in
 | `M1` | `tla-flat`: IR, validator, interpreter, port, `Const` region. | Done. 10 tests. |
 | `M2` | Compiler subset for `KeyValueStore`: functions, `EXCEPT`, sets as masks, `\E`, `UNCHANGED`. | Done. |
 | `M3` | Differential harness: flat engine against the interpreter on every probed state. | Done. `xtask flat-check`. |
-| `M4` | Compiler coverage for `Elevator`: records, `CHOOSE`, set filter and map, `ENABLED`. | Open |
+| `M4` | Compiler coverage for `Elevator`: records, `CHOOSE`, set filter and map, `ENABLED`. | Done for the `Elevator` subset. Open items in section 7. |
 | `M5` | Compiler coverage for `dijkstra-mutex`: unions, string labels. | Open |
 | `M6` | `jit/tla-jit`: Cranelift lowering and differential against `Reference`. | Open |
 | `M7` | Gate `G2`: JIT against F1 on the four models. | Open |
 
-## 7. Results of M2 and M3
+## 7. Results of M2, M3 and M4
 
 | Run | Result |
 | :--- | :--- |
-| `KeyValueStore` Medium | `131485` states, `2496337` successors, `262970` invariant checks. Zero diffs. |
-| Corpus A, `3000` states, learned layout | `61` equal, `0` DIFF, `27` idle, `104` refused, `51` skipped, `4` no layout. |
-| Integration test `flat_differential` | Declared layout and learned layout. Both equal. |
+| `KeyValueStore` Medium, `1000000` limit | `373772` states, `7392043` successors, `747544` invariant checks. Zero diffs. |
+| `Elevator` Small | `4122` states, `14232` successors, `8244` invariant checks. Zero diffs. |
+| `Elevator` Medium | `20595` states, `183248` successors, `41190` invariant checks. Zero diffs. |
+| `Elevator` Large, `1500000` limit | `541025` states, `7430471` successors, `1082050` invariant checks. Zero diffs. |
+| Corpus A, `3000` states, learned layout | `83` equal, `0` DIFF, `26` idle, `83` refused, `51` skipped, `4` no layout. |
+| Integration test `flat_differential` | Declared layout, learned layout, and the `Arith` spec in both modes. All equal. |
+| Unit tests `tla-flat` | `15` tests. Five cover floor division and positive modulus. |
 
 1. A learned layout arrives late. The harness replays the early states after the layout is known.
 2. `idle` means the spec has no reachable state with an action.
-3. Command: `xtask flat-check --max-states 3000 --learn 3000`.
+3. `skipped` in a flat line counts states whose interpreter successors leave the layout. They are not diffs.
+4. Set `--max-states` above the number of Init states. Otherwise the probe compares nothing.
+5. Command: `xtask flat-check --max-states 3000 --learn 3000`.
+
+### M4 rules
+
+| Rule | Effect |
+| :--- | :--- |
+| `LET` definitions and operator arguments are lazy. | An unused `1 \div 0` never traps, as in TLC. |
+| Impure operators are never folded. | `Print`, `Assert`, `TLCGet`, `RandomElement` run at the right time. |
+| `ENABLED` compiles inline with primes redirected to `Scratch`. | No side effect on the next state. |
+| A value outside the Int range sets a per-path flag. | The action traps before `Emit` only when that path emits. |
+| `DivFloorI32` traps on zero. `ModPosI32` traps on a divisor `<= 0`. | Same errors as TLC. |
 
 ### Refusal work list (top reasons, corpus A)
 
-| Count | Reason | Milestone |
-| :--- | :--- | :--- |
-| `~140` | Operators of `Naturals` and `Integers`: `+ - * < <= >= ..` | `M4` |
-| `~70` | Operators of `Sequences`: `Len`, `Append`, `Head`, `Tail` | `M4` |
-| `31` | A value does not fit the target type | `M4` |
-| `16` | An argument may fall outside the function domain | `M4` |
-| `13` | `x' \in S` | `M4` |
-| `14` | Operators not compiled yet (opcode `1`) | `M4` |
+| Count | Reason |
+| :--- | :--- |
+| `32` | `Sequences!Head` |
+| `16` | `Sequences!Concat` |
+| `16` | An argument may fall outside the function domain |
+| `15` | `x' \in S` |
+| `13` | `Sequences!Len` |
+| `11` | `TLC!Assert` |
+| `10` | `Naturals!DotDot` with runtime bounds |
+| `9` | `Sequences!Append` |
+| `3` | `LET` operator with parameters |
+| `3` | A set enumeration without a typed context |
 
 ## 8. Risks
 

@@ -46,8 +46,12 @@ impl Cx<'_> {
                     OPCODE_FC => self.fcn_into(node, env, dst),
                     0 if args.is_empty() => match self.resolve(appl.operator, env, false)? {
                         Resolved::Value(sv) => self.store_sv(dst, &sv),
-                        Resolved::Body(body) => self.write_into(body, &Env::default(), dst),
+                        Resolved::Body(body, inner) => self.write_into(body, &inner, dst),
                     },
+                    0 if self.std_method(appl.operator).is_some() => {
+                        let sv = self.val(node, env, Some(&dst.ty))?;
+                        self.store_sv(dst, &sv)
+                    }
                     0 => {
                         let (body, callee) = self.user_op_body(appl.operator, args, env)?;
                         self.write_into(body, &callee, dst)

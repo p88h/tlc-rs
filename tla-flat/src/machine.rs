@@ -255,6 +255,18 @@ fn binary(op: BinOp, a: i64, b: i64) -> Result<i64, Trap> {
         BinOp::AddI32 => narrow(a.checked_add(b))?,
         BinOp::SubI32 => narrow(a.checked_sub(b))?,
         BinOp::MulI32 => narrow(a.checked_mul(b))?,
+        BinOp::DivFloorI32 => {
+            if b == 0 {
+                return Err(Trap::DivisionByZero);
+            }
+            narrow(Some(floor_div(a, b)))?
+        }
+        BinOp::ModPosI32 => {
+            if b <= 0 {
+                return Err(Trap::BadModulus(b));
+            }
+            a.rem_euclid(b)
+        }
         BinOp::AddW => a.wrapping_add(b),
         BinOp::MulW => a.wrapping_mul(b),
         BinOp::And => a & b,
@@ -290,4 +302,13 @@ fn unary(op: UnOp, a: i64) -> Result<i64, Trap> {
         UnOp::Popcnt => i64::from((a as u64).count_ones()),
         UnOp::Ctz => i64::from((a as u64).trailing_zeros()),
     })
+}
+
+fn floor_div(a: i64, b: i64) -> i64 {
+    let quotient = a / b;
+    if (a % b != 0) && ((a < 0) != (b < 0)) {
+        quotient - 1
+    } else {
+        quotient
+    }
 }

@@ -16,16 +16,20 @@ impl Cx<'_> {
     pub fn compile_action(&mut self, action: &Action) -> Res<()> {
         self.con = action.con.clone();
         self.assigned = 0;
+        self.in_action = true;
+        self.label = tla_intern::text_of(action.name)
+            .map(|text| text.to_string())
+            .unwrap_or_default();
         let start = vec![Pend {
             node: action.pred,
             env: Env::default(),
         }];
-        let (ops, ()) = self.capture_into(|cx| cx.run(start))?;
+        let (ops, ()) = self.capture_path(|cx| cx.run(start))?;
         self.b.push(Op::Branch { body: ops });
         Ok(())
     }
 
-    fn run(&mut self, work: Vec<Pend>) -> Res<()> {
+    pub(super) fn run(&mut self, work: Vec<Pend>) -> Res<()> {
         self.deeper()?;
         let out = self.run_inner(work);
         self.shallower();
@@ -93,12 +97,13 @@ impl Cx<'_> {
                             }
                         }
                         0 if args.is_empty() => match self.resolve(appl.operator, &env, false)? {
-                            Resolved::Body(body) => work.push(Pend {
+                            Resolved::Body(body, inner) => work.push(Pend {
                                 node: body,
-                                env: Env::default(),
+                                env: inner,
                             }),
                             Resolved::Value(_) => self.guard(node, &env)?,
                         },
+                        0 if self.std_method(appl.operator).is_some() => self.guard(node, &env)?,
                         0 => {
                             let (body, callee) = self.user_op_body(appl.operator, args, &env)?;
                             work.push(Pend {
@@ -128,6 +133,11 @@ impl Cx<'_> {
     }
 
     fn finish(&mut self) -> Res<()> {
+        if let Some((found, _)) = self.sink {
+            let one = self.b.konst(1);
+            self.b.assign(found, one);
+            return Ok(());
+        }
         if self.assigned != self.full_mask() {
             let missing: Vec<String> = (0..self.vars.len())
                 .filter(|index| (self.assigned >> index) & 1 == 0)
@@ -135,6 +145,7 @@ impl Cx<'_> {
                 .collect();
             return Err(format!("a path leaves {} unassigned", missing.join(", ")));
         }
+        self.check_flags();
         self.b.push(Op::Emit);
         Ok(())
     }
@@ -149,7 +160,7 @@ impl Cx<'_> {
         let Data::OpAppl(inner) = &self.tool.sema.node(prime.operands[0]).data else {
             return None;
         };
-        if !inner.operands.is_empty() || env.find(inner.operator).is_some() {
+        if !inner.operands.is_empty() || env.has(inner.operator) {
             return None;
         }
         let index = self.var_index(inner.operator)?;
@@ -190,7 +201,7 @@ impl Cx<'_> {
                     }
                     return Ok(());
                 }
-                if !appl.operands.is_empty() || env.find(appl.operator).is_some() {
+                if !appl.operands.is_empty() || env.has(appl.operator) {
                     return Err("UNCHANGED over something that is not a variable".to_string());
                 }
                 if let Some(index) = self.var_index(appl.operator) {
@@ -198,9 +209,7 @@ impl Cx<'_> {
                     return Ok(());
                 }
                 match self.resolve(appl.operator, env, false)? {
-                    Resolved::Body(body) => {
-                        self.collect_vars(body, &Env::default(), out, depth + 1)
-                    }
+                    Resolved::Body(body, inner) => self.collect_vars(body, &inner, out, depth + 1),
                     Resolved::Value(_) => {
                         Err("UNCHANGED over something that is not a variable".to_string())
                     }
@@ -219,7 +228,7 @@ impl Cx<'_> {
                 node: branch,
                 env: env.clone(),
             });
-            let (ops, ()) = self.capture_into(|cx| cx.run(next))?;
+            let (ops, ()) = self.capture_path(|cx| cx.run(next))?;
             self.b.push(Op::Branch { body: ops });
         }
         self.assigned = saved;
@@ -237,7 +246,7 @@ impl Cx<'_> {
                 node: arm,
                 env: env.clone(),
             });
-            let (ops, ()) = self.capture_into(|cx| cx.run(next))?;
+            let (ops, ()) = self.capture_path(|cx| cx.run(next))?;
             arms.push(ops);
         }
         self.assigned = saved;
@@ -266,7 +275,7 @@ impl Cx<'_> {
         let (sym, range) = pairs[at];
         let bound = self.bound_of(range, env)?;
         let saved = self.assigned;
-        self.looped(&bound, sym, env, |cx, inner| {
+        self.looped(&bound, sym, env, |cx, inner, _| {
             cx.assigned = saved;
             cx.exists(pairs, at + 1, body, work.clone(), inner)
         })?;

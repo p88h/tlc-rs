@@ -14,6 +14,7 @@ pub struct FlatReport {
     pub successors: usize,
     pub diffs: Vec<String>,
     pub holds: usize,
+    pub skipped: usize,
 }
 
 pub(super) struct FlatCheck {
@@ -111,7 +112,11 @@ impl FlatCheck {
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
-        if !self.valid || !self.live {
+        if !self.live {
+            return;
+        }
+        if !self.valid {
+            self.report.skipped += 1;
             return;
         }
         let mut from = vec![0u64; layout.slots()];
@@ -122,7 +127,19 @@ impl FlatCheck {
         let width = layout.slots();
         self.report.compared += 1;
         match engine.successors(&from, &mut out) {
-            Err(trap) => note(&mut self.report, format!("trap: {trap}")),
+            Err(trap) => {
+                let shown = layout
+                    .decode(&from)
+                    .map(|values| {
+                        values
+                            .iter()
+                            .map(|v| v.ppr().unwrap_or_default().replace('\n', " "))
+                            .collect::<Vec<_>>()
+                            .join(" ; ")
+                    })
+                    .unwrap_or_default();
+                note(&mut self.report, format!("trap: {trap} at {shown}"));
+            }
             Ok(count) => {
                 self.report.successors += count;
                 let got: Vec<&[u64]> = out.chunks(width).collect();

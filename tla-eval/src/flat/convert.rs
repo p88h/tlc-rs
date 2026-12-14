@@ -5,10 +5,35 @@ use tla_value::Value;
 
 use super::value::Res;
 
+pub(super) const ABSENT: u64 = 64;
+const MAX_TABLE: i64 = 65536;
+
 pub(super) enum Conv {
     Id,
     Table(Vec<u64>),
+    Shifted(i64, Vec<u64>),
     Range(i32, i32),
+}
+
+pub(super) fn int_lookup(
+    low: i32,
+    high: i32,
+    mut find: impl FnMut(i32) -> Option<u64>,
+) -> Option<Conv> {
+    if i64::from(high) - i64::from(low) >= MAX_TABLE {
+        return None;
+    }
+    let words: Vec<u64> = (low..=high)
+        .map(|number| find(number).unwrap_or(ABSENT))
+        .collect();
+    Some(Conv::Shifted(i64::from(low), words))
+}
+
+pub(super) fn total(conv: &Conv) -> bool {
+    match conv {
+        Conv::Shifted(_, words) => words.iter().all(|word| *word != ABSENT),
+        _ => true,
+    }
 }
 
 pub(super) fn members_equal(a: &[Value], b: &[Value]) -> bool {
@@ -32,6 +57,12 @@ pub(super) fn plan(from: &FiniteType, to: &FiniteType) -> Option<Conv> {
             } else {
                 Some(Conv::Table(table))
             }
+        }
+        (Kind::Int { low, high }, Kind::Enum(universe)) => {
+            let conv = int_lookup(*low, *high, |number| {
+                universe.index_of(&Value::Int(number)).map(|at| at as u64)
+            })?;
+            total(&conv).then_some(conv)
         }
         (Kind::Int { low: a, high: b }, Kind::Int { low: c, high: d }) => {
             if c <= a && b <= d {
@@ -87,29 +118,6 @@ pub(super) fn const_mask(members: &[Value], value: &Value) -> Res<(u64, bool)> {
         }
     }
     Ok((mask, hits == elems.len()))
-}
-
-fn position_of(members: &[Value], value: &Value) -> Option<usize> {
-    members
-        .iter()
-        .position(|member| member.equals(value).unwrap_or(false))
-}
-
-pub(super) fn elem_to_bit(elem: &FiniteType, members: &[Value]) -> Option<Conv> {
-    let Kind::Enum(universe) = elem.kind() else {
-        return None;
-    };
-    let table: Option<Vec<u64>> = universe
-        .elems()
-        .iter()
-        .map(|value| position_of(members, value).map(|at| at as u64))
-        .collect();
-    let table = table?;
-    if table.iter().enumerate().all(|(i, at)| *at == i as u64) {
-        Some(Conv::Id)
-    } else {
-        Some(Conv::Table(table))
-    }
 }
 
 pub(super) fn bit_to_elem(elem: &FiniteType, members: &[Value]) -> Option<Conv> {

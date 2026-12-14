@@ -292,3 +292,71 @@ fn a_table_in_the_const_region_translates_an_index() {
         Trap::BadAddress { .. }
     ));
 }
+
+fn binary(op: BinOp, a: i64, b: i64) -> Result<Vec<u64>, Trap> {
+    let mut program = Program::new(1);
+    program.regs = 3;
+    program.body = vec![
+        Op::Const { dst: 0, value: a },
+        Op::Const { dst: 1, value: b },
+        Op::Bin {
+            op,
+            dst: 2,
+            a: 0,
+            b: 1,
+        },
+        Op::Store {
+            addr: next(0),
+            src: 2,
+        },
+        Op::Emit,
+    ];
+    run(program, &[0])
+}
+
+fn signed(value: i64) -> u64 {
+    value as u64
+}
+
+#[test]
+fn floor_division_rounds_toward_negative_infinity() {
+    assert_eq!(binary(BinOp::DivFloorI32, 7, 2).unwrap(), vec![signed(3)]);
+    assert_eq!(binary(BinOp::DivFloorI32, -7, 2).unwrap(), vec![signed(-4)]);
+    assert_eq!(binary(BinOp::DivFloorI32, 7, -2).unwrap(), vec![signed(-4)]);
+    assert_eq!(binary(BinOp::DivFloorI32, -7, -2).unwrap(), vec![signed(3)]);
+}
+
+#[test]
+fn floor_division_by_zero_is_a_trap() {
+    assert_eq!(
+        binary(BinOp::DivFloorI32, 1, 0).unwrap_err(),
+        Trap::DivisionByZero
+    );
+}
+
+#[test]
+fn floor_division_overflow_is_a_trap() {
+    assert_eq!(
+        binary(BinOp::DivFloorI32, i64::from(i32::MIN), -1).unwrap_err(),
+        Trap::Overflow
+    );
+}
+
+#[test]
+fn positive_modulus_is_never_negative() {
+    assert_eq!(binary(BinOp::ModPosI32, 7, 3).unwrap(), vec![signed(1)]);
+    assert_eq!(binary(BinOp::ModPosI32, -7, 3).unwrap(), vec![signed(2)]);
+    assert_eq!(binary(BinOp::ModPosI32, 0, 3).unwrap(), vec![signed(0)]);
+}
+
+#[test]
+fn a_modulus_that_is_not_positive_is_a_trap() {
+    assert_eq!(
+        binary(BinOp::ModPosI32, 5, 0).unwrap_err(),
+        Trap::BadModulus(0)
+    );
+    assert_eq!(
+        binary(BinOp::ModPosI32, 5, -2).unwrap_err(),
+        Trap::BadModulus(-2)
+    );
+}

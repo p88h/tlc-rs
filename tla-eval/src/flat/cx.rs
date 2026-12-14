@@ -17,11 +17,11 @@ use crate::state::State;
 use crate::tool::ToolInner;
 
 pub(super) const AT: Nid = Nid(u32::MAX - 3);
-const MAX_DEPTH: usize = 160;
+pub(super) const MAX_DEPTH: usize = 160;
 
 pub(super) enum Resolved {
     Value(Sv),
-    Body(Nid),
+    Body(Nid, Env),
 }
 
 pub(super) struct Cx<'a> {
@@ -34,6 +34,11 @@ pub(super) struct Cx<'a> {
     pub assigned: u64,
     pub empty: State,
     pub depth: usize,
+    pub flags: Vec<Reg>,
+    pub in_action: bool,
+    pub sink: Option<(Reg, u32)>,
+    pub label: String,
+    pub purity: std::collections::HashMap<Nid, bool>,
 }
 
 impl<'a> Cx<'a> {
@@ -53,6 +58,11 @@ impl<'a> Cx<'a> {
             assigned: 0,
             empty: tool.empty_state(),
             depth: 0,
+            flags: Vec::new(),
+            in_action: false,
+            sink: None,
+            label: String::new(),
+            purity: std::collections::HashMap::new(),
         }
     }
 
@@ -81,8 +91,12 @@ impl<'a> Cx<'a> {
 
     pub fn var_place(&self, index: usize, primed: bool) -> Place {
         let var = &self.layout.vars()[index];
-        let region = if primed { Region::Next } else { Region::State };
-        Place::new(region, var.offset as u32, var.ty.clone())
+        let (region, base) = match (primed, self.sink) {
+            (true, Some((_, scratch))) => (Region::Scratch, scratch + var.offset as u32),
+            (true, None) => (Region::Next, var.offset as u32),
+            (false, _) => (Region::State, var.offset as u32),
+        };
+        Place::new(region, base, var.ty.clone())
     }
 
     pub fn var_name(&self, index: usize) -> String {
@@ -95,6 +109,9 @@ impl<'a> Cx<'a> {
 
     pub fn fold(&mut self, node: Nid, env: &Env) -> Option<Value> {
         if node.is_null() || self.tool.sema.node(node).lvl.level != CONSTANT_LEVEL {
+            return None;
+        }
+        if self.impure(node, 0) {
             return None;
         }
         let runtime = env.runtime();
@@ -146,6 +163,9 @@ impl<'a> Cx<'a> {
     }
 
     pub fn resolve(&mut self, op: Nid, env: &Env, primed: bool) -> Res<Resolved> {
+        if let Some((node, scope)) = env.lazy(op) {
+            return Ok(Resolved::Body(node, scope));
+        }
         if let Some(sv) = env.find(op) {
             return Ok(Resolved::Value(sv.clone()));
         }
@@ -185,7 +205,7 @@ impl<'a> Cx<'a> {
                         self.tool.node_text(op)
                     ));
                 }
-                Ok(Resolved::Body(def.body))
+                Ok(Resolved::Body(def.body, Env::default()))
             }
             Obj::Value(_) => Err(format!(
                 "the symbol {} has no value",
@@ -222,8 +242,10 @@ impl<'a> Cx<'a> {
         }
         let mut callee = Env::default();
         for (param, &arg) in params.iter().zip(args) {
-            let sv = self.val(arg, env, None)?;
-            callee = callee.bind(*param, sv);
+            callee = match self.fold(arg, env) {
+                Some(value) => callee.bind(*param, Sv::Const(value)),
+                None => callee.bind_lazy(*param, arg, env.clone()),
+            };
         }
         Ok((def.body, callee))
     }
@@ -262,15 +284,23 @@ impl<'a> Cx<'a> {
                 self.b
                     .load(tla_flat::Addr::indexed(Region::Const, base, reg, 1))
             }
+            Conv::Shifted(low, words) => {
+                let base = self.b.table(&words);
+                let shift = self.b.konst(-low);
+                let index = self.b.bin(BinOp::AddW, reg, shift);
+                self.b
+                    .load(tla_flat::Addr::indexed(Region::Const, base, index, 1))
+            }
             Conv::Range(low, high) => {
-                let lo = self.b.konst(i64::from(low));
-                let below = self.b.bin(BinOp::Lt, reg, lo);
-                self.b
-                    .trap_if(below, "an integer fell below the range of the state layout");
-                let hi = self.b.konst(i64::from(high));
-                let above = self.b.bin(BinOp::Gt, reg, hi);
-                self.b
-                    .trap_if(above, "an integer rose above the range of the state layout");
+                if let Some(&flag) = self.flags.last() {
+                    let lo = self.b.konst(i64::from(low));
+                    let below = self.b.bin(BinOp::Lt, reg, lo);
+                    let hi = self.b.konst(i64::from(high));
+                    let above = self.b.bin(BinOp::Gt, reg, hi);
+                    let either = self.b.bin(BinOp::Or, below, above);
+                    let marked = self.b.bin(BinOp::Or, flag, either);
+                    self.b.assign(flag, marked);
+                }
                 reg
             }
         }
@@ -361,6 +391,36 @@ impl<'a> Cx<'a> {
 
     pub fn not(&mut self, reg: Reg) -> Reg {
         self.b.un(UnOp::Not, reg)
+    }
+
+    pub fn capture_path<T>(&mut self, body: impl FnOnce(&mut Self) -> Res<T>) -> Res<(Vec<Op>, T)> {
+        self.capture_into(|cx| {
+            let scoped = cx.in_action;
+            if scoped {
+                let flag = cx.b.reg();
+                cx.b.push(Op::Const {
+                    dst: flag,
+                    value: 0,
+                });
+                cx.flags.push(flag);
+            }
+            let out = body(cx);
+            if scoped {
+                cx.flags.pop();
+            }
+            out
+        })
+    }
+
+    pub fn check_flags(&mut self) {
+        let flags = self.flags.clone();
+        for flag in flags {
+            let message = format!(
+                "a value left the integer range of the state layout in {}",
+                self.label
+            );
+            self.b.trap_if(flag, &message);
+        }
     }
 
     pub fn push_if(&mut self, cond: Reg, then: Vec<Op>, els: Vec<Op>) {

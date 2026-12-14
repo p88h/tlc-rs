@@ -42,9 +42,14 @@ pub(super) enum Sv {
     Place(Place),
 }
 
+enum Entry {
+    Val(Sv),
+    Lazy(Nid, Env),
+}
+
 struct Link {
     sym: Nid,
-    sv: Sv,
+    entry: Entry,
     next: Env,
 }
 
@@ -53,29 +58,55 @@ pub(super) struct Env(Option<Rc<Link>>);
 
 impl Env {
     pub fn bind(&self, sym: Nid, sv: Sv) -> Env {
+        self.link(sym, Entry::Val(sv))
+    }
+
+    pub fn bind_lazy(&self, sym: Nid, node: Nid, scope: Env) -> Env {
+        self.link(sym, Entry::Lazy(node, scope))
+    }
+
+    fn link(&self, sym: Nid, entry: Entry) -> Env {
         Env(Some(Rc::new(Link {
             sym,
-            sv,
+            entry,
             next: self.clone(),
         })))
     }
 
-    pub fn find(&self, sym: Nid) -> Option<&Sv> {
+    fn entry(&self, sym: Nid) -> Option<&Entry> {
         let mut at = &self.0;
         while let Some(link) = at {
             if link.sym == sym {
-                return Some(&link.sv);
+                return Some(&link.entry);
             }
             at = &link.next.0;
         }
         None
     }
 
+    pub fn find(&self, sym: Nid) -> Option<&Sv> {
+        match self.entry(sym) {
+            Some(Entry::Val(sv)) => Some(sv),
+            _ => None,
+        }
+    }
+
+    pub fn lazy(&self, sym: Nid) -> Option<(Nid, Env)> {
+        match self.entry(sym) {
+            Some(Entry::Lazy(node, scope)) => Some((*node, scope.clone())),
+            _ => None,
+        }
+    }
+
+    pub fn has(&self, sym: Nid) -> bool {
+        self.entry(sym).is_some()
+    }
+
     pub fn runtime(&self) -> HashSet<Nid> {
         let mut out = HashSet::new();
         let mut at = &self.0;
         while let Some(link) = at {
-            if !matches!(link.sv, Sv::Const(_)) {
+            if !matches!(link.entry, Entry::Val(Sv::Const(_))) {
                 out.insert(link.sym);
             }
             at = &link.next.0;
@@ -87,7 +118,7 @@ impl Env {
         let mut out = Vec::new();
         let mut at = &self.0;
         while let Some(link) = at {
-            if let Sv::Const(value) = &link.sv {
+            if let Entry::Val(Sv::Const(value)) = &link.entry {
                 out.push((link.sym, value.clone()));
             }
             at = &link.next.0;

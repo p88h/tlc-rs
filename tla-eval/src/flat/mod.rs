@@ -1,11 +1,18 @@
 mod action;
+mod arith;
 mod builder;
 mod compose;
 mod convert;
 mod cx;
+mod elems;
+mod enabled;
 mod expr;
+mod fcnconst;
+mod filter;
 mod logic;
 mod loops;
+mod purity;
+mod records;
 mod value;
 
 use tla_flat::{validate, Compiled, Program, Refusal};

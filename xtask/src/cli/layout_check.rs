@@ -48,13 +48,14 @@ pub(super) fn layout_probe_command(options: &Options) -> Result<()> {
         } => {
             let flat = flat.map_or_else(String::new, |report| {
                 format!(
-                    "\tflat\t{}\t{}\t{}\t{}\t{}\t{}",
+                    "\tflat\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                     u8::from(report.compiled),
                     report.compared,
                     report.successors,
                     report.holds,
                     report.refusals.join(" | "),
-                    report.diffs.join(" | ")
+                    report.diffs.join(" | "),
+                    report.skipped
                 )
             });
             format!(

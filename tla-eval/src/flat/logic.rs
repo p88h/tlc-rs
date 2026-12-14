@@ -3,7 +3,7 @@ use tla_layout::{FiniteType, Kind};
 use tla_sema::graph::{Data, Nid};
 use tla_value::Value;
 
-use super::convert::{const_mask, elem_to_bit, encode_one, plan, Conv};
+use super::convert::{const_mask, encode_one, int_lookup, plan, Conv};
 use super::cx::Cx;
 use super::value::{Env, Res, Sv};
 use crate::opcode::*;
@@ -70,6 +70,12 @@ impl Cx<'_> {
                 if matches!((tx.kind(), ty.kind()), (Kind::Int { .. }, Kind::Int { .. })) {
                     return Ok(self.b.bin(op, rx, ry));
                 }
+                if let Some(index) = self.int_as_enum(rx, &tx, &ty) {
+                    return Ok(self.b.bin(op, index, ry));
+                }
+                if let Some(index) = self.int_as_enum(ry, &ty, &tx) {
+                    return Ok(self.b.bin(op, rx, index));
+                }
                 if let Some(conv) = plan(&ty, &tx) {
                     let moved = self.convert(ry, conv);
                     return Ok(self.b.bin(op, rx, moved));
@@ -83,6 +89,20 @@ impl Cx<'_> {
         }
     }
 
+    fn int_as_enum(&mut self, reg: Reg, int: &FiniteType, other: &FiniteType) -> Option<Reg> {
+        let (Kind::Int { low, high }, Kind::Enum(universe)) = (int.kind(), other.kind()) else {
+            return None;
+        };
+        let conv = int_lookup(*low, *high, |number| {
+            Some(
+                universe
+                    .index_of(&Value::Int(number))
+                    .map_or(u64::MAX, |at| at as u64),
+            )
+        })?;
+        Some(self.convert(reg, conv))
+    }
+
     pub fn member(&mut self, x: Nid, set: Nid, env: &Env, negate: bool) -> Res<Reg> {
         let sx = self.val(x, env, None)?;
         let reg = self.member_sv(&sx, set, env)?;
@@ -93,7 +113,7 @@ impl Cx<'_> {
         })
     }
 
-    fn member_sv(&mut self, sx: &Sv, set: Nid, env: &Env) -> Res<Reg> {
+    pub fn member_sv(&mut self, sx: &Sv, set: Nid, env: &Env) -> Res<Reg> {
         if let Some(set_value) = self.fold(set, env) {
             return self.member_const(sx, &set_value);
         }
@@ -112,27 +132,10 @@ impl Cx<'_> {
         let ss = self.val(set, env, None)?;
         let (mask, ty) = self.reg_of(&ss)?;
         let (_, members) = Self::subset_members(&ty)?;
-        let bit = match sx {
-            Sv::Const(value) => {
-                match members
-                    .iter()
-                    .position(|member| member.equals(value).unwrap_or(false))
-                {
-                    Some(at) => self.b.konst(at as i64),
-                    None => return Ok(self.flag(false)),
-                }
-            }
-            other => {
-                let (reg, xt) = self.reg_of(other)?;
-                let conv = elem_to_bit(&xt, &members).ok_or_else(|| {
-                    "an element whose type does not map to the set bits".to_string()
-                })?;
-                self.convert(reg, conv)
-            }
-        };
-        let shifted = self.b.bin(BinOp::Shr, mask, bit);
-        let one = self.b.konst(1);
-        Ok(self.b.bin(BinOp::And, shifted, one))
+        match self.bit_of(sx, &members)? {
+            Some(bit) => Ok(self.bit_test(mask, bit)),
+            None => Ok(self.flag(false)),
+        }
     }
 
     fn member_const(&mut self, sx: &Sv, set: &Value) -> Res<Reg> {
@@ -143,6 +146,11 @@ impl Cx<'_> {
         if let (Some(ty), Ok(from)) = (type_of(sx), FiniteType::from_set(set)) {
             if from.same_as(&ty) {
                 return Ok(self.flag(true));
+            }
+        }
+        if let Sv::Place(place) = sx {
+            if place.ty.slots() > 1 {
+                return self.composite_in(place, set);
             }
         }
         let (reg, ty) = self.reg_of(sx)?;
@@ -194,7 +202,7 @@ impl Cx<'_> {
                 let (reg, ty) = self.reg_of(other)?;
                 match plan(&ty, reference) {
                     Some(Conv::Id) => Ok((reg, true)),
-                    _ => Err("two sets over different universes".to_string()),
+                    _ => Ok((self.remap_mask(reg, &ty, reference)?, true)),
                 }
             }
         }
@@ -249,25 +257,15 @@ impl Cx<'_> {
         let mut mask = self.b.konst(0);
         for &arg in args {
             let element = self.val(arg, env, None)?;
-            let bit = match &element {
-                Sv::Const(value) => {
-                    let at = members
-                        .iter()
-                        .position(|member| member.equals(value).unwrap_or(false))
-                        .ok_or_else(|| "an element outside the typed universe".to_string())?;
-                    self.b.konst(at as i64)
-                }
-                other => {
-                    let (reg, xt) = self.reg_of(other)?;
-                    let conv = elem_to_bit(&xt, &members).ok_or_else(|| {
-                        "an element whose type does not map to the set bits".to_string()
-                    })?;
-                    self.convert(reg, conv)
+            let next = match self.bit_of(&element, &members)? {
+                Some(bit) => self.bit_set(mask, bit),
+                None => {
+                    let always = self.b.konst(1);
+                    self.soft_violation(always);
+                    mask
                 }
             };
-            let one = self.b.konst(1);
-            let word = self.b.bin(BinOp::Shl, one, bit);
-            mask = self.b.bin(BinOp::Or, mask, word);
+            mask = next;
         }
         Ok(Sv::Reg(mask, ty.clone()))
     }
