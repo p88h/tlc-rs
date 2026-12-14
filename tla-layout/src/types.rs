@@ -69,6 +69,10 @@ pub enum Kind {
         members: Arc<Vec<Value>>,
     },
     Union(Vec<FiniteType>),
+    Seq {
+        elem: Box<FiniteType>,
+        cap: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -179,6 +183,20 @@ impl FiniteType {
         })
     }
 
+    pub fn seq(elem: FiniteType, cap: usize) -> Result<FiniteType, LayoutError> {
+        let slots = check_slots(
+            cap.checked_mul(elem.slots)
+                .and_then(|body| body.checked_add(1)),
+        )?;
+        Ok(FiniteType {
+            kind: Kind::Seq {
+                elem: Box::new(elem),
+                cap,
+            },
+            slots,
+        })
+    }
+
     pub fn kind(&self) -> &Kind {
         &self.kind
     }
@@ -248,6 +266,9 @@ impl FiniteType {
             (Kind::Union(a), Kind::Union(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_as(y))
             }
+            (Kind::Seq { elem: ea, cap: ca }, Kind::Seq { elem: eb, cap: cb }) => {
+                ca == cb && ea.same_as(eb)
+            }
             _ => false,
         }
     }
@@ -281,4 +302,46 @@ pub(crate) fn member_index(members: &[Value], value: &Value) -> Result<Option<us
         }
     }
     Ok(None)
+}
+
+impl std::fmt::Display for FiniteType {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.kind {
+            Kind::Bool => write!(out, "BOOLEAN"),
+            Kind::Int { low, high } => write!(out, "{low}..{high}"),
+            Kind::Enum(universe) => write!(out, "enum{}", universe.len()),
+            Kind::Fcn { domain, range } => match domain {
+                Domain::Interval { low, high } => write!(out, "[{low}..{high} -> {range}]"),
+                Domain::Keys(universe) => write!(out, "[enum{} -> {range}]", universe.len()),
+            },
+            Kind::Record(fields) => {
+                write!(out, "[")?;
+                for (at, field) in fields.iter().enumerate() {
+                    let name = tla_intern::text_of(field.name).unwrap_or_default();
+                    write!(
+                        out,
+                        "{}{name}: {}",
+                        if at > 0 { ", " } else { "" },
+                        field.ty
+                    )?;
+                }
+                write!(out, "]")
+            }
+            Kind::Tuple(elems) => {
+                write!(out, "<<")?;
+                for (at, elem) in elems.iter().enumerate() {
+                    write!(out, "{}{elem}", if at > 0 { ", " } else { "" })?;
+                }
+                write!(out, ">>")
+            }
+            Kind::Subset { elem, members } => write!(out, "SUBSET({} of {elem})", members.len()),
+            Kind::Union(variants) => {
+                for (at, variant) in variants.iter().enumerate() {
+                    write!(out, "{}{variant}", if at > 0 { " | " } else { "" })?;
+                }
+                Ok(())
+            }
+            Kind::Seq { elem, cap } => write!(out, "Seq({elem})<={cap}"),
+        }
+    }
 }

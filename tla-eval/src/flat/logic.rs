@@ -49,6 +49,9 @@ impl Cx<'_> {
 
     pub fn eq_sv(&mut self, sa: &Sv, sb: &Sv, negate: bool) -> Res<Reg> {
         let op = if negate { BinOp::Ne } else { BinOp::Eq };
+        if let Some(reg) = self.composite_eq(sa, sb, negate)? {
+            return Ok(reg);
+        }
         match (sa, sb) {
             (Sv::Const(x), Sv::Const(y)) => {
                 let same = x.equals(y).map_err(|e| e.message.clone())?;

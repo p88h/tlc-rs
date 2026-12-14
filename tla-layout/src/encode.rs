@@ -59,8 +59,55 @@ impl FiniteType {
             }
             Kind::Subset { members, .. } => encode_subset(members, value, out),
             Kind::Union(variants) => encode_union(variants, value, out),
+            Kind::Seq { elem, cap } => encode_seq(elem, *cap, value, out),
         }
     }
+}
+
+fn seq_items(value: &Value) -> Result<Vec<Value>, LayoutError> {
+    match value {
+        Value::Tuple(tuple) => Ok(tuple.elems.clone()),
+        Value::Fcn(fcn) => {
+            let (listed, values) = fcn.normalized_parts()?;
+            let one_to_n = match (listed, fcn.intv) {
+                (None, Some(interval)) => interval.low == 1,
+                (Some(keys), _) => keys
+                    .iter()
+                    .enumerate()
+                    .all(|(at, key)| matches!(key, Value::Int(number) if i64::from(*number) == at as i64 + 1)),
+                (None, None) => false,
+            };
+            if one_to_n {
+                Ok(values.to_vec())
+            } else {
+                Err(outside("a sequence", value))
+            }
+        }
+        _ => Err(outside("a sequence", value)),
+    }
+}
+
+fn encode_seq(
+    elem: &FiniteType,
+    cap: usize,
+    value: &Value,
+    out: &mut [u64],
+) -> Result<(), LayoutError> {
+    let items = seq_items(value)?;
+    if items.len() > cap {
+        return Err(outside(
+            &format!("a sequence of at most {cap} elements"),
+            value,
+        ));
+    }
+    out.fill(0);
+    out[0] = items.len() as u64;
+    let width = elem.slots();
+    for (position, item) in items.iter().enumerate() {
+        let from = 1 + position * width;
+        elem.encode(item, &mut out[from..from + width])?;
+    }
+    Ok(())
 }
 
 fn tuple_items(value: &Value, arity: usize) -> Result<Vec<Value>, LayoutError> {

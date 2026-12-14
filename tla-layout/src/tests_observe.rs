@@ -91,19 +91,21 @@ fn integers_learn_a_range_and_a_mixed_universe_learns_members() {
 }
 
 #[test]
-fn sequences_of_a_few_lengths_become_variants_and_many_lengths_are_refused() {
+fn functions_over_one_to_n_of_many_lengths_learn_a_sequence_capacity() {
     let _gate = fresh();
     let queue = intern("queue");
-    let mut few = StateShape::new(vec![queue]);
-    few.observe(&[row(&[true])]).unwrap();
-    few.observe(&[row(&[true, false])]).unwrap();
-    assert!(few.into_layout().is_ok());
-    let mut many = StateShape::new(vec![queue]);
+    let mut shape = StateShape::new(vec![queue]);
     for length in 1..=9 {
-        many.observe(&[row(&vec![true; length])]).unwrap();
+        shape.observe(&[row(&vec![true; length])]).unwrap();
     }
-    let error = many.into_layout().unwrap_err();
-    assert!(error.to_string().contains("variable queue"), "{error}");
+    let layout = shape.into_layout().unwrap();
+    assert_eq!(layout.slots(), 1 + 9);
+    let mut slots = vec![0u64; layout.slots()];
+    layout.encode(&[row(&[true, false])], &mut slots).unwrap();
+    assert_eq!(
+        layout.fingerprint(&fp64(), &slots).unwrap(),
+        state_fingerprint(&fp64(), &[row(&[true, false])]).unwrap()
+    );
 }
 
 #[test]

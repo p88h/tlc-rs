@@ -80,8 +80,8 @@ The construct map is in `V040-F3-ONTOLOGY.md`.
 | `Elevator` Small | `4122` states, `14232` successors, `8244` invariant checks. Zero diffs. |
 | `Elevator` Medium | `20595` states, `183248` successors, `41190` invariant checks. Zero diffs. |
 | `Elevator` Large, `1500000` limit | `541025` states, `7430471` successors, `1082050` invariant checks. Zero diffs. |
-| Corpus A, `3000` states, learned layout | `83` equal, `0` DIFF, `26` idle, `83` refused, `51` skipped, `4` no layout. |
-| Integration test `flat_differential` | Declared layout, learned layout, and the `Arith` spec in both modes. All equal. |
+| Corpus A, `3000` states, learned layout | `87` equal, `0` DIFF, `26` idle, `79` refused, `51` skipped, `4` no layout. |
+| Integration test `flat_differential` | Declared layout, learned layout, and the `Arith`, `NonDet` and `Seqs` specs. All equal. |
 | Unit tests `tla-flat` | `15` tests. Five cover floor division and positive modulus. |
 
 1. A learned layout arrives late. The harness replays the early states after the layout is known.
@@ -100,20 +100,28 @@ The construct map is in `V040-F3-ONTOLOGY.md`.
 | A value outside the Int range sets a per-path flag. | The action traps before `Emit` only when that path emits. |
 | `DivFloorI32` traps on zero. `ModPosI32` traps on a divisor `<= 0`. | Same errors as TLC. |
 
+### Sequences and `x' \in S`
+
+| Item | Decision |
+| :--- | :--- |
+| Type | `Seq{elem, cap}`: slot `0` holds the length. Unused slots stay zero. |
+| Learning | Tuples and `1..n` functions of different lengths merge into one `Seq`. The element may be a `Union`. |
+| Guard | A length above `cap` is outside the layout. The check reports it. |
+| `x' \in S` | A loop over the set. Each member fills the primed variable. The rest of the action runs inside the loop. |
+| Composite equality | A slot loop. Zero padding makes the compare exact. |
+
 ### Refusal work list (top reasons, corpus A)
 
-| Count | Reason |
-| :--- | :--- |
-| `32` | `Sequences!Head` |
-| `16` | `Sequences!Concat` |
-| `16` | An argument may fall outside the function domain |
-| `15` | `x' \in S` |
-| `13` | `Sequences!Len` |
-| `11` | `TLC!Assert` |
-| `10` | `Naturals!DotDot` with runtime bounds |
-| `9` | `Sequences!Append` |
-| `3` | `LET` operator with parameters |
-| `3` | A set enumeration without a typed context |
+| Count | Reason | Milestone |
+| :--- | :--- | :--- |
+| `41` | Field access on a `Union` element | `M5` |
+| `38` | The value does not fit the target type | `M5` |
+| `21` | `TLC!Print` | `M4` |
+| `16` | An argument may fall outside the function domain | `M4` |
+| `11` | A value of another type cannot fill a composite place | `M5` |
+| `10` | `Naturals!DotDot` with runtime bounds | `M4` |
+| `8` | `TLC!Assert` | `M4` |
+| `6` | A bound symbol over a set of composite constants | `M4` |
 
 ## 8. Risks
 

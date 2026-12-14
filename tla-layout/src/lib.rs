@@ -12,6 +12,8 @@ mod universe;
 mod tests;
 #[cfg(test)]
 mod tests_observe;
+#[cfg(test)]
+mod tests_seq;
 
 pub use error::LayoutError;
 pub use observe::{enumerate, StateShape};

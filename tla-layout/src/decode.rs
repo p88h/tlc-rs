@@ -56,6 +56,19 @@ impl FiniteType {
                     .ok_or_else(|| LayoutError::Outside(format!("union tag {}", slots[0])))?;
                 variant.decode(&slots[1..=variant.slots()])
             }
+            Kind::Seq { elem, cap } => {
+                let len = slots[0] as usize;
+                if len > *cap {
+                    return Err(LayoutError::Outside(format!("sequence length {len}")));
+                }
+                let width = elem.slots();
+                let mut values = Vec::with_capacity(len);
+                for position in 0..len {
+                    let from = 1 + position * width;
+                    values.push(elem.decode(&slots[from..from + width])?);
+                }
+                Ok(Value::tuple(values))
+            }
             Kind::Subset { members, .. } => {
                 let mut chosen = Vec::new();
                 for (position, member) in members.iter().enumerate() {

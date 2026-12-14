@@ -90,6 +90,15 @@ pub(super) fn encode_one(ty: &FiniteType, value: &Value) -> Res<Option<u64>> {
     }
 }
 
+pub(super) fn encode_opt(ty: &FiniteType, value: &Value) -> Res<Option<Vec<u64>>> {
+    let mut out = vec![0u64; ty.slots()];
+    match ty.encode(value, &mut out) {
+        Ok(()) => Ok(Some(out)),
+        Err(LayoutError::Outside(_)) => Ok(None),
+        Err(other) => Err(other.to_string()),
+    }
+}
+
 pub(super) fn encode_all(ty: &FiniteType, value: &Value) -> Res<Vec<u64>> {
     let mut out = vec![0u64; ty.slots()];
     ty.encode(value, &mut out)

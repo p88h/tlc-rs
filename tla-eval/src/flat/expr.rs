@@ -63,7 +63,7 @@ impl Cx<'_> {
                 Resolved::Body(body, inner) => self.val(body, &inner, want),
             },
             0 => {
-                if let Some(sv) = self.std_appl(op, args, env)? {
+                if let Some(sv) = self.std_appl(op, args, env, want)? {
                     return Ok(sv);
                 }
                 let (body, callee) = self.user_op_body(op, args, env)?;
@@ -353,6 +353,7 @@ impl Cx<'_> {
                 }
                 Err("a record selection of a field the layout does not have".to_string())
             }
+            (Kind::Seq { .. }, key) => self.seq_index(place, key),
             _ => Err("an application of a value that is neither function nor record".to_string()),
         }
     }

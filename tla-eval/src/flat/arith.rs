@@ -62,10 +62,19 @@ impl Cx<'_> {
         }
     }
 
-    pub fn std_appl(&mut self, op: Nid, args: &[Nid], env: &Env) -> Res<Option<Sv>> {
+    pub fn std_appl(
+        &mut self,
+        op: Nid,
+        args: &[Nid],
+        env: &Env,
+        want: Option<&FiniteType>,
+    ) -> Res<Option<Sv>> {
         let Some((module, name)) = self.std_method(op) else {
             return Ok(None);
         };
+        if module == "Sequences" {
+            return self.seq_appl(&name, args, env, want);
+        }
         if matches!(module.as_str(), "Naturals" | "Integers") && name == "Neg" && args.len() == 1 {
             let a = self.operand(args[0], env)?;
             let reg = self.b.un(UnOp::NegI32, a.reg);

@@ -18,6 +18,9 @@ pub(super) enum Bound {
         count: usize,
         members: Vec<Value>,
     },
+    Table {
+        members: Vec<Value>,
+    },
     Bits {
         mask: Reg,
         ty: FiniteType,
@@ -42,6 +45,9 @@ impl Cx<'_> {
                 return Ok(Bound::Empty);
             }
             let count = elems.len();
+            if !elems.iter().all(scalar) {
+                return Ok(Bound::Table { members: elems });
+            }
             let universe = Universe::new(elems).map_err(|e| e.to_string())?;
             let members = universe.elems().to_vec();
             return Ok(Bound::Values {
@@ -63,6 +69,20 @@ impl Cx<'_> {
         env: &Env,
         body: impl FnOnce(&mut Self, &Env, Reg) -> Res<()>,
     ) -> Res<()> {
+        if matches!(bound, Bound::Table { .. }) {
+            return Err("a bound symbol over a set of composite constants".to_string());
+        }
+        self.each(bound, |cx, sv, bit| {
+            let inner = env.bind(sym, sv);
+            body(cx, &inner, bit)
+        })
+    }
+
+    pub fn each(
+        &mut self,
+        bound: &Bound,
+        body: impl FnOnce(&mut Self, Sv, Reg) -> Res<()>,
+    ) -> Res<()> {
         match bound {
             Bound::Empty => Ok(()),
             Bound::Range { low, high } => {
@@ -71,11 +91,11 @@ impl Cx<'_> {
                     self.b.konst(i64::from(*low)),
                     self.b.konst(i64::from(*high)),
                 );
-                let inner = env.bind(sym, Sv::Reg(var, FiniteType::int(*low, *high)));
+                let sv = Sv::Reg(var, FiniteType::int(*low, *high));
                 let (ops, ()) = self.capture_path(|cx| {
                     let shift = cx.b.konst(-i64::from(*low));
                     let bit = cx.b.bin(BinOp::AddW, var, shift);
-                    body(cx, &inner, bit)
+                    body(cx, sv, bit)
                 })?;
                 self.b.push(Op::ForRange {
                     var,
@@ -88,8 +108,21 @@ impl Cx<'_> {
             Bound::Values { ty, count, .. } => {
                 let var = self.b.reg();
                 let (lo, hi) = (self.b.konst(0), self.b.konst(*count as i64 - 1));
-                let inner = env.bind(sym, Sv::Reg(var, ty.clone()));
-                let (ops, ()) = self.capture_path(|cx| body(cx, &inner, var))?;
+                let sv = Sv::Reg(var, ty.clone());
+                let (ops, ()) = self.capture_path(|cx| body(cx, sv, var))?;
+                self.b.push(Op::ForRange {
+                    var,
+                    low: lo,
+                    high: hi,
+                    body: ops,
+                });
+                Ok(())
+            }
+            Bound::Table { members } => {
+                let var = self.b.reg();
+                let (lo, hi) = (self.b.konst(0), self.b.konst(members.len() as i64 - 1));
+                let sv = Sv::Reg(var, FiniteType::int(0, members.len() as i32 - 1));
+                let (ops, ()) = self.capture_path(|cx| body(cx, sv, var))?;
                 self.b.push(Op::ForRange {
                     var,
                     low: lo,
@@ -107,8 +140,7 @@ impl Cx<'_> {
                             Conv::Id => var,
                             other => cx.convert(var, other),
                         };
-                        let inner = env.bind(sym, Sv::Reg(value, elem.clone()));
-                        body(cx, &inner, var)
+                        body(cx, Sv::Reg(value, elem.clone()), var)
                     })?,
                     None if elem.slots() > 1 => {
                         let mut words = Vec::new();
@@ -120,8 +152,7 @@ impl Cx<'_> {
                         self.capture_path(|cx| {
                             let src = Addr::indexed(Region::Const, base, var, elem.slots() as u32);
                             cx.b.copy(place.addr(), src, elem.slots() as u32);
-                            let inner = env.bind(sym, Sv::Place(place.clone()));
-                            body(cx, &inner, var)
+                            body(cx, Sv::Place(place.clone()), var)
                         })?
                     }
                     None => {
@@ -207,4 +238,11 @@ impl Cx<'_> {
             Ok(())
         })
     }
+}
+
+fn scalar(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Bool(_) | Value::Int(_) | Value::Str(_) | Value::Model(_)
+    )
 }

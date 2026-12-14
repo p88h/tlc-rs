@@ -86,6 +86,9 @@ impl Cx<'_> {
     }
 
     pub fn tuple_val(&mut self, args: &[Nid], env: &Env, want: Option<&FiniteType>) -> Res<Sv> {
+        if let Some(ty) = want.filter(|ty| matches!(ty.kind(), Kind::Seq { .. })) {
+            return self.seq_literal(args, env, ty);
+        }
         let mut parts = Vec::with_capacity(args.len());
         for (at, &arg) in args.iter().enumerate() {
             let hint = match want.map(FiniteType::kind) {

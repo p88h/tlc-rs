@@ -51,6 +51,10 @@ pub(crate) enum Shape {
         range: Box<Shape>,
     },
     Tuple(Vec<Shape>),
+    Seq {
+        elem: Box<Shape>,
+        cap: usize,
+    },
     Union(Vec<Shape>),
     Record {
         names: Vec<Tok>,
@@ -166,6 +170,7 @@ impl Shape {
         let one_to_n = |high: i32, arity: usize| usize::try_from(high).is_ok_and(|n| n == arity);
         match (self, other) {
             (Shape::Scalar(_), Shape::Scalar(_)) | (Shape::Set { .. }, Shape::Set { .. }) => true,
+            _ if self.growable_with(other) => true,
             (Shape::Tuple(a), Shape::Tuple(b)) => a.len() == b.len(),
             (
                 Shape::Tuple(a),
@@ -184,6 +189,46 @@ impl Shape {
             (Shape::Fcn { keys: a, .. }, Shape::Fcn { keys: b, .. }) => a.same(b),
             (Shape::Record { names: a, .. }, Shape::Record { names: b, .. }) => a == b,
             _ => false,
+        }
+    }
+
+    fn fixed_len(&self) -> Option<usize> {
+        match self {
+            Shape::Tuple(items) => Some(items.len()),
+            Shape::Fcn {
+                keys: Keys::Interval { low: 1, high },
+                ..
+            } => usize::try_from(*high).ok(),
+            _ => None,
+        }
+    }
+
+    fn is_seq_like(&self) -> bool {
+        matches!(self, Shape::Seq { .. }) || self.fixed_len().is_some()
+    }
+
+    fn growable_with(&self, other: &Shape) -> bool {
+        self.is_seq_like()
+            && other.is_seq_like()
+            && !(self.fixed_len().is_some() && self.fixed_len() == other.fixed_len())
+    }
+
+    fn into_seq(self) -> Result<(Shape, usize), LayoutError> {
+        match self {
+            Shape::Seq { elem, cap } => Ok((*elem, cap)),
+            Shape::Tuple(items) => {
+                let cap = items.len();
+                let mut elem = Shape::Empty;
+                for item in items {
+                    elem.join(item)?;
+                }
+                Ok((elem, cap))
+            }
+            Shape::Fcn {
+                keys: Keys::Interval { low: 1, high },
+                range,
+            } => Ok((*range, usize::try_from(high).unwrap_or(0))),
+            _ => Err(conflict("the kind of a sequence")),
         }
     }
 
@@ -228,6 +273,16 @@ impl Shape {
                 Ok(())
             }
             (Shape::Scalar(mine), Shape::Scalar(theirs)) => mine.absorb(theirs),
+            (mine, theirs) if mine.growable_with(&theirs) => {
+                let (mut elem, cap) = std::mem::replace(mine, Shape::Empty).into_seq()?;
+                let (more, longer) = theirs.into_seq()?;
+                elem.join(more)?;
+                *mine = Shape::Seq {
+                    elem: Box::new(elem),
+                    cap: cap.max(longer),
+                };
+                Ok(())
+            }
             (Shape::Tuple(mine), Shape::Tuple(theirs)) => join_tuples(mine, theirs),
             (
                 Shape::Tuple(mine),
@@ -317,6 +372,7 @@ impl Shape {
                     .map(Shape::into_type)
                     .collect::<Result<Vec<_>, _>>()?,
             ),
+            Shape::Seq { elem, cap } => FiniteType::seq(elem.into_type()?, cap),
             Shape::Tuple(elems) => FiniteType::tuple(
                 elems
                     .into_iter()

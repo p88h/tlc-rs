@@ -86,9 +86,10 @@ impl Cx<'_> {
                             }
                             None => self.guard(node, &env)?,
                         },
-                        OPCODE_IN if args.len() == 2 && self.target(args[0], &env).is_some() => {
-                            return Err("a nondeterministic assignment x' \\in S".to_string());
-                        }
+                        OPCODE_IN if args.len() == 2 => match self.target(args[0], &env) {
+                            Some(index) => return self.assign_from(index, args[1], work, &env),
+                            None => self.guard(node, &env)?,
+                        },
                         OPCODE_UNCHANGED if args.len() == 1 => {
                             let mut vars = Vec::new();
                             self.collect_vars(args[0], &env, &mut vars, 0)?;

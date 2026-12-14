@@ -41,10 +41,14 @@ Update this note in the same commit that changes the compiler.
 | Constant function | Table in `Const` region | Trap outside the domain | `Elevator` differential | `M4` |
 | Record, tuple | Slot copy by field | None | `Elevator` differential | `M4` |
 | Impure operator | Never folded | None | `Elevator` `RandomElement` | `M4` |
-| `x' \in S` | None | Refusal: prime on a non-variable | None | `M4` open |
-| `Sequences` | None | Refusal: `Head` `Concat` `Len` `Append` | None | `M4` open |
+| `x' \in S` | `ForRange`, `ForBits` or a `Const` table, then the rest of the action | Refusal if a member lies outside the layout | `NonDet` differential | `M4` |
+| `=` and `#` on composite values | `ForRange` slot compare | Refusal if the types differ | `Seqs` differential | `M4` |
+| `Seq` type | `1 + cap * elem` slots, zero padding | Guard when a length exceeds `cap` | `tests_seq` | `M4` |
+| `Len` `Head` `Tail` `Append` `\o` `s[i]` `<<a, b>>` | Slot loads, `Copy`, `ForRange` | `Trap` on empty `Head` and `Tail`, bad index, or capacity | `Seqs` differential | `M4` |
 | `a..b` with runtime bounds | None | Refusal: `DotDot` | None | `M4` open |
+| `SubSeq`, `SelectSeq`, `s \in Seq(S)` | None | Refusal | None | `M4` open |
 | `TLC!Assert` | None | Refusal | None | `M4` open |
+| Field access or store on a `Union` | None | Refusal: neither function nor record | None | `M5` |
 | `Union` temp, string labels | None | Refusal: slot count above one | None | `M5` |
 
 ## 4. Rules for the map

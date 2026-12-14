@@ -64,6 +64,55 @@ Small == m <= 8
 ====
 "#;
 
+const NONDET: &str = r#"---- MODULE NonDet ----
+EXTENDS Integers
+VARIABLES n, g, s
+Procs == {"p", "q"}
+Level == {"lo", "hi"}
+TypeOK == /\ n \in 0..5
+          /\ g \in [Procs -> Level]
+          /\ s \in SUBSET Procs
+Init == /\ n = 0
+        /\ g = [p \in Procs |-> "lo"]
+        /\ s = {}
+Pick == /\ n' \in {1, 3, 5}
+        /\ g' \in [Procs -> Level]
+        /\ s' \in SUBSET Procs
+Climb == /\ n' \in {m \in 0..5 : m > n}
+         /\ UNCHANGED <<g, s>>
+Dead == /\ n' \in {m \in 0..5 : m > 5}
+        /\ UNCHANGED <<g, s>>
+Next == Pick \/ Climb \/ Dead
+Spec == Init /\ [][Next]_<<n, g, s>>
+====
+"#;
+
+const SEQS: &str = r#"---- MODULE Seqs ----
+EXTENDS Integers, Sequences
+VARIABLES q, out
+TypeOK == out \in 0..3
+Bounded == Len(q) <= 3
+Init == q = <<>> /\ out = 0
+Enq == /\ Len(q) < 3
+       /\ \E v \in 0..3 : q' = Append(q, v)
+       /\ UNCHANGED out
+Deq == /\ q # <<>>
+       /\ out' = Head(q)
+       /\ q' = Tail(q)
+Cat == /\ Len(q) = 1
+       /\ q' = q \o <<out>>
+       /\ UNCHANGED out
+Lit == /\ q = <<>>
+       /\ q' = <<out, out>>
+       /\ UNCHANGED out
+Idx == /\ Len(q) >= 2
+       /\ out' = q[2]
+       /\ UNCHANGED q
+Next == Enq \/ Deq \/ Cat \/ Lit \/ Idx
+Spec == Init /\ [][Next]_<<q, out>>
+====
+"#;
+
 fn write_spec(name: &str, learn: usize, spec: &str, cfg_text: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!("tla-flat-{name}-{learn}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create dir");
@@ -130,4 +179,22 @@ fn the_flat_engine_matches_the_interpreter_on_arithmetic_choose_and_enabled() {
 fn the_flat_engine_matches_the_interpreter_on_arithmetic_with_a_learned_layout() {
     let cfg = "SPECIFICATION Spec\nINVARIANT TypeOK Small\n";
     assert_checked(probe("Arith", ARITH, cfg, 5000), 2);
+}
+
+#[test]
+fn the_flat_engine_matches_the_interpreter_on_nondeterministic_assignment() {
+    let cfg = "SPECIFICATION Spec\nINVARIANT TypeOK\n";
+    assert_checked(probe("NonDet", NONDET, cfg, 0), 1);
+}
+
+#[test]
+fn the_flat_engine_matches_the_interpreter_on_nondeterministic_assignment_when_learned() {
+    let cfg = "SPECIFICATION Spec\nINVARIANT TypeOK\n";
+    assert_checked(probe("NonDet", NONDET, cfg, 5000), 1);
+}
+
+#[test]
+fn the_flat_engine_matches_the_interpreter_on_sequences() {
+    let cfg = "SPECIFICATION Spec\nINVARIANT TypeOK Bounded\n";
+    assert_checked(probe("Seqs", SEQS, cfg, 5000), 2);
 }

@@ -28,6 +28,7 @@ impl Cx<'_> {
                 }
                 (ty.clone(), members.clone())
             }
+            Bound::Table { .. } => return Err("a set built over composite constants".to_string()),
             Bound::Bits { ty, .. } => return Ok(Some(ty.clone())),
         };
         FiniteType::subset(elem, members)
