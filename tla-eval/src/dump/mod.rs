@@ -5,10 +5,12 @@
 //! Derivado de `tlc2/tool/ModelChecker.java e Worker.java` do TLA+ Tools, tag v1.7.4 (commit 5a47802b), pela sequência de checagens. Licença MIT do original: veja
 //! NOTICE.
 
+mod flat_bench;
 mod flat_check;
 mod layout;
 mod walk;
 
+pub use flat_bench::BenchReport;
 pub use flat_check::{EngineFactory, FlatReport};
 pub use layout::{layout_probe, LayoutProbe, LayoutProbeRequest, Refusal};
 

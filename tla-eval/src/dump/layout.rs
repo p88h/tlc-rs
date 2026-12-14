@@ -23,6 +23,7 @@ pub struct LayoutProbeRequest {
     pub learn: usize,
     pub flat: bool,
     pub engine: Option<EngineFactory>,
+    pub bench: usize,
 }
 
 #[derive(Debug)]
@@ -96,7 +97,7 @@ fn probe(request: &LayoutProbeRequest) -> LayoutProbe {
             request.max_states,
             request.learn,
             request.flat,
-            request.engine,
+            (request.engine, request.bench),
         )
     }));
     match caught {
@@ -113,7 +114,7 @@ fn walk(
     max_states: usize,
     learn: usize,
     flat: bool,
-    engine: Option<EngineFactory>,
+    (engine, bench): (Option<EngineFactory>, usize),
 ) -> LayoutProbe {
     let inferred = tool.infer_layout();
     let (layout, shape) = match inferred.layout {
@@ -136,7 +137,7 @@ fn walk(
         outside: 0,
         mismatches: Vec::new(),
         buffer: Vec::new(),
-        flat: FlatCheck::new(flat, engine),
+        flat: FlatCheck::new(flat, engine, bench),
         early: Vec::new(),
     };
     if let Some(layout) = state.layout.as_ref() {
@@ -163,7 +164,7 @@ fn walk(
         if state.flat.active() {
             if let Some(layout) = state.layout.as_ref() {
                 let values = values_of(&current);
-                state.flat.compare(layout, &values);
+                state.flat.compare(layout, &values, &current);
                 state.flat.check_invariants(tool, layout, &from, &values);
             }
         }
@@ -177,6 +178,9 @@ fn walk(
             variable: "<learned>".to_string(),
             reason,
         }]);
+    }
+    if let Some(layout) = state.layout.as_ref() {
+        state.flat.measure(tool, layout);
     }
     match state.layout {
         Some(layout) => LayoutProbe::Checked {
@@ -287,7 +291,7 @@ impl Probe<'_> {
                 continue;
             }
             let values = values_of(&current);
-            self.flat.compare(layout, &values);
+            self.flat.compare(layout, &values, &current);
             self.flat
                 .check_invariants(self.tool, layout, &from, &values);
         }

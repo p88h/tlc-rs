@@ -18,7 +18,8 @@ pub(super) const LAYOUT_CHECK_FLAGS: &[&str] = &[
     "learn",
     "timeout-secs",
 ];
-pub(super) const LAYOUT_PROBE_FLAGS: &[&str] = &["tla", "cfg", "max-states", "learn", "flat"];
+pub(super) const LAYOUT_PROBE_FLAGS: &[&str] =
+    &["tla", "cfg", "max-states", "learn", "flat", "bench"];
 
 const DEFAULT_LIST: &str = "golden/check-corpus.tsv";
 
@@ -30,6 +31,7 @@ pub(super) fn layout_probe_command(options: &Options) -> Result<()> {
         learn: options.number::<usize>("learn")?.unwrap_or(0),
         flat: options.get("flat") == Some("1"),
         engine: None,
+        bench: options.number::<usize>("bench")?.unwrap_or(0),
     };
     let line = match layout_probe(request) {
         LayoutProbe::Refused(refusals) => {
@@ -57,7 +59,10 @@ pub(super) fn layout_probe_command(options: &Options) -> Result<()> {
                     report.refusals.join(" | "),
                     report.diffs.join(" | "),
                     report.skipped
-                )
+                ) + &report
+                    .bench
+                    .as_ref()
+                    .map_or_else(String::new, |bench| format!("\tbench\t{}", bench.summary()))
             });
             format!(
                 "checked\t{states}\t{slots}\t{outside}\t{}\t{}{flat}",

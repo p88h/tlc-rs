@@ -179,6 +179,7 @@ fn probe(name: &str, spec: &str, cfg_text: &str, learn: usize) -> LayoutProbe {
         learn,
         flat: true,
         engine: None,
+        bench: 0,
     })
 }
 
@@ -196,6 +197,34 @@ fn assert_checked(probe: LayoutProbe, invariants: usize) {
     assert_eq!(report.compared, states);
     assert!(report.successors > states);
     assert_eq!(report.holds, invariants * states);
+}
+
+#[test]
+fn the_bench_pass_times_the_engine_on_the_states_it_compared() {
+    let (tla, cfg) = write_spec(
+        "Flat",
+        77,
+        SPEC,
+        "SPECIFICATION Spec\nINVARIANT TypeOK Safe\n",
+    );
+    let probe = layout_probe(LayoutProbeRequest {
+        tla,
+        cfg,
+        max_states: 5000,
+        learn: 0,
+        flat: true,
+        engine: None,
+        bench: 20,
+    });
+    let LayoutProbe::Checked { flat, .. } = probe else {
+        panic!("probe did not check: {probe:?}");
+    };
+    let bench = flat.expect("flat report").bench.expect("bench report");
+    assert_eq!(bench.states, 20);
+    assert_eq!(bench.dropped, 0);
+    assert!(bench.successors >= bench.states);
+    assert_eq!(bench.invariants, 2);
+    assert!(bench.summary().contains("next_ratio="));
 }
 
 #[test]

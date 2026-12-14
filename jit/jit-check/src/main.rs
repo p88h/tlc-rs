@@ -46,6 +46,7 @@ fn request(flags: &HashMap<String, String>) -> Result<LayoutProbeRequest, String
         learn: number(flags, "learn", 0)?,
         flat: true,
         engine: Some(jit_engine),
+        bench: number(flags, "bench", 0)?,
     })
 }
 
@@ -85,6 +86,10 @@ fn report(probe: LayoutProbe) -> (String, bool) {
                 flat.diffs.join(" | "),
                 flat.skipped,
             );
+            let line = match &flat.bench {
+                Some(bench) => format!("{line}\tbench\t{}", bench.summary()),
+                None => line,
+            };
             (line, clean)
         }
     }

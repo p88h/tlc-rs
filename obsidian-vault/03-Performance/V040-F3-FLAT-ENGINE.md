@@ -70,7 +70,7 @@ The construct map is in `V040-F3-ONTOLOGY.md`.
 | `M4` | Compiler coverage for `Elevator`: records, `CHOOSE`, set filter and map, `ENABLED`. | Done for the `Elevator` subset. Open items in section 7. |
 | `M5` | Compiler coverage for `dijkstra-mutex`: unions, string labels. | Done. Open items in section 7. |
 | `M6` | `jit/tla-jit`: Cranelift lowering and differential against `Reference`. | Done. Section 9. |
-| `M7` | Gate `G2`: JIT against F1 on the four models. | Open |
+| `M7` | Gate `G2`: JIT against F1 on the four models. | Done. Section 10. Gate passed. |
 
 ## 7. Results of M2 to M5
 
@@ -165,7 +165,43 @@ The construct map is in `V040-F3-ONTOLOGY.md`.
 2. The differential reuses the full interpreter-against-flat harness through `EngineFactory`.
 3. The gate `G2` speed measure is `M7`.
 
-## 10. Risks
+## 10. Gate G2 result (M7)
+
+Measure: `jit-check --bench 100000`. The first `100000` compared states of the breadth-first walk.
+Both sides run on the same states, in one thread, after a warm-up pass. Each value is the best of `3` runs.
+The interpreter side is `get_next_states` with the F1 action IR on, with a counting functor.
+The JIT side is `Engine::successors` in slot form.
+
+| Model | States | Successors | F1 interpreter (ms) | JIT (ms) | JIT / F1 | Invariants JIT / F1 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ElevatorSafetyMedium` | 49329 | 395199 | 370.2 | 9.0 | 0.024 | 0.016 |
+| `MCKVSSafetyMedium` | 30956 | 543781 | 255.9 | 4.8 | 0.019 | 0.025 |
+| dijkstra `MC.cfg` | 68918 | 313534 | 68.8 | 4.1 | 0.060 | 0.045 |
+| `ElevatorSafetyLarge` | 100000 | 1478125 | 600.4 | 14.3 | 0.024 | 0.022 |
+
+1. Compile time of the JIT: `2` to `49` ms for each model.
+2. `ElevatorSafetyMedium` with `Reference` (flat interpreter): `111.3` ms. The JIT is `12` times faster than `Reference`.
+3. `ElevatorSafetyMedium` with F1 off: `699.8` ms. F1 alone gives `1.9` times on this measure.
+4. Zero diffs and zero dropped states in all four runs.
+
+### Projection to wall time
+
+Premise: F1 removed time only from successor generation. Then the share after F1 is `(s0 - (1 - q)) / q`.
+`s0` is the F0 share. `q` is the G1 wall ratio. The rest of the time stays the F1 cost.
+
+| Model | F1 wall (s) | Share after F1 | Projected wall (s) | Projected / F1 |
+| :--- | ---: | ---: | ---: | ---: |
+| dijkstra `MC.cfg` | 26.8 | 0.42 | 16.2 | 0.61 |
+| `ElevatorSafetyMedium` | 65.8 | 0.69 | 21.6 | 0.33 |
+| `ElevatorSafetyLarge` | 200.3 | 0.62 | 78.6 | 0.39 |
+| `MCKVSSafetyMedium` | 81.8 | 0.68 | 27.1 | 0.33 |
+
+1. Decision: `G2` passes. The JIT beats F1 clearly on all four models, from `1.7` to `3.1` times in the projection.
+2. The projection is an estimate. The real wall time needs F4.
+3. The fingerprint of a slot vector costs `141` to `284` ns for each successor. The JIT generates a successor in `9` to `23` ns.
+4. After F4, the fingerprint and the store set the limit. F4 must add a fast fingerprint in slot form.
+
+## 11. Risks
 
 1. Symmetry (`MCKVSSafetyMedium`) needs a canonical form on slots. This is an F4 item.
 2. Runtime traps must reproduce the exact TLC message. The checker re-evaluates the state with the interpreter only to build that message.

@@ -1,9 +1,13 @@
+use std::sync::Arc;
+use std::time::Instant;
+
 use tla_flat::{Compiled, Engine, Reference};
 use tla_layout::StateLayout;
 use tla_value::Value;
 
+use super::flat_bench::{measure, BenchReport, Held};
 use crate::opcode::eval_control;
-use crate::state::State;
+use crate::state::{State, StateMut};
 use crate::tool::ToolInner;
 
 pub type EngineFactory = fn(Compiled) -> Result<Box<dyn Engine>, String>;
@@ -17,6 +21,7 @@ pub struct FlatReport {
     pub diffs: Vec<String>,
     pub holds: usize,
     pub skipped: usize,
+    pub bench: Option<Box<BenchReport>>,
 }
 
 pub(super) struct FlatCheck {
@@ -27,10 +32,13 @@ pub(super) struct FlatCheck {
     valid: bool,
     live: bool,
     report: FlatReport,
+    bench: usize,
+    held: Vec<Held>,
+    build_ns: u128,
 }
 
 impl FlatCheck {
-    pub fn new(enabled: bool, factory: Option<EngineFactory>) -> FlatCheck {
+    pub fn new(enabled: bool, factory: Option<EngineFactory>, bench: usize) -> FlatCheck {
         FlatCheck {
             enabled,
             factory,
@@ -39,6 +47,9 @@ impl FlatCheck {
             valid: true,
             live: false,
             report: FlatReport::default(),
+            bench,
+            held: Vec::new(),
+            build_ns: 0,
         }
     }
 
@@ -56,10 +67,12 @@ impl FlatCheck {
         }
         match tool.compile_flat(layout) {
             Ok(compiled) => {
+                let started = Instant::now();
                 let built = match self.factory {
                     Some(factory) => factory(compiled),
                     None => Ok(Box::new(Reference::new(compiled)) as Box<dyn Engine>),
                 };
+                self.build_ns = started.elapsed().as_nanos();
                 match built {
                     Ok(engine) => {
                         self.report.compiled = true;
@@ -121,7 +134,7 @@ impl FlatCheck {
         }
     }
 
-    pub fn compare(&mut self, layout: &StateLayout, current: &[Value]) {
+    pub fn compare(&mut self, layout: &StateLayout, current: &[Value], source: &Arc<StateMut>) {
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
@@ -139,6 +152,12 @@ impl FlatCheck {
         let mut out = Vec::new();
         let width = layout.slots();
         self.report.compared += 1;
+        if self.held.len() < self.bench {
+            self.held.push(Held {
+                current: Arc::clone(source),
+                slots: from.clone(),
+            });
+        }
         match engine.successors(&from, &mut out) {
             Err(trap) => {
                 let shown = layout
@@ -178,6 +197,23 @@ impl FlatCheck {
                 }
             }
         }
+    }
+
+    pub fn measure(&mut self, tool: &ToolInner, layout: &StateLayout) {
+        let Some(engine) = self.engine.as_mut() else {
+            return;
+        };
+        if self.bench == 0 {
+            return;
+        }
+        let held = std::mem::take(&mut self.held);
+        self.report.bench = Some(Box::new(measure(
+            tool,
+            engine.as_mut(),
+            layout,
+            &held,
+            self.build_ns,
+        )));
     }
 
     pub fn finish(self) -> Option<FlatReport> {

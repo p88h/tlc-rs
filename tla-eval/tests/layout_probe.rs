@@ -49,6 +49,7 @@ fn every_state_round_trips_with_the_value_fingerprint() {
         learn: 0,
         flat: false,
         engine: None,
+        bench: 0,
     }) {
         LayoutProbe::Checked {
             states,
@@ -75,6 +76,7 @@ fn a_variable_without_a_type_invariant_is_refused_by_name() {
         learn: 0,
         flat: false,
         engine: None,
+        bench: 0,
     }) {
         LayoutProbe::Refused(refusals) => {
             assert_eq!(refusals.len(), 6, "{refusals:?}");
@@ -94,6 +96,7 @@ fn a_learned_layout_round_trips_every_state_without_a_type_invariant() {
         learn: 5000,
         flat: false,
         engine: None,
+        bench: 0,
     }) {
         LayoutProbe::Checked {
             states,
@@ -119,6 +122,7 @@ fn a_state_outside_the_learned_layout_is_counted_not_hidden() {
         learn: 3,
         flat: false,
         engine: None,
+        bench: 0,
     }) {
         LayoutProbe::Checked {
             outside,
