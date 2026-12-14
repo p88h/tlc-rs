@@ -1,8 +1,3 @@
-//! O fim da travessia dos sucessores: o item `<<A>>_v`, a guarda não booleana e o ramo em que todas as variáveis já têm valor.
-//!
-//! Derivado de `tlc2/tool/impl/Tool.java (getNextStates0)` do TLA+ Tools, tag v1.7.4 (commit 5a47802b). Licença MIT do original: veja
-//! NOTICE.
-
 use std::sync::Arc;
 
 use tla_msg::ec;
@@ -20,9 +15,6 @@ use crate::tool::{NextStateFunctor, ToolInner};
 type Next<'a> = &'a mut dyn NextStateFunctor;
 
 impl ToolInner {
-    /// O item `<<A>>_v` da lista: o passo só vale se `v` mudou. Raro, e fora de
-    /// `get_next_states_acts` para o quadro dessa função, que a travessia da lista paga a cada
-    /// conjunto, não carregar as duas avaliações.
     #[inline(never)]
     pub(super) fn get_next_states_changed(
         &self,
@@ -43,7 +35,6 @@ impl ToolInner {
         Ok(())
     }
 
-    /// A guarda que não é booleana, depois que todas as variáveis foram ligadas.
     #[cold]
     #[inline(never)]
     pub(super) fn next_not_boolean_guard<T>(&self, pred: Nid, bval: &Value) -> VResult<T> {
@@ -92,7 +83,6 @@ impl ToolInner {
         Ok(())
     }
 
-    /// `(BoolValue) bval`: um valor que não é booleano é `ClassCastException`.
     pub(super) fn bool_cast(value: &Value) -> bool {
         match value {
             Value::Bool(flag) => *flag,

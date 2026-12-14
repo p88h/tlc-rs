@@ -60,3 +60,12 @@ Same session, 4 workers, base is the pre-F1 binary.
 3. `check-check` is `267/267` with `TLARS_ACT_IR=check`.
 4. `liveness-check` is `27/27`.
 5. Four models gain nothing: `bosco`, `cf1s_folklore`, `MCReachable`, `MCInnerSerial`. Their actions do not compile yet.
+
+## Provenance
+
+| File | Origin |
+| :--- | :--- |
+| `tla-eval/src/tool/next_tail.rs` | Derived from `tlc2/tool/impl/Tool.java` (`getNextStates0`), TLA+ Tools v1.7.4, commit `5a47802b`. |
+
+1. The original is under the MIT license. See `NOTICE`.
+2. The file has no code comments, by repository rule.
