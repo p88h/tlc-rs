@@ -54,6 +54,17 @@ pub const TLC18_JAR: JarPin = JarPin {
     sha256: PINNED_TLC18_JAR_SHA256,
 };
 
+const ONLY_TLC174: &[JarPin] = &[TLC174_JAR];
+const WITH_TLC18: &[JarPin] = &[TLC174_JAR, TLC18_JAR];
+
+pub fn jar_pins(with_tlc18: bool) -> &'static [JarPin] {
+    if with_tlc18 {
+        WITH_TLC18
+    } else {
+        ONLY_TLC174
+    }
+}
+
 pub fn tlc18_provenance() -> String {
     format!(
         "TLC {} rev {TLC18_GIT_REV}, {TLC18_JAR_BYTES} bytes",
@@ -213,6 +224,12 @@ mod tests {
             "{provenance}"
         );
         assert!(provenance.contains("4515105 bytes"), "{provenance}");
+    }
+
+    #[test]
+    fn without_the_switch_only_the_174_jar_is_selected() {
+        assert_eq!(jar_pins(false), &[TLC174_JAR]);
+        assert_eq!(jar_pins(true), &[TLC174_JAR, TLC18_JAR]);
     }
 
     #[test]

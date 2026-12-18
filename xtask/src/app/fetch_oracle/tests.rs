@@ -3,218 +3,17 @@
 //! sem disco: o que se mede é a ordem das operações e o que sobrou depois de cada falha.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
+use super::fakes::*;
 use super::*;
-use crate::domain::fetch_oracle::{PINNED_BENCH_COMMIT as PIN_BENCH, PINNED_CORPUS_COMMIT as PIN};
+use crate::domain::fetch_oracle::{
+    jar_pins, JAR_FILE, PINNED_BENCH_COMMIT as PIN_BENCH, PINNED_CORPUS_COMMIT as PIN,
+};
+use crate::domain::run::PINNED_JAR_SHA256;
 
-const OTHER_SHA: &str = "00ffeec0d6f1f6b7e0a1a1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60";
 const OTHER_COMMIT: &str = "1111111111111111111111111111111111111111";
-
-/// Um disco em memória com o que o fetch mede: arquivos com SHA-256, pastas com HEAD, o que o
-/// download traria, o que o clone traria e falhas combinadas. Todo o resto é o registro.
-#[derive(Default)]
-struct World {
-    files: BTreeMap<PathBuf, (String, u64)>,
-    dirs: BTreeMap<PathBuf, String>,
-    calls: Vec<String>,
-    download_sha: String,
-    download_bytes: u64,
-    clone_head: String,
-    bench_head: String,
-    dir_bytes: u64,
-    download_error: Option<&'static str>,
-    clone_error: Option<&'static str>,
-    bench_clone_error: Option<&'static str>,
-}
-
-impl World {
-    fn new() -> Self {
-        World {
-            download_sha: PINNED_JAR_SHA256.to_string(),
-            download_bytes: 2_274_532,
-            clone_head: PIN.to_string(),
-            bench_head: PIN_BENCH.to_string(),
-            dir_bytes: 53_477_000,
-            ..World::default()
-        }
-    }
-
-    fn shared() -> Rc<RefCell<World>> {
-        let mut world = World::new();
-        world
-            .files
-            .insert(PathBuf::from("/dest/outro.txt"), (OTHER_SHA.to_string(), 1));
-        Rc::new(RefCell::new(world))
-    }
-
-    fn put_jar(&mut self, sha: &str) {
-        self.files.insert(
-            PathBuf::from("/dest").join(JAR_FILE),
-            (sha.to_string(), 2_274_532),
-        );
-    }
-
-    fn put_corpus(&mut self, head: &str) {
-        self.dirs
-            .insert(PathBuf::from("/dest").join(CORPUS_DIR), head.to_string());
-    }
-
-    fn put_bench(&mut self, head: &str) {
-        self.dirs.insert(
-            PathBuf::from("/dest/benchmark/tlaplus-examples"),
-            head.to_string(),
-        );
-    }
-
-    fn calls(&self) -> Vec<String> {
-        self.calls.clone()
-    }
-}
-
-struct FakeFetcher(Rc<RefCell<World>>);
-
-impl ArtifactFetcher for FakeFetcher {
-    fn download(&self, url: &str, dest: &Path) -> Result<u64> {
-        let mut world = self.0.borrow_mut();
-        world
-            .calls
-            .push(format!("download {url} -> {}", dest.display()));
-        if let Some(message) = world.download_error {
-            return Err(XtaskError::Process(message.to_string()));
-        }
-        let sha = world.download_sha.clone();
-        let bytes = world.download_bytes;
-        world.files.insert(dest.to_path_buf(), (sha, bytes));
-        Ok(bytes)
-    }
-
-    fn clone_at_tag(&self, url: &str, tag: &str, sparse: &str, dest: &Path) -> Result<()> {
-        let mut world = self.0.borrow_mut();
-        world
-            .calls
-            .push(format!("clone {url} {tag} {sparse} -> {}", dest.display()));
-        if let Some(message) = world.clone_error {
-            return Err(XtaskError::Process(message.to_string()));
-        }
-        let head = world.clone_head.clone();
-        world.dirs.insert(dest.to_path_buf(), head);
-        Ok(())
-    }
-
-    fn clone_at_commit(&self, url: &str, commit: &str, dest: &Path) -> Result<()> {
-        let mut world = self.0.borrow_mut();
-        world
-            .calls
-            .push(format!("clone_commit {url} {commit} -> {}", dest.display()));
-        if let Some(message) = world.bench_clone_error {
-            return Err(XtaskError::Process(message.to_string()));
-        }
-        let head = world.bench_head.clone();
-        world.dirs.insert(dest.to_path_buf(), head);
-        Ok(())
-    }
-
-    fn head(&self, repo: &Path) -> Result<String> {
-        let mut world = self.0.borrow_mut();
-        world.calls.push(format!("head {}", repo.display()));
-        world.dirs.get(repo).cloned().ok_or_else(|| {
-            XtaskError::Process(format!("{} não é um repositório git", repo.display()))
-        })
-    }
-}
-
-struct FakeStore(Rc<RefCell<World>>);
-
-impl FetchStore for FakeStore {
-    fn create_dir_all(&self, path: &Path) -> Result<()> {
-        self.0
-            .borrow_mut()
-            .calls
-            .push(format!("create_dir_all {}", path.display()));
-        Ok(())
-    }
-
-    fn exists(&self, path: &Path) -> bool {
-        let world = self.0.borrow();
-        world.files.contains_key(path) || world.dirs.contains_key(path)
-    }
-
-    fn is_dir(&self, path: &Path) -> bool {
-        self.0.borrow().dirs.contains_key(path)
-    }
-
-    fn rename(&self, from: &Path, to: &Path) -> Result<()> {
-        let mut world = self.0.borrow_mut();
-        world
-            .calls
-            .push(format!("rename {} -> {}", from.display(), to.display()));
-        if let Some(file) = world.files.remove(from) {
-            world.files.insert(to.to_path_buf(), file);
-        } else if let Some(head) = world.dirs.remove(from) {
-            world.dirs.insert(to.to_path_buf(), head);
-        } else {
-            return Err(XtaskError::Process(format!(
-                "{} não existe para renomear",
-                from.display()
-            )));
-        }
-        Ok(())
-    }
-
-    fn remove_file(&self, path: &Path) -> Result<()> {
-        let mut world = self.0.borrow_mut();
-        world.calls.push(format!("remove_file {}", path.display()));
-        world.files.remove(path);
-        Ok(())
-    }
-
-    fn remove_dir_all(&self, path: &Path) -> Result<()> {
-        let mut world = self.0.borrow_mut();
-        world
-            .calls
-            .push(format!("remove_dir_all {}", path.display()));
-        world.dirs.remove(path);
-        world.files.retain(|known, _| !known.starts_with(path));
-        Ok(())
-    }
-
-    fn dir_size(&self, path: &Path) -> Result<u64> {
-        self.0
-            .borrow_mut()
-            .calls
-            .push(format!("dir_size {}", path.display()));
-        Ok(self.0.borrow().dir_bytes)
-    }
-}
-
-struct FakeHasher(Rc<RefCell<World>>);
-
-impl FileHasher for FakeHasher {
-    fn sha256_hex(&self, path: &Path) -> Result<String> {
-        let mut world = self.0.borrow_mut();
-        world.calls.push(format!("sha256 {}", path.display()));
-        world
-            .files
-            .get(path)
-            .map(|(sha, _)| sha.clone())
-            .ok_or_else(|| {
-                XtaskError::io(
-                    format!("calculando o SHA-256 de {}", path.display()),
-                    std::io::Error::new(std::io::ErrorKind::NotFound, "não existe"),
-                )
-            })
-    }
-}
-
-fn request() -> FetchRequest {
-    FetchRequest {
-        into: PathBuf::from("/dest"),
-        bench_into: PathBuf::from("/dest/benchmark/tlaplus-examples"),
-    }
-}
 
 fn fetch(world: &Rc<RefCell<World>>) -> FetchReport {
     FetchOracle {
@@ -222,7 +21,7 @@ fn fetch(world: &Rc<RefCell<World>>) -> FetchReport {
         store: &FakeStore(Rc::clone(world)),
         hasher: &FakeHasher(Rc::clone(world)),
     }
-    .fetch(&request())
+    .fetch(&request(), jar_pins(false))
 }
 
 fn temp_corpus() -> PathBuf {

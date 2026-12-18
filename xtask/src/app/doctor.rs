@@ -506,6 +506,23 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_tlc18_jar_is_an_advisory_and_never_a_falta() {
+        let doctor = Doctor {
+            hasher: &ByPath(&[("/jar/tla2tools.jar", PINNED_JAR_SHA256)]),
+            files: &FixedFiles(BOTH),
+            java: &FixedJava("openjdk 27"),
+            corpus: &Counting(1),
+        };
+        let report = doctor.diagnose(&request());
+        let text = report.text();
+        assert!(report.ok(), "{text}");
+        let item = tlc18_line(&report);
+        assert_eq!(item.state, ItemState::Advisory, "{text}");
+        assert!(item.detail.contains("sem hash"), "{text}");
+        assert_eq!(item.remedy.as_deref(), Some(REMEDY_TLC18));
+    }
+
+    #[test]
     fn the_tlc18_item_does_not_change_the_verdict_of_a_failing_environment() {
         let doctor = Doctor {
             hasher: &ByPath(&[("/jar/tla2tools-1.8.0.jar", PINNED_TLC18_JAR_SHA256)]),

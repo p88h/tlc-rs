@@ -13,11 +13,9 @@ use crate::domain::errors::{Result, XtaskError};
 use crate::domain::fetch_oracle::{
     human_bytes, is_pinned_bench_commit, is_pinned_commit, FetchReport, FetchStep, JarPin,
     StepState, BENCH_CORPUS_DIR, BENCH_CORPUS_URL, CORPUS_DIR, CORPUS_SPARSE_PATH, CORPUS_TAG,
-    CORPUS_URL, PINNED_BENCH_COMMIT, PINNED_CORPUS_COMMIT, TLC174_JAR, TLC18_JAR,
+    CORPUS_URL, PINNED_BENCH_COMMIT, PINNED_CORPUS_COMMIT,
 };
 use crate::domain::ports::{ArtifactFetcher, FetchStore, FileHasher};
-#[cfg(test)]
-use crate::domain::{fetch_oracle::JAR_FILE, run::PINNED_JAR_SHA256};
 
 /// Onde gravar os artefatos: `into` leva o jar e o primeiro corpus, `bench_into` o segundo (a
 /// `bench-check` e o `doctor` procuram esse corpus no caminho padrão `benchmark/tlaplus-examples`).
@@ -35,15 +33,7 @@ pub struct FetchOracle<'a> {
 
 impl FetchOracle<'_> {
     /// Roda as etapas em ordem e para na primeira que falhar; o relatório leva o que já deu certo.
-    pub fn fetch(&self, request: &FetchRequest) -> FetchReport {
-        self.fetch_jars(request, &[TLC174_JAR])
-    }
-
-    pub fn fetch_with_tlc18(&self, request: &FetchRequest) -> FetchReport {
-        self.fetch_jars(request, &[TLC174_JAR, TLC18_JAR])
-    }
-
-    fn fetch_jars(&self, request: &FetchRequest, jars: &[JarPin]) -> FetchReport {
+    pub fn fetch(&self, request: &FetchRequest, jars: &[JarPin]) -> FetchReport {
         let into = &request.into;
         let mut report = FetchReport::default();
         if let Err(error) = self.store.create_dir_all(into) {
@@ -253,6 +243,8 @@ fn temp_sibling(dest: &Path, name: &str) -> Result<PathBuf> {
     Ok(parent.join(format!(".{file}.{}.tmp", std::process::id())))
 }
 
+#[cfg(test)]
+mod fakes;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

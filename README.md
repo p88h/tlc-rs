@@ -231,7 +231,8 @@ cargo xtask doctor
 
 1. The rulers use only the `v1.7.4` jar. Do not pass `tla2tools-1.8.0.jar` to them.
 2. `fetch-oracle --with-tlc18` checks the SHA-256 before the rename. A wrong download is deleted.
-3. `doctor` shows the `v1.8.0` jar on the last line (`jar 1.8`). This line does not change the exit status.
+3. `doctor` shows the `v1.8.0` jar as the last item (`jar 1.8`). This item does not change the exit status.
+4. `doctor` always checks `.refs/tla2tools-1.8.0.jar`. `--jar` does not change this path. Do not use `--into` for the `v1.8.0` jar if you want `doctor` to find it.
 
 ### Workspace Crates (`11` Crates, `0` External Dependencies)
 

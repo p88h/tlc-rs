@@ -1,33 +1,23 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use super::fakes::*;
 use super::*;
-use crate::domain::fetch_oracle::{JAR_URL, TLC18_JAR_FILE, TLC18_JAR_URL, TLC18_STEP};
-use crate::domain::run::PINNED_TLC18_JAR_SHA256;
-
-const OTHER_SHA: &str = "00ffeec0d6f1f6b7e0a1a1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f60";
-
-#[derive(Default)]
-struct World {
-    files: BTreeMap<PathBuf, String>,
-    dirs: BTreeMap<PathBuf, String>,
-    downloads: BTreeMap<&'static str, String>,
-    calls: Vec<String>,
-}
+use crate::domain::fetch_oracle::{
+    jar_pins, JAR_FILE, TLC18_JAR_BYTES, TLC18_JAR_FILE, TLC18_JAR_URL, TLC18_STEP,
+};
+use crate::domain::run::{PINNED_JAR_SHA256, PINNED_TLC18_JAR_SHA256};
 
 type Shared = Rc<RefCell<World>>;
 
 fn world() -> Shared {
-    let mut world = World::default();
+    let world = World::shared();
+    world.borrow_mut().downloads.insert(
+        TLC18_JAR_URL,
+        (PINNED_TLC18_JAR_SHA256.to_string(), TLC18_JAR_BYTES),
+    );
     world
-        .downloads
-        .insert(JAR_URL, PINNED_JAR_SHA256.to_string());
-    world
-        .downloads
-        .insert(TLC18_JAR_URL, PINNED_TLC18_JAR_SHA256.to_string());
-    Rc::new(RefCell::new(world))
 }
 
 fn jar_174() -> PathBuf {
@@ -45,140 +35,17 @@ fn temp_18() -> PathBuf {
     ))
 }
 
-struct Fetcher(Shared);
-
-impl ArtifactFetcher for Fetcher {
-    fn download(&self, url: &str, dest: &Path) -> Result<u64> {
-        let mut world = self.0.borrow_mut();
-        world
-            .calls
-            .push(format!("download {url} -> {}", dest.display()));
-        let sha = world
-            .downloads
-            .get(url)
-            .cloned()
-            .ok_or_else(|| XtaskError::Process(format!("404 {url}")))?;
-        world.files.insert(dest.to_path_buf(), sha);
-        Ok(4_515_105)
-    }
-
-    fn clone_at_tag(&self, url: &str, tag: &str, _sparse: &str, dest: &Path) -> Result<()> {
-        let mut world = self.0.borrow_mut();
-        world
-            .calls
-            .push(format!("clone {url} {tag} -> {}", dest.display()));
-        world
-            .dirs
-            .insert(dest.to_path_buf(), PINNED_CORPUS_COMMIT.to_string());
-        Ok(())
-    }
-
-    fn clone_at_commit(&self, url: &str, commit: &str, dest: &Path) -> Result<()> {
-        let mut world = self.0.borrow_mut();
-        world
-            .calls
-            .push(format!("clone_commit {url} {commit} -> {}", dest.display()));
-        world.dirs.insert(dest.to_path_buf(), commit.to_string());
-        Ok(())
-    }
-
-    fn head(&self, repo: &Path) -> Result<String> {
-        let mut world = self.0.borrow_mut();
-        world.calls.push(format!("head {}", repo.display()));
-        world
-            .dirs
-            .get(repo)
-            .cloned()
-            .ok_or_else(|| XtaskError::Process(format!("{} sem git", repo.display())))
-    }
-}
-
-struct Store(Shared);
-
-impl FetchStore for Store {
-    fn create_dir_all(&self, path: &Path) -> Result<()> {
-        self.0
-            .borrow_mut()
-            .calls
-            .push(format!("create_dir_all {}", path.display()));
-        Ok(())
-    }
-
-    fn exists(&self, path: &Path) -> bool {
-        let world = self.0.borrow();
-        world.files.contains_key(path) || world.dirs.contains_key(path)
-    }
-
-    fn is_dir(&self, path: &Path) -> bool {
-        self.0.borrow().dirs.contains_key(path)
-    }
-
-    fn rename(&self, from: &Path, to: &Path) -> Result<()> {
-        let mut world = self.0.borrow_mut();
-        world
-            .calls
-            .push(format!("rename {} -> {}", from.display(), to.display()));
-        if let Some(sha) = world.files.remove(from) {
-            world.files.insert(to.to_path_buf(), sha);
-        } else if let Some(head) = world.dirs.remove(from) {
-            world.dirs.insert(to.to_path_buf(), head);
-        }
-        Ok(())
-    }
-
-    fn remove_file(&self, path: &Path) -> Result<()> {
-        let mut world = self.0.borrow_mut();
-        world.calls.push(format!("remove_file {}", path.display()));
-        world.files.remove(path);
-        Ok(())
-    }
-
-    fn remove_dir_all(&self, path: &Path) -> Result<()> {
-        let mut world = self.0.borrow_mut();
-        world
-            .calls
-            .push(format!("remove_dir_all {}", path.display()));
-        world.dirs.remove(path);
-        Ok(())
-    }
-
-    fn dir_size(&self, _path: &Path) -> Result<u64> {
-        Ok(53_477_000)
-    }
-}
-
-struct Hasher(Shared);
-
-impl FileHasher for Hasher {
-    fn sha256_hex(&self, path: &Path) -> Result<String> {
-        let mut world = self.0.borrow_mut();
-        world.calls.push(format!("sha256 {}", path.display()));
-        world
-            .files
-            .get(path)
-            .cloned()
-            .ok_or_else(|| XtaskError::Process(format!("{} não existe", path.display())))
-    }
-}
-
-fn request() -> FetchRequest {
-    FetchRequest {
-        into: PathBuf::from("/dest"),
-        bench_into: PathBuf::from("/dest/benchmark/tlaplus-examples"),
-    }
+fn sha_of(world: &Shared, path: &Path) -> Option<String> {
+    world.borrow().files.get(path).map(|(sha, _)| sha.clone())
 }
 
 fn run(world: &Shared, with_tlc18: bool) -> FetchReport {
-    let oracle = FetchOracle {
-        fetcher: &Fetcher(Rc::clone(world)),
-        store: &Store(Rc::clone(world)),
-        hasher: &Hasher(Rc::clone(world)),
-    };
-    if with_tlc18 {
-        oracle.fetch_with_tlc18(&request())
-    } else {
-        oracle.fetch(&request())
+    FetchOracle {
+        fetcher: &FakeFetcher(Rc::clone(world)),
+        store: &FakeStore(Rc::clone(world)),
+        hasher: &FakeHasher(Rc::clone(world)),
     }
+    .fetch(&request(), jar_pins(with_tlc18))
 }
 
 fn names(report: &FetchReport) -> Vec<&'static str> {
@@ -195,15 +62,15 @@ fn the_tlc18_jar_is_fetched_beside_the_174_jar_and_renamed_after_the_hash_matche
     assert_eq!(report.steps[1].state, StepState::Fetched, "{text}");
     assert!(text.contains(PINNED_TLC18_JAR_SHA256), "{text}");
     assert!(text.contains("4515105 bytes"), "{text}");
+    assert_eq!(
+        sha_of(&world, &jar_18()).as_deref(),
+        Some(PINNED_TLC18_JAR_SHA256)
+    );
+    assert_eq!(
+        sha_of(&world, &jar_174()).as_deref(),
+        Some(PINNED_JAR_SHA256)
+    );
     let world = world.borrow();
-    assert_eq!(
-        world.files.get(&jar_18()),
-        Some(&PINNED_TLC18_JAR_SHA256.to_string())
-    );
-    assert_eq!(
-        world.files.get(&jar_174()),
-        Some(&PINNED_JAR_SHA256.to_string())
-    );
     assert!(
         !world.files.contains_key(&temp_18()),
         "o temporário virou destino"
@@ -226,7 +93,7 @@ fn a_tlc18_download_with_another_hash_is_refused_and_its_temporary_is_removed() 
     world
         .borrow_mut()
         .downloads
-        .insert(TLC18_JAR_URL, OTHER_SHA.to_string());
+        .insert(TLC18_JAR_URL, (OTHER_SHA.to_string(), TLC18_JAR_BYTES));
     let report = run(&world, true);
     let text = report.text();
     assert!(
@@ -262,10 +129,10 @@ fn a_tlc18_download_with_another_hash_is_refused_and_its_temporary_is_removed() 
 #[test]
 fn a_tlc18_jar_already_pinned_is_not_downloaded_again() {
     let world = world();
-    world
-        .borrow_mut()
-        .files
-        .insert(jar_18(), PINNED_TLC18_JAR_SHA256.to_uppercase());
+    world.borrow_mut().files.insert(
+        jar_18(),
+        (PINNED_TLC18_JAR_SHA256.to_uppercase(), TLC18_JAR_BYTES),
+    );
     let report = run(&world, true);
     let text = report.text();
     assert!(report.failure.is_none(), "{text}");
@@ -285,18 +152,17 @@ fn a_tlc18_jar_with_the_174_hash_is_replaced_and_the_174_jar_is_left_alone() {
     world
         .borrow_mut()
         .files
-        .insert(jar_18(), PINNED_JAR_SHA256.to_string());
+        .insert(jar_18(), (PINNED_JAR_SHA256.to_string(), TLC18_JAR_BYTES));
     let report = run(&world, true);
     assert!(report.failure.is_none(), "{}", report.text());
     assert_eq!(report.steps[1].state, StepState::Replaced);
-    let world = world.borrow();
     assert_eq!(
-        world.files.get(&jar_18()),
-        Some(&PINNED_TLC18_JAR_SHA256.to_string())
+        sha_of(&world, &jar_18()).as_deref(),
+        Some(PINNED_TLC18_JAR_SHA256)
     );
     assert_eq!(
-        world.files.get(&jar_174()),
-        Some(&PINNED_JAR_SHA256.to_string())
+        sha_of(&world, &jar_174()).as_deref(),
+        Some(PINNED_JAR_SHA256)
     );
 }
 

@@ -139,7 +139,7 @@ cargo build --release
 Fetch the pinned TLC `v1.8.0` jar beside the `v1.7.4` jar only when you need it:
 
 1. Run `./target/release/xtask fetch-oracle --with-tlc18`.
-2. Run `./target/release/xtask doctor` and read the last line (`jar 1.8`).
+2. Run `./target/release/xtask doctor` and read the `jar 1.8` item. `doctor` checks only `.refs/tla2tools-1.8.0.jar`.
 3. Do not pass `tla2tools-1.8.0.jar` to the rulers. The rulers use the `v1.7.4` jar.
 
 | Jar | File in `.refs/` | SHA-256 | Size | Fetch command |

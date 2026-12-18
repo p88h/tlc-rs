@@ -250,6 +250,7 @@ Opções de doctor:
   --corpus <pasta>      corpus de specs (o mesmo padrão de oracle-run)
   --bench-corpus <pasta>   segundo corpus (padrão: benchmark/tlaplus-examples)
   --binary <caminho>    o binário novo (padrão: target/release/tlc-rs); ausente só avisa
+  o jar do TLC 1.8.0 é sempre conferido em .refs/tla2tools-1.8.0.jar (só aviso; --jar não o muda)
 
 Opções de fetch-oracle:
   --into <pasta>        onde gravar o jar e o primeiro corpus (padrão: .refs)
@@ -489,5 +490,6 @@ mod tests {
     fn the_usage_text_documents_the_tlc18_switch_of_fetch_oracle() {
         assert!(USAGE.contains(fetch_oracle::TLC18_SWITCH));
         assert!(USAGE.contains("tla2tools-1.8.0.jar"));
+        assert!(USAGE.contains(".refs/tla2tools-1.8.0.jar (só aviso"));
     }
 }

@@ -5,7 +5,7 @@
 use super::options::{usage, Options};
 use crate::app::fetch_oracle::{FetchOracle, FetchRequest};
 use crate::domain::errors::Result;
-use crate::domain::fetch_oracle::BENCH_CORPUS_DIR;
+use crate::domain::fetch_oracle::{jar_pins, BENCH_CORPUS_DIR};
 use crate::infra::fs_fetch::FsFetchStore;
 use crate::infra::process_fetch::ShellFetcher;
 use crate::infra::sha256::FsHasher;
@@ -29,11 +29,7 @@ pub(super) fn fetch_oracle(args: impl Iterator<Item = String>) -> Result<()> {
         store: &FsFetchStore,
         hasher: &FsHasher,
     };
-    let report = if with_tlc18 {
-        oracle.fetch_with_tlc18(&request)
-    } else {
-        oracle.fetch(&request)
-    };
+    let report = oracle.fetch(&request, jar_pins(with_tlc18));
     print!("{}", report.text());
     report.into_result()
 }
