@@ -459,7 +459,7 @@ impl Checker {
                     let started = std::time::Instant::now();
                     let live_threads = if self.pool > 1 && (self.workers > 1 || self.pool_explicit)
                     {
-                        self.pool.min(pool::MAX_USEFUL_THREADS)
+                        crate::threads::clamp(self.pool)
                     } else {
                         1
                     };

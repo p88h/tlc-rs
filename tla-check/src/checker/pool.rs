@@ -23,7 +23,6 @@ pub(super) fn flush_worker_lines(
 
 pub(super) const WORKER_STACK_BYTES: usize = 512 * 1024 * 1024;
 pub(super) const BATCH: usize = 128;
-pub(super) const MAX_USEFUL_THREADS: usize = 8;
 
 #[repr(align(128))]
 pub(super) struct CachePadded<T>(pub(super) T);
