@@ -46,6 +46,7 @@ pub struct ModelConfig {
     pub action_constraints: Vec<String>,
     pub invariants: Vec<String>,
     pub properties: Vec<String>,
+    pub postconditions: Vec<String>,
     pub init: String,
     pub next: String,
     pub view: String,

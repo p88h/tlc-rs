@@ -38,7 +38,10 @@ pub fn exit_status(code: i32) -> i32 {
         | ec::TLC_TEMPORAL_PROPERTY_VIOLATED
         | ec::TLC_PROPERTY_VIOLATED_INITIAL => VIOLATION_LIVENESS,
         ec::TLC_DEADLOCK_REACHED => VIOLATION_DEADLOCK,
-        ec::TLC_ASSUMPTION_FALSE | ec::TLC_ASSUMPTION_EVALUATION_ERROR => VIOLATION_ASSUMPTION,
+        ec::TLC_ASSUMPTION_FALSE
+        | ec::TLC_ASSUMPTION_EVALUATION_ERROR
+        | tla_msg::tlc18::TLC_POSTCONDITION_FALSE
+        | tla_msg::tlc18::TLC_POSTCONDITION_EVALUATION_ERROR => VIOLATION_ASSUMPTION,
         ec::TLC_VALUE_ASSERT_FAILED => VIOLATION_ASSERT,
         ec::TLC_CONFIG_VALUE_NOT_ASSIGNED_TO_CONSTANT_PARAM
         | ec::TLC_CONFIG_RHS_ID_APPEARED_AFTER_LHS_ID
@@ -82,6 +85,11 @@ mod tests {
         assert_eq!(exit_status(ec::TLC_INVARIANT_VIOLATED_INITIAL), 12);
         assert_eq!(exit_status(ec::TLC_DEADLOCK_REACHED), 11);
         assert_eq!(exit_status(ec::TLC_ASSUMPTION_FALSE), 10);
+        assert_eq!(exit_status(tla_msg::tlc18::TLC_POSTCONDITION_FALSE), 10);
+        assert_eq!(
+            exit_status(tla_msg::tlc18::TLC_POSTCONDITION_EVALUATION_ERROR),
+            10
+        );
         assert_eq!(exit_status(ec::TLC_VALUE_ASSERT_FAILED), 14);
         assert_eq!(exit_status(ec::TLC_NESTED_EXPRESSION), 75);
         assert_eq!(exit_status(ec::TLC_INVARIANT_EVALUATION_FAILED), 76);

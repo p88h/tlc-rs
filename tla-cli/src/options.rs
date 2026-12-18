@@ -434,6 +434,7 @@ impl Reader<'_> {
                 self.check_deadlock = false;
                 self.hashed.push(("-deadlock".to_string(), "1".to_string()));
             }
+            "-noGenerateSpecTE" => {}
             "-generateSpecTE" => {
                 // `TLCGlobals.tool = true` (`TLC.java:417`): a saída vira o protocolo do Toolbox.
                 self.tool = true;

@@ -203,3 +203,12 @@ fn any_other_symbol_is_a_model_value_even_punctuation() {
         [ConfigValue::Model(")".to_string())]
     );
 }
+
+#[test]
+fn postconditions_are_a_name_list_as_in_tlc_1_8() {
+    let config =
+        parse_config("SPECIFICATION Spec\nPOSTCONDITION A B\nPOSTCONDITIONS C\nINVARIANT I\n")
+            .expect("a configuration with postconditions");
+    assert_eq!(config.postconditions, vec!["A", "B", "C"]);
+    assert_eq!(config.invariants, vec!["I"]);
+}

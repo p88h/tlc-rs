@@ -11,6 +11,7 @@ use tla_value::Value;
 
 use crate::action::Action;
 use crate::context::Context;
+use crate::obj::Obj;
 use crate::opcode::eval_control;
 use crate::state::State;
 use crate::tool::ToolInner;
@@ -193,6 +194,60 @@ impl ToolInner {
                     return sink::print_error(
                         ec::TLC_ASSUMPTION_EVALUATION_ERROR,
                         &[self.node_text(*assumption), java_message(payload.as_ref())],
+                    );
+                }
+            }
+        }
+        ec::NO_ERROR
+    }
+
+    pub fn check_postconditions(&self) -> i32 {
+        let names = lock(&self.spec).config.postconditions.clone();
+        for name in names {
+            let def = match self.defn(tla_intern::intern(&name)) {
+                None => {
+                    return sink::print_error(
+                        ec::TLC_CONFIG_SPECIFIED_NOT_DEFINED,
+                        &["post condition".to_string(), name.clone()],
+                    )
+                }
+                Some(Obj::Node(def)) if self.sema.is_op_def(def) => def,
+                Some(_) => {
+                    return sink::print_error(
+                        ec::TLC_CONFIG_ID_MUST_NOT_BE_CONSTANT,
+                        &["post condition".to_string(), name.clone()],
+                    )
+                }
+            };
+            if self.sema.arity(def) != 0 {
+                return sink::print_error(
+                    ec::TLC_CONFIG_ID_REQUIRES_NO_ARG,
+                    &["post condition".to_string(), name.clone()],
+                );
+            }
+            let body = self.sema.op_def(def).body;
+            match catch_throwable(|| self.is_valid_expr(body)) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return sink::print_error(
+                        tla_msg::tlc18::TLC_POSTCONDITION_FALSE,
+                        &[name.clone(), self.node_text(body)],
+                    );
+                }
+                Err(Thrown::Error(error)) => {
+                    return sink::print_error(
+                        tla_msg::tlc18::TLC_POSTCONDITION_EVALUATION_ERROR,
+                        &[name.clone(), self.node_text(body), error.message.clone()],
+                    );
+                }
+                Err(Thrown::Panic(payload)) => {
+                    return sink::print_error(
+                        tla_msg::tlc18::TLC_POSTCONDITION_EVALUATION_ERROR,
+                        &[
+                            name.clone(),
+                            self.node_text(body),
+                            java_message(payload.as_ref()),
+                        ],
                     );
                 }
             }

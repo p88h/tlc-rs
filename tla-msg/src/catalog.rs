@@ -5,6 +5,7 @@
 
 use crate::ec;
 use crate::generated::mp_catalog::simple_template;
+use crate::tlc18;
 
 /// O texto do código (`MP.getMessage0`), com os marcadores dos parâmetros ainda no lugar. Os
 /// códigos de um texto só vêm do catálogo gerado; os que dependem do número de parâmetros estão
@@ -58,6 +59,8 @@ pub fn template(code: i32, parameters: &[String]) -> String {
             2 => "TLC requires %1% not to take any argument, but one was given: %2%".to_string(),
             _ => String::new(),
         },
+        tlc18::TLC_POSTCONDITION_FALSE => "Postcondition %1% at %2% is false.".to_string(),
+        tlc18::TLC_POSTCONDITION_EVALUATION_ERROR => "Evaluating postcondition %1% at %2% failed.\n%3%".to_string(),
         ec::TLC_FEATURE_LIVENESS_CONSTRAINTS => "Declaring state or action constraints during liveness checking is dangerous: Please read section 14.3.5 on page 247 of Specifying Systems (https://lamport.azurewebsites.net/tla/book.html) and optionally the discussion at https://discuss.tlapl.us/msg00994.html for more details.".to_string(),
         other => match simple_template(other) {
             Some(text) => text.to_string(),
