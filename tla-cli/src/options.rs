@@ -349,7 +349,7 @@ impl Reader<'_> {
             dfid: self.dfid,
             cleanup: self.cleanup,
             difftrace: self.difftrace,
-            tool: self.tool,
+            tool: self.tool || self.generate_spec_te,
             debug: self.debug,
             generate_spec_te: self.generate_spec_te,
             aril: self.aril,
@@ -434,9 +434,11 @@ impl Reader<'_> {
                 self.check_deadlock = false;
                 self.hashed.push(("-deadlock".to_string(), "1".to_string()));
             }
+            "-noGenerateSpecTE" => {
+                self.generate_spec_te = false;
+                self.hashed.retain(|(name, _)| name != "-generateSpecTE");
+            }
             "-generateSpecTE" => {
-                // `TLCGlobals.tool = true` (`TLC.java:417`): a saída vira o protocolo do Toolbox.
-                self.tool = true;
                 self.generate_spec_te = true;
                 self.hashed
                     .push(("-generateSpecTE".to_string(), "1".to_string()));

@@ -160,6 +160,8 @@ SPEC_DATA	<any untrusted Print/PrintT/Assert text emitted by the specification>
 | `-checkpoint` / `-recover` | `-checkpoint <min>` / `-recover <dir>` | Save periodic text checkpoints and resume search losslessly. |
 | `-dump` | `-dump [dot,colorize,actionlabels] <file>` | Export reachable state graph (`tlc-rs-mermaid <file>.dot > graph.mmd`). |
 | `-difftrace` / `-terse` / `-view` | Flags | Show only changed variables in traces, keep lazy sets unexpanded, or print `VIEW`. |
+| `-noGenerateSpecTE` | Flag | Disable `-generateSpecTE` (TLC `1.8` compatibility; `tlc-rs` writes no `SpecTE` pair by default). |
+| `POSTCONDITION` | `.cfg` directive | Evaluate boolean operator (with `TLCGet("stats")`) once after full search (`exit 10` on failure). |
 
 ---
 

@@ -310,6 +310,8 @@ impl Checker {
             diameter: i64::from(max_level),
             distinct: self.fps.len() as i64,
             queue: self.queue.len() as i64,
+            initial: self.initial_states as i64,
+            generated: self.total_generated() as i64,
         });
         tla_msg::telemetry::state().publish(
             self.total_generated(),
@@ -400,6 +402,8 @@ impl Checker {
             match self.do_init() {
                 InitEnd::Returned(code) if code != ec::NO_ERROR => {
                     sink::debug_line("exiting, because init failed");
+                    self.publish();
+                    let _ = self.tool.check_postconditions();
                     return code;
                 }
                 InitEnd::Returned(_) => {}
@@ -484,7 +488,13 @@ impl Checker {
                     }
                 }
                 if self.live_counterexample.is_none() && self.error_code == ec::NO_ERROR {
-                    report::success(self.fps.len(), self.total_generated(), &self.fps);
+                    self.publish();
+                    let postcondition = self.tool.check_postconditions();
+                    if postcondition != ec::NO_ERROR {
+                        self.error_code = postcondition;
+                    } else {
+                        report::success(self.fps.len(), self.total_generated(), &self.fps);
+                    }
                 }
                 self.error_code
             }
@@ -496,7 +506,11 @@ impl Checker {
                     .expect("a parada com pilha de chamadas guardou o estado anterior");
                 self.replay_failure(&pred)
             }
-            Some(_) => ec::NO_ERROR,
+            Some(_) => {
+                self.publish();
+                let _ = self.tool.check_postconditions();
+                ec::NO_ERROR
+            }
         };
         if self.stopped_by_limit {
             return self.stopped_by_limit_now();

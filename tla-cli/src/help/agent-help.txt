@@ -29,7 +29,7 @@ TOPICS
   subjects:   verdict, exit-codes, output, trust, limits, eval-notice, history, refused-options, refused-models
   help by words:   --help-llm (it also takes loose words such as timeout or threads)
   executed:   -config, -deadlock, -fp, -seed, -workers, -maxSetSize, -nowarning, -continue, -terse, -view, -metadir, -cleanup, -depth
-  executed, with their own line below:   -aril, -checkpoint, -coverage, -debug, -dfid, -difftrace, -dump, -generateSpecTE, -lncheck, -recover, -simulate, -tool, -userFile
+  executed, with their own line below:   -aril, -checkpoint, -coverage, -debug, -dfid, -difftrace, -dump, -generateSpecTE, -noGenerateSpecTE, -lncheck, -recover, -simulate, -tool, -userFile
   accepted, no effect:   -modelcheck, -gzip, -fpbits, -fpmem
   refused (exit 2):   none of the options (only some forms and combinations; topic refused-options)
   limits (off by default):   --tlcrs-max-time, --tlcrs-max-output, --tlcrs-max-memory, --tlcrs-max-disk and the variables TLCRS_MAX_TIME, TLCRS_MAX_OUTPUT, TLCRS_MAX_MEMORY, TLCRS_MAX_DISK
@@ -48,6 +48,7 @@ OPTIONS TLC 2.19 HAS AND THIS PROGRAM ALSO RUNS
   -difftrace                  a trace shows only the variables that changed from the previous state
   -dump [dot options] <file>  writes the states of the search to <file> (the .dot or .dump suffix is added when it is missing)
   -generateSpecTE             turns on the Toolbox protocol and the SpecTE notice; the SpecTE pair itself is refused (exit 2) when the run ends with an error trace
+  -noGenerateSpecTE           disables -generateSpecTE; tlc-rs does not write a SpecTE pair unless -generateSpecTE is active
   -lncheck <strategy>         liveness checking strategy: final and seqfinal check once, at the end; anything else keeps the periodic check
   -recover <dir>              resumes the search from a checkpoint that -checkpoint wrote in <dir> (a checkpoint of TLC 2.19 itself is refused, exit 2)
   -simulate [num=N,file=F]   random simulation instead of the breadth-first search; -depth sets the length of each trace and -seed the draw, and without num= it never ends; file=F writes each successful trace as F_<worker>_<trace>; temporal properties are checked on each trace
@@ -64,7 +65,7 @@ This text is sealed. The last line holds the SHA-256 of the text above it, and t
 A model is valid only when both hold:
   1. the exit code is 0, and
   2. standard output contains the line: Model checking completed. No error has been found.
-Valid then covers what was checked: the invariants, the ASSUME statements and the deadlock check of the configuration, over the states reached, with the constants of the .cfg file.
+Valid then covers what was checked: the invariants, the ASSUME statements, the POSTCONDITION statements and the deadlock check of the configuration, over the states reached, with the constants of the .cfg file.
 It covers temporal properties when the configuration names them (liveness or fairness), and PlusCal only as the TLA+ translation already written in the file: tlc-rs does not translate PlusCal, exactly as TLC does not.
 Not a verdict of validity: exit code 1 (usage error), 2 (refused), 3 (defect or integrity failure), 4 (stopped by a limit), any violation or error code, and any run whose output does not contain the success line.
 A caller that truncates the output can lose the success line; the exit code alone is not enough either, so both are needed.
@@ -75,7 +76,7 @@ A caller that truncates the output can lose the success line; the exit code alon
 2    refused by tlc-rs: a TLC feature that tlc-rs does not reproduce yet; nothing was checked; the reason is on standard error
 3    defect: tlc-rs failed internally, or a help text did not match its seal; the reason is on standard error
 4    stopped by a limit (--tlcrs-max-*): partial totals were printed; the model was NOT fully checked
-10   an ASSUME is false or could not be evaluated
+10   an ASSUME or POSTCONDITION is false or could not be evaluated
 11   deadlock reached
 12   an invariant is violated
 13   a temporal property is violated
@@ -211,6 +212,7 @@ Refusals are tracked as work to do.
 @alias -difftrace general
 @alias -dump general
 @alias -generateSpecTE general
+@alias -noGenerateSpecTE general
 @alias -lncheck general
 @alias -recover general
 @alias -simulate general

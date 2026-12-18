@@ -12,7 +12,7 @@ use crate::lexer::{LexState, Lexer};
 use crate::token::TokenKind;
 
 /// As palavras-chave do `.cfg`: qualquer uma delas encerra a seção em andamento.
-const KEYWORDS: [&str; 18] = [
+const KEYWORDS: [&str; 20] = [
     "CONSTANT",
     "CONSTANTS",
     "CONSTRAINT",
@@ -31,6 +31,8 @@ const KEYWORDS: [&str; 18] = [
     "TYPE",
     "TYPE_CONSTRAINT",
     "CHECK_DEADLOCK",
+    "POSTCONDITION",
+    "POSTCONDITIONS",
 ];
 
 type Outcome<T> = Result<T, ConfigFailure>;
@@ -135,6 +137,7 @@ impl Reader {
                 "CONSTANT" | "CONSTANTS" => self.constants(loc)?,
                 "INVARIANT" | "INVARIANTS" => self.names(|c| &mut c.invariants)?,
                 "PROPERTY" | "PROPERTIES" => self.names(|c| &mut c.properties)?,
+                "POSTCONDITION" | "POSTCONDITIONS" => self.names(|c| &mut c.postconditions)?,
                 "CONSTRAINT" | "CONSTRAINTS" => self.names(|c| &mut c.constraints)?,
                 "ACTION_CONSTRAINT" | "ACTION_CONSTRAINTS" => {
                     self.names(|c| &mut c.action_constraints)?

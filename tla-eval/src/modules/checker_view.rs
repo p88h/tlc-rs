@@ -14,6 +14,8 @@ pub struct Counts {
     pub diameter: i64,
     pub distinct: i64,
     pub queue: i64,
+    pub initial: i64,
+    pub generated: i64,
 }
 
 struct View {

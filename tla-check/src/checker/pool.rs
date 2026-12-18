@@ -81,6 +81,7 @@ pub(super) struct Shared {
     pub(super) fps: Vec<AtomicFpShard>,
     pub(super) trace: TraceLog,
     pub(super) generated: CachePadded<AtomicU64>,
+    pub(super) initial_states: u64,
     pub(super) distinct: CachePadded<AtomicU64>,
     pub(super) queue_len: CachePadded<AtomicUsize>,
     pub(super) max_level: CachePadded<AtomicU32>,
@@ -330,6 +331,8 @@ impl Shared {
             diameter: i64::from(self.max_level.load(Ordering::Relaxed)),
             distinct: self.distinct.load(Ordering::Relaxed) as i64,
             queue: self.queue_len.load(Ordering::Relaxed) as i64,
+            initial: self.initial_states as i64,
+            generated: (self.initial_states + self.generated.load(Ordering::Relaxed)) as i64,
         }
     }
 

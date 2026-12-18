@@ -60,6 +60,7 @@ impl Checker {
             fps,
             trace: std::mem::take(&mut self.trace),
             generated: CachePadded(AtomicU64::new(0)),
+            initial_states: self.initial_states,
             distinct: CachePadded(AtomicU64::new(initial.len() as u64)),
             queue_len: CachePadded(AtomicUsize::new(queue_len)),
             max_level: CachePadded(AtomicU32::new(initial_level)),

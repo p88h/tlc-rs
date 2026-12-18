@@ -109,6 +109,23 @@ pub fn tlc_get(args: &[Value]) -> VResult<Value> {
                 "queue" => to_int_exact(counts.queue),
                 // Fora de uma expansão (os estados iniciais) o nível é 0, por definição.
                 "level" => Ok(Value::Int(super::current_level().map_or(0, |level| level as i32))),
+                "stats" => {
+                    let seconds = START.with(|start| start.get().map(|at| at.elapsed().as_secs()).unwrap_or(0));
+                    let names = ["queue", "distinct", "initial", "generated", "diameter", "duration", "worker"]
+                        .iter()
+                        .map(|name| tla_intern::intern(name))
+                        .collect();
+                    let values = vec![
+                        to_int_exact(counts.queue)?,
+                        to_int_exact(counts.distinct)?,
+                        to_int_exact(counts.initial)?,
+                        to_int_exact(counts.generated)?,
+                        to_int_exact(counts.diameter)?,
+                        Value::Int(seconds.min(i32::MAX as u64) as i32),
+                        Value::Int(0),
+                    ];
+                    Ok(Value::record(names, values, false))
+                }
                 _ => Err(eval_error(ec::TLC_MODULE_TLCGET_UNDEFINED, &[&name])),
             }
         }
