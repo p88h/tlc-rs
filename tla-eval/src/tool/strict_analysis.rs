@@ -329,11 +329,11 @@ pub(super) fn scan_infallible_prefix_u64(
                     true
                 }
                 _ => {
-                    if opcode == 0 && appl.operands.len() <= 2 {
+                    if opcode == 0 && appl.operands.len() <= 2 && is_method_op(tool, appl.operator)
+                    {
                         if let Some(&first) = appl.operands.first() {
                             if scan_infallible_prefix_u64(tool, first, targets, eligible_mask, mask)
                                 && appl.operands.len() == 2
-                                && tool.tool_object(appl.operator).is_some()
                             {
                                 let _ = scan_infallible_prefix_u64(
                                     tool,
@@ -351,6 +351,10 @@ pub(super) fn scan_infallible_prefix_u64(
         }
         _ => false,
     }
+}
+
+fn is_method_op(tool: &ToolInner, op: Nid) -> bool {
+    matches!(tool.tool_object(op), Some(Obj::Value(val)) if MethodValue::of(&val).is_some())
 }
 
 pub(super) fn is_non_branching_guard(tool: &ToolInner, node: Nid) -> bool {

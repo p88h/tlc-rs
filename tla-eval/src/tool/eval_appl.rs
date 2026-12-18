@@ -120,7 +120,7 @@ impl ToolInner {
                                     let obj = if (strict_mask & (1u8 << k)) != 0 {
                                         Obj::Value(self.eval(arg_nid, c, s0, s1, control)?)
                                     } else if let Some(borrowed) =
-                                        self.eval_borrowed(arg_nid, c, s0, s1, control)?
+                                        self.try_borrow_arg(arg_nid, c, s0, s1, control)
                                     {
                                         Obj::Value(borrowed.clone())
                                     } else {
