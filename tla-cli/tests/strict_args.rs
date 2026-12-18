@@ -168,3 +168,31 @@ fn the_first_argument_the_body_reads_is_the_one_that_fails() {
         50,
     );
 }
+
+#[test]
+fn tuple_set_and_record_arguments_fail_in_the_order_tlc_reads_them() {
+    assert_fails_on(
+        "tuple-order",
+        "P(x, y, z) == <<z, y, x>> = <<>>\nInv == P(f[99], f[50], f[70])\n",
+        70,
+    );
+    assert_fails_on(
+        "set-order",
+        "P(x, y, z) == {z, y, x} = {}\nInv == P(f[99], f[50], f[70])\n",
+        70,
+    );
+    assert_fails_on(
+        "record-order",
+        "P(x, y, z) == [a |-> z, b |-> x].a = 0\nInv == P(f[99], f[50], f[70])\n",
+        70,
+    );
+}
+
+#[test]
+fn an_infix_operator_reads_its_left_operand_first() {
+    assert_fails_on(
+        "method-order",
+        "P(x, y, z) == z + x = 0\nInv == P(f[99], f[50], f[70])\n",
+        70,
+    );
+}
