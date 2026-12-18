@@ -98,7 +98,7 @@ fn verdict_of(output: &Output) -> (i32, Vec<String>) {
 fn the_pool_runs_the_requested_number_of_workers() {
     let folder = Folder::new("workers");
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let cap = tla_check::threads::cap();
+    let cap = tla_cli::perfcores::thread_cap();
     for workers in [2, 4, 12, 16] {
         let output = folder.run("Diamond", workers, true);
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -263,7 +263,7 @@ Prop == <>(a = 3)
     fs::write(folder.dir.join("LiveFail.cfg"), bad_cfg).expect("write LiveFail.cfg");
 
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let cap = tla_check::threads::cap();
+    let cap = tla_cli::perfcores::thread_cap();
     let single_ok = verdict_of(&folder.run("LiveOk", 1, false));
     assert_eq!(single_ok.0, 0);
     for workers in [2, 4, 12, 16] {

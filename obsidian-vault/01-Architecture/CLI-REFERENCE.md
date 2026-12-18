@@ -87,6 +87,8 @@ The search runs `min(pool, thread cap)` threads (`tla-check/src/threads.rs`). Th
 
 The cap is never more than `std::thread::available_parallelism`.
 
+`tla-cli/src/perfcores.rs` reads the macOS levels and sets `ProcessOptions::thread_cap`. A library caller that does not set it gets the `Apple silicon without levels` or `Other systems` row.
+
 ## 4. Integrity-Sealed Agent Help (`tla-seal`)
 
 - **Entry forms**: `-h`, `-help`, `--help`, `<topic> -h`, and `--help-llm <words>` print deterministic ASCII help (`tla-cli/src/help/agent-help.txt`).

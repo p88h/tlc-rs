@@ -1,5 +1,3 @@
-use std::sync::OnceLock;
-
 pub const APPLE_FALLBACK: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,86 +32,20 @@ pub fn clamp_to(pool: usize, cap: usize) -> usize {
     pool.clamp(1, cap.max(1))
 }
 
-pub fn clamp(pool: usize) -> usize {
-    clamp_to(pool, cap())
-}
-
 pub fn available() -> usize {
     std::thread::available_parallelism().map_or(1, |count| count.get())
 }
 
-pub fn cap() -> usize {
-    static CAP: OnceLock<usize> = OnceLock::new();
-    *CAP.get_or_init(|| {
-        derive(
-            &levels(),
-            available(),
-            cfg!(all(target_os = "macos", target_arch = "aarch64")),
-        )
-    })
+pub fn default_cap() -> usize {
+    derive(
+        &[],
+        available(),
+        cfg!(all(target_os = "macos", target_arch = "aarch64")),
+    )
 }
 
-#[cfg(target_os = "macos")]
-fn levels() -> Vec<Level> {
-    let count = sysctl::int("hw.nperflevels").unwrap_or(0).min(16);
-    let mut levels = Vec::with_capacity(count);
-    for index in 0..count {
-        let Some(cpus) = sysctl::int(&format!("hw.perflevel{index}.logicalcpu")) else {
-            return Vec::new();
-        };
-        let name = sysctl::text(&format!("hw.perflevel{index}.name"));
-        levels.push(Level { name, cpus });
-    }
-    levels
-}
-
-#[cfg(not(target_os = "macos"))]
-fn levels() -> Vec<Level> {
-    Vec::new()
-}
-
-#[cfg(target_os = "macos")]
-mod sysctl {
-    use std::ffi::{c_char, c_int, c_void, CString};
-
-    extern "C" {
-        fn sysctlbyname(
-            name: *const c_char,
-            oldp: *mut c_void,
-            oldlenp: *mut usize,
-            newp: *mut c_void,
-            newlen: usize,
-        ) -> c_int;
-    }
-
-    fn read(name: &str, buffer: &mut [u8]) -> Option<usize> {
-        let name = CString::new(name).ok()?;
-        let mut length = buffer.len();
-        let status = unsafe {
-            sysctlbyname(
-                name.as_ptr(),
-                buffer.as_mut_ptr().cast(),
-                &mut length,
-                std::ptr::null_mut(),
-                0,
-            )
-        };
-        (status == 0 && length <= buffer.len()).then_some(length)
-    }
-
-    pub(super) fn int(name: &str) -> Option<usize> {
-        let mut buffer = [0_u8; 4];
-        let length = read(name, &mut buffer)?;
-        let value = i32::from_ne_bytes(buffer);
-        (length == 4 && value > 0).then_some(value as usize)
-    }
-
-    pub(super) fn text(name: &str) -> Option<String> {
-        let mut buffer = [0_u8; 64];
-        let length = read(name, &mut buffer)?;
-        let bytes = buffer[..length].split(|byte| *byte == 0).next()?;
-        String::from_utf8(bytes.to_vec()).ok()
-    }
+pub fn cap_of(chosen: Option<usize>) -> usize {
+    chosen.map_or_else(default_cap, |cap| cap.max(1))
 }
 
 #[cfg(test)]
@@ -199,10 +131,18 @@ mod tests {
     }
 
     #[test]
-    fn this_machine_has_a_cap_between_one_and_its_cpus() {
-        let cap = cap();
+    fn a_chosen_cap_wins_and_none_takes_the_default() {
+        assert_eq!(cap_of(Some(12)), 12);
+        assert_eq!(cap_of(Some(0)), 1);
+        assert_eq!(cap_of(None), default_cap());
+    }
+
+    #[test]
+    fn the_default_cap_is_between_one_and_the_cpus() {
+        let cap = default_cap();
         assert!(cap >= 1 && cap <= available(), "cap {cap}");
-        assert_eq!(clamp(1), 1);
-        assert_eq!(clamp(cap), cap);
+        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert_eq!(cap, available());
+        }
     }
 }

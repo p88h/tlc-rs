@@ -72,6 +72,7 @@ pub(crate) fn request_of(
             workers: options.workers,
             pool: options.pool,
             pool_explicit: options.pool_explicit,
+            thread_cap: Some(crate::perfcores::thread_cap()),
             max_set_size: options.max_set_size,
             warnings: options.warnings,
             lncheck: options.lncheck,
