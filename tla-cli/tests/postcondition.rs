@@ -140,3 +140,29 @@ fn no_generate_spec_te_cancels_an_earlier_generate_spec_te() {
     assert!(!text.contains("Will generate a SpecTE"), "{text}");
     assert!(!text.contains("@!@!@STARTMSG"), "{text}");
 }
+
+#[test]
+fn postcondition_runs_after_an_invariant_violation_keeping_exit_12() {
+    let folder = Folder::new("post-after-inv");
+    let out = folder.run_with(
+        "SPECIFICATION Spec\nCHECK_DEADLOCK FALSE\nINVARIANT Small\nPOSTCONDITION Miscounted\n",
+        &["-workers", "1", "-noGenerateSpecTE"],
+    );
+    let text = stdout_of(&out);
+    assert_eq!(out.status.code(), Some(12), "{text}");
+    assert!(text.contains("Postcondition Miscounted at "), "{text}");
+    assert!(text.contains(" is false."), "{text}");
+}
+
+#[test]
+fn postcondition_runs_after_a_deadlock_keeping_exit_11() {
+    let folder = Folder::new("post-after-deadlock");
+    let out = folder.run_with(
+        "SPECIFICATION Spec\nPOSTCONDITION Miscounted\n",
+        &["-workers", "1", "-noGenerateSpecTE"],
+    );
+    let text = stdout_of(&out);
+    assert_eq!(out.status.code(), Some(11), "{text}");
+    assert!(text.contains("Postcondition Miscounted at "), "{text}");
+    assert!(text.contains(" is false."), "{text}");
+}

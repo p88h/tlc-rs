@@ -402,6 +402,8 @@ impl Checker {
             match self.do_init() {
                 InitEnd::Returned(code) if code != ec::NO_ERROR => {
                     sink::debug_line("exiting, because init failed");
+                    self.publish();
+                    let _ = self.tool.check_postconditions();
                     return code;
                 }
                 InitEnd::Returned(_) => {}
@@ -504,7 +506,11 @@ impl Checker {
                     .expect("a parada com pilha de chamadas guardou o estado anterior");
                 self.replay_failure(&pred)
             }
-            Some(_) => ec::NO_ERROR,
+            Some(_) => {
+                self.publish();
+                let _ = self.tool.check_postconditions();
+                ec::NO_ERROR
+            }
         };
         if self.stopped_by_limit {
             return self.stopped_by_limit_now();
