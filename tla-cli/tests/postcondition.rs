@@ -17,11 +17,18 @@ impl Folder {
     }
 
     fn run(&self, cfg: &str, workers: usize) -> Output {
+        self.run_with(
+            cfg,
+            &["-workers", &workers.to_string(), "-noGenerateSpecTE"],
+        )
+    }
+
+    fn run_with(&self, cfg: &str, flags: &[&str]) -> Output {
         fs::write(self.dir.join("Counter.cfg"), cfg).expect("write Counter.cfg");
         let mut command = Command::new(env!("CARGO_BIN_EXE_tlc-rs"));
         command
             .current_dir(&self.dir)
-            .args(["-workers", &workers.to_string(), "-noGenerateSpecTE"])
+            .args(flags)
             .args(["-config", "Counter.cfg", "Counter.tla"]);
         for (name, _) in std::env::vars() {
             if name.starts_with("TLCRS_") {
@@ -48,6 +55,7 @@ Counted == LET s == TLCGet("stats") IN
     /\ s.distinct = 5 /\ s.diameter = 5 /\ s.initial = 1 /\ s.generated = 5 /\ s.queue = 0
     /\ DOMAIN s = {"queue", "distinct", "initial", "generated", "diameter", "duration", "worker"}
 Miscounted == TLCGet("stats").distinct = 4
+Small == x < 2
 NotBoolean == 7
 ====
 "#;
@@ -118,4 +126,17 @@ fn an_undefined_postcondition_is_refused() {
         "{text}"
     );
     assert!(!text.contains("No error has been found"), "{text}");
+}
+
+#[test]
+fn no_generate_spec_te_cancels_an_earlier_generate_spec_te() {
+    let folder = Folder::new("no-generate-specte");
+    let out = folder.run_with(
+        "SPECIFICATION Spec\nINVARIANT Small\n",
+        &["-workers", "1", "-generateSpecTE", "-noGenerateSpecTE"],
+    );
+    let text = stdout_of(&out);
+    assert_eq!(out.status.code(), Some(12), "{text}");
+    assert!(!text.contains("Will generate a SpecTE"), "{text}");
+    assert!(!text.contains("@!@!@STARTMSG"), "{text}");
 }
