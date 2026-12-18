@@ -69,6 +69,9 @@ cargo run --release -q -p xtask -- pcal-crc --corpus corpus/pcal-examples
 ./target/release/xtask cli-check --binary target/release/tlc-rs --work /tmp/tlc-cli-check
 ```
 
+   To also fetch the pinned TLC `v1.8.0` jar (`.refs/tla2tools-1.8.0.jar`), run `cargo xtask fetch-oracle --with-tlc18`.
+   The rulers use only the `v1.7.4` jar. `doctor` reports the `v1.8.0` jar as an advisory line only.
+
 5. Open a pull request against `next` (or `rc/vX.Y.Z` with a `Fixes: <sha>` trailer) and complete [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md).
 
 ---

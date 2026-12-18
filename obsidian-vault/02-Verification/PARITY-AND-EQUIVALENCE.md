@@ -23,6 +23,16 @@ Speed optimizations do not alter verdicts, exit codes, state counts, fingerprint
 
 Run `cargo xtask fetch-oracle` to download pinned artifacts and `cargo xtask doctor` to verify all hashes before running jar rulers.
 
+| TLC `v1.8.0` jar (opt-in) | Value |
+|---|---|
+| Fetch command | `cargo xtask fetch-oracle --with-tlc18` |
+| Local path | `.refs/tla2tools-1.8.0.jar` (`4,515,105 B`) |
+| Release commit | `7c00e6c4f31e587b17fdd8a9a619ddd150d2bd6e` |
+| SHA-256 | `b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7` |
+| `doctor` line | `jar 1.8`: advisory only; it does not change the exit status |
+
+Do not use the `v1.8.0` jar as the oracle of the current rulers. The single source of truth stays `.refs/tla2tools.jar`.
+
 ## 2. Core Port Premises
 
 1. **Single source of truth**: `.refs/tla2tools.jar` decides every semantic, formatting, and error-reporting detail.

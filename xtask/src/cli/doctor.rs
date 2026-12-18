@@ -6,11 +6,12 @@
 
 use std::path::PathBuf;
 
+use super::fetch_oracle::DEFAULT_INTO;
 use super::options::Options;
 use super::DEFAULT_CORPUS;
 use crate::app::doctor::{Doctor, DoctorRequest};
 use crate::domain::errors::{Result, XtaskError};
-use crate::domain::fetch_oracle::BENCH_CORPUS_DIR;
+use crate::domain::fetch_oracle::{BENCH_CORPUS_DIR, TLC18_JAR_FILE};
 use crate::infra::fs_corpus::FsCorpus;
 use crate::infra::fs_probe::FsProbe;
 use crate::infra::java_version::PathJava;
@@ -32,6 +33,7 @@ pub(super) fn doctor(options: &Options) -> Result<()> {
         corpus: options.path_or("corpus", DEFAULT_CORPUS),
         bench_corpus: options.path_or("bench-corpus", BENCH_CORPUS_DIR),
         binary: options.path_or("binary", DEFAULT_BINARY),
+        tlc18_jar: tlc18_jar(),
     };
     let doctor = Doctor {
         hasher: &FsHasher,
@@ -49,6 +51,10 @@ pub(super) fn doctor(options: &Options) -> Result<()> {
         "falta {}; o remédio de cada item está acima",
         names.join(", ")
     )))
+}
+
+fn tlc18_jar() -> PathBuf {
+    PathBuf::from(DEFAULT_INTO).join(TLC18_JAR_FILE)
 }
 
 /// Com `--jar` é só o caminho dado; sem ele, os lugares padrão, na ordem em que são procurados.
@@ -77,6 +83,12 @@ mod tests {
             jar_candidates(None),
             vec![PathBuf::from(".refs/tla2tools.jar")]
         );
+    }
+
+    #[test]
+    fn the_default_tlc18_jar_is_the_one_fetch_oracle_with_tlc18_writes() {
+        assert_eq!(tlc18_jar(), PathBuf::from(".refs/tla2tools-1.8.0.jar"));
+        assert_ne!(tlc18_jar(), PathBuf::from(DEFAULT_JAR));
     }
 
     #[test]

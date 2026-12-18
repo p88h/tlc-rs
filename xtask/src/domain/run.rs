@@ -8,6 +8,8 @@ use super::spec_case::Pairing;
 /// SHA-256 do `tla2tools.jar` v1.7.4 pinado pelo ASB (TLC 2.19, rev 5a47802).
 pub const PINNED_JAR_SHA256: &str =
     "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
+pub const PINNED_TLC18_JAR_SHA256: &str =
+    "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7";
 
 /// Qual programa do jar é o oráculo: o verificador de modelo ou só o parser e a análise
 /// semântica (`tla2sany.SANY`), que mede L1 sem precisar de `.cfg`.
