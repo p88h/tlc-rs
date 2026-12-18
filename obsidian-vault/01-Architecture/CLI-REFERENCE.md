@@ -83,7 +83,9 @@ The search runs `min(pool, thread cap)` threads (`tla-check/src/threads.rs`). Th
 |---|---|
 | macOS with `hw.perflevelN` levels | Logical CPUs of the levels that are not named `Efficiency` (M2 Max: `8`; M5 Pro: `18`) |
 | Apple silicon without levels | `8` |
-| Other systems | `std::thread::available_parallelism` (obeys CPU affinity and the cgroup quota) |
+| Other systems, and Intel macOS without levels | `std::thread::available_parallelism` (logical CPUs; obeys CPU affinity and the cgroup quota) |
+
+The cap is never more than `std::thread::available_parallelism`.
 
 ## 4. Integrity-Sealed Agent Help (`tla-seal`)
 

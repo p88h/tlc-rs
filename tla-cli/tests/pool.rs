@@ -266,7 +266,7 @@ Prop == <>(a = 3)
     let cap = tla_check::threads::cap();
     let single_ok = verdict_of(&folder.run("LiveOk", 1, false));
     assert_eq!(single_ok.0, 0);
-    for workers in [2, 4] {
+    for workers in [2, 4, 12, 16] {
         let out = folder.run("LiveOk", workers, true);
         let stderr = String::from_utf8_lossy(&out.stderr);
         let expected = workers.min(cap).min(cores);
@@ -275,13 +275,17 @@ Prop == <>(a = 3)
                 stderr.contains(&format!("tlc-rs lock stats: workers={expected} ")),
                 "expected parallel pool on LiveOk with -workers {workers}, got:\n{stderr}"
             );
+            assert!(
+                stderr.contains(&format!("tlc-rs lock stats: liveness_threads={expected}\n")),
+                "expected {expected} liveness threads on LiveOk with -workers {workers}, got:\n{stderr}"
+            );
         }
         assert_eq!(verdict_of(&out), single_ok, "LiveOk -workers {workers}");
     }
 
     let single_fail = folder.run("LiveFail", 1, false);
     assert_eq!(single_fail.status.code(), Some(13));
-    for workers in [2, 4] {
+    for workers in [2, 4, 12, 16] {
         let out = folder.run("LiveFail", workers, false);
         assert_eq!(out.status.code(), Some(13), "LiveFail -workers {workers}");
         assert!(
