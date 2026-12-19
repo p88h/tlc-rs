@@ -1,0 +1,51 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp <FP> and seed <SEED> with 1 worker on <CORES> cores with <HEAP>MB heap and <OFFHEAP>MB offheap memory [pid: <PID>] (<ENV>).
+Parsing file <SPECDIR>/LivenessSymmetryOrder.tla
+Parsing file <STDLIB>/Integers.tla
+Parsing file <STDLIB>/TLC.tla
+Parsing file <STDLIB>/Naturals.tla
+Parsing file <STDLIB>/Sequences.tla
+Parsing file <STDLIB>/FiniteSets.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module LivenessSymmetryOrder
+Starting... (<DATETIME>)
+Warning: Declaring symmetry during liveness checking is dangerous. It might cause TLC to miss violations of the stated liveness properties. Please check liveness without symmetry defined.
+(Use the -nowarning option to disable this warning.)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computing initial states...
+Finished computing initial states: 2 states generated, with 1 of them distinct at <DATETIME>.
+Checking temporal properties for the complete state space with 3 total distinct states at (<DATETIME>)
+Error: Temporal properties were violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+/\ x = a
+/\ y = 0
+
+State 2: <N line 8, col 10 to line 8, col 34 of module LivenessSymmetryOrder>
+/\ x = a
+/\ y = 1
+
+State 3: <N line 10, col 10 to line 10, col 34 of module LivenessSymmetryOrder>
+/\ x = a
+/\ y = 2
+
+State 4: <N line 12, col 10 to line 12, col 34 of module LivenessSymmetryOrder>
+/\ x = a
+/\ y = 1
+
+State 5: <N line 10, col 10 to line 10, col 34 of module LivenessSymmetryOrder>
+/\ x = a
+/\ y = 2
+
+Back to state 2: <N line 12, col 10 to line 12, col 34 of module LivenessSymmetryOrder>
+
+Finished checking temporal properties in <DURATION> at <DATETIME>
+7 states generated, 3 distinct states found, 0 states left on queue.
+Finished in <DURATION> at (<DATETIME>)
+status exit:13

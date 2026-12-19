@@ -99,3 +99,5 @@ dfid-continue	same	-dfid 10 -continue -fp 0 -seed 1 -config {dir}/ContinueTrace.
 dfid-tool	same	-dfid 10 -tool -fp 0 -seed 1 -config {dir}/Ok.cfg Ok.tla	
 tool-invariant-violation	same	-tool -fp 0 -seed 1 -config {dir}/Violation.cfg Violation.tla	
 debug-invariant-violation	same	-debug -fp 0 -seed 1 -config {dir}/Violation.cfg Violation.tla	
+liveness-symmetry-trace-fp0	same	-seed 1 -workers 1 -fp 0 -config {dir}/LivenessSymmetryOrder.cfg LivenessSymmetryOrder.tla	
+liveness-symmetry-trace-fp3	same	-seed 1 -workers 1 -fp 3 -config {dir}/LivenessSymmetryOrder.cfg LivenessSymmetryOrder.tla	
