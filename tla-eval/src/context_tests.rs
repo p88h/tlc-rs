@@ -161,6 +161,26 @@ fn a_million_link_context_drops_without_stack_overflow() {
     drop(captured);
 }
 
+#[test]
+fn concurrent_deep_context_drop_does_not_overflow_the_stack() {
+    let mut root = Context::empty();
+    for i in 0..100_000u32 {
+        root.push(Nid(i), obj(i as i32));
+    }
+    let barrier = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            let clone = root.clone();
+            let barrier = &barrier;
+            scope.spawn(move || {
+                barrier.wait();
+                drop(clone);
+            });
+        }
+        drop(root);
+    });
+}
+
 fn bench(threads: usize, build: fn(&Context, u32) -> Context) -> f64 {
     let base = build_push(&Context::empty(), 2);
     let iters = 2_000_000u32;

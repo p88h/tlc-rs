@@ -196,6 +196,60 @@ fn a_cached_lazy_value_is_lent_only_on_the_eval_lazy_hit_condition() {
     assert!(!eval(Some(&state), eval_control::CLEAR));
 }
 
+#[test]
+fn a_cached_lazy_value_is_not_unwrapped_for_non_strict_arguments_under_enabled() {
+    let _gate = tla_intern::exclusive();
+    let spec = "\
+---- MODULE LazyBorrowEnabled ----
+EXTENDS Naturals, TLC
+VARIABLE x
+Init == x = 0
+Next == x' = x
+MakeFcn(p) == [g \\in [1..1 -> 1..1] |-> p]
+InvPrint ==
+    LET a == Print(\"lazy-en\", x + 1)
+    IN /\\ a = 1
+       /\\ \\E f \\in {MakeFcn(a)} :
+              ENABLED (IF f[[i \\in 1..1 |-> 1]] = 1 THEN x' = x ELSE FALSE)
+InvState ==
+    LET a == TLCGet(1)
+    IN /\\ TLCSet(1, 10)
+       /\\ a = 10
+       /\\ \\E f \\in {MakeFcn(a)} :
+              /\\ TLCSet(1, 20)
+              /\\ ENABLED (IF f[[i \\in 1..1 |-> 1]] = 20 THEN x' = x ELSE FALSE)
+====
+";
+    let id = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("tlcrs-lazy-en-{}-{id}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("LazyBorrowEnabled.tla"), spec).expect("write spec");
+    let source = SpecSource {
+        spec_dir: dir.clone(),
+        root_name: "LazyBorrowEnabled".to_string(),
+        config_text: "INIT Init\nNEXT Next\nINVARIANT InvPrint\nINVARIANT InvState\n".to_string(),
+        standard_modules: None,
+    };
+    let tool = construct(&source, Fp64::from_index(0).expect("fp64")).expect("construct");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut init = Collect(Vec::new());
+    tool.get_init_states(&mut init).expect("init");
+    let state = init.0.pop().expect("one initial state");
+    assert_eq!(prints(&tool, &state, 0, true, "lazy-en"), 2);
+    let inv_state = lock(&tool.spec).invariants[1].0.clone();
+    crate::modules::install_checker();
+    let result = tool.eval(
+        inv_state.pred,
+        &inv_state.con,
+        &state,
+        Some(&state),
+        eval_control::CLEAR,
+    );
+    crate::modules::remove_checker();
+    let value = result.expect("eval InvState");
+    assert!(matches!(value, Value::Bool(true)), "{value:?}");
+}
+
 fn bench(label: &str, threads: usize, reads: u64, read: impl Fn() -> bool + Sync) {
     let start = Instant::now();
     let hits: u64 = std::thread::scope(|scope| {
