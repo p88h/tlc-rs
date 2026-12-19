@@ -57,17 +57,28 @@ Debug builds compare every reused fingerprint with the plain fold (`debug_assert
 2. Run: `TLARS_FP_STATS=1 tlc-rs ...`. The report goes to stderr at exit.
 3. Use an fp-stats build for counting only. Do not time it, also with `TLARS_FP_STATS` unset: each `Fp64` slice writes a thread-local byte counter.
 
-Samples, `-workers 1`, 20 s or complete:
+Samples after the counter fixes, `-workers 1`, complete runs.
+"PR-B" is the share of successors that take the parent fingerprint.
+"64+ bytes" is the share of all bytes folded.
 
-| Model | Identical successors | Shared compound bytes | Of them, 64+ bytes | Later uses per first use |
+| Model | Successors per frame | PR-B | Shared compound bytes | 64+ bytes | Later uses per first use |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| example `TwoPhaseCommit` | 2.07 | 21.7% | 45.8% | 0% | 0.74 |
+| bench `Wallet` | 45.04 | 28.7% | 25.1% | 0% | 12.07 |
+| bench `UploadPipeline` | 4.95 | 0% | 53.3% | 7.8% | 2.76 |
+| bench `Sets` | 13.94 | 0% | 51.2% | 0% | 5.97 |
+
+Samples before the counter fixes, `-workers 1`, 20 s or complete.
+"Identical" counted every successor whose slots were the parent objects.
+A state with 64 or more variables showed too few later uses.
+
+| Model | Identical | Shared compound bytes | 64+ bytes | Later uses per first use |
 | :--- | ---: | ---: | ---: | ---: |
 | `ElevatorSafetyMedium` | 4.5% | 54.5% | 50.3% | 2.93 |
 | `MCKVSSafetyMedium` | 0% | 35.1% | 0% | 13.90 |
 | dijkstra `MC.cfg` | 0% | 47.0% | 4.9% | 2.57 |
 | `MCCheckpointCoordination` | 0% | 67.5% | 45.0% | 8.77 |
 | `MCDisruptor_MPMC` | 0% | 34.8% | 22.0% | 1.79 |
-| bench `UploadPipeline` | 0% | 53.3% | 7.8% | 2.76 |
-| bench `Wallet` | 28.7% | 25.1% | 0% | 12.07 |
 
 SYMMETRY models fold most successors under a permutation. Reuse does not apply there.
 
