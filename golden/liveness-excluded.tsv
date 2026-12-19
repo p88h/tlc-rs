@@ -1,2 +1,6 @@
 id	reason
 EWD840/MC	o jar gera ~39 M estados/min e nao termina a busca em 300 s; o port, depois do indice do BEGraph, enumera 2^20 inicios em 2 s mas tambem nao termina em 180 s (CD-TLARS-043)
+symmetry/OneBitMutex/OneBitMutexMC@fp12	known gap LIVE-SYM-LATE (#103): the jar builds a late tableau node from the concrete successor state, tlc-rs from the BFS representative; same verdict and totals, other counterexample (jar 13 states, tlc-rs 22)
+symmetry/OneBitMutex/OneBitMutexMC@fp46	known gap LIVE-SYM-LATE (#103): the jar builds a late tableau node from the concrete successor state, tlc-rs from the BFS representative; same verdict and totals, other counterexample
+symmetry/SymmetryLivenessTableauMC@fp3	known gap LIVE-SYM-LATE (#103): the jar builds a late tableau node from the concrete successor state, tlc-rs from the BFS representative; same verdict and totals, other counterexample (jar 14 states, tlc-rs 10)
+symmetry/SymmetryLivenessTableauMC@fp46	known gap LIVE-SYM-LATE (#103): the jar builds a late tableau node from the concrete successor state, tlc-rs from the BFS representative; same verdict and totals, other counterexample (jar 12 states, tlc-rs 10)

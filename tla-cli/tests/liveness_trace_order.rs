@@ -110,3 +110,14 @@ fn the_two_fingerprint_indexes_give_the_two_counterexamples_of_the_jar() {
         expected("liveness-symmetry-trace-fp3").0
     );
 }
+
+#[test]
+fn the_cli_fixture_is_byte_identical_to_the_checker_fixture() {
+    let checker = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tla-check/tests/fixtures");
+    for ext in ["tla", "cfg"] {
+        let name = format!("{SPEC}.{ext}");
+        let cli = fs::read(fixtures().join(&name)).expect("read the cli fixture");
+        let check = fs::read(checker.join(&name)).expect("read the checker fixture");
+        assert_eq!(cli, check, "{name} differs between the two fixture folders");
+    }
+}
