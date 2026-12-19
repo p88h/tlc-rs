@@ -126,7 +126,7 @@ impl<'a> ProductBuilder<'a> {
         });
         self.index.insert(state, tableau_index, index);
         self.by_state[state].push(index);
-        let is_private = !init && state <= epoch;
+        let is_private = !init && self.behavior.expand_rank(state) <= epoch as u64;
         self.private.push(is_private);
         self.epoch.push(epoch);
         if init {
@@ -149,11 +149,19 @@ impl<'a> ProductBuilder<'a> {
         let state_node = behavior.node(state);
         let state_fp = state_node.fp;
         let state_checks = state_node.checks_bits();
-        let self_checks = state_node
-            .successors()
-            .iter()
-            .rev()
-            .find(|successor| successor.fp == state_fp)
+        let successors = state_node.successors();
+        let stutter = state_node
+            .generation_order()
+            .last()
+            .map(|&position| &successors[position as usize])
+            .filter(|successor| successor.fp == state_fp);
+        let self_checks = stutter
+            .or_else(|| {
+                successors
+                    .iter()
+                    .rev()
+                    .find(|successor| successor.fp == state_fp)
+            })
             .map(|successor| successor.checks_bits().clone())
             .unwrap_or_default();
         let mut links: Vec<BtLink> = Vec::new();
@@ -170,7 +178,6 @@ impl<'a> ProductBuilder<'a> {
                 });
             }
         }
-        let successors = state_node.successors();
         for &position in state_node.generation_order() {
             let successor = &successors[position as usize];
             let next_state = behavior.target_of(successor);
@@ -248,7 +255,7 @@ impl<'a> ProductBuilder<'a> {
                 let Some(target) = self.index.get(next_state, next_tableau) else {
                     continue;
                 };
-                if next_state < state && links.iter().any(|link| link.target == target) {
+                if links.iter().any(|link| link.target == target) {
                     continue;
                 }
                 links.push(BtLink {
@@ -272,8 +279,8 @@ pub fn product(behavior: &BEGraph, tableau: &TBGraph, state_bin: &[LiveExpr]) ->
             }
         }
     }
-    for state in 0..behavior.nodes().len() {
-        builder.expand(state, state);
+    for state in behavior.expansion_order() {
+        builder.expand(state, behavior.expand_rank(state) as usize);
     }
     builder.finish()
 }
@@ -292,9 +299,12 @@ pub fn from_behavior(behavior: &BEGraph) -> BTGraph {
         })
         .collect();
     for (state, node) in nodes.iter_mut().enumerate() {
+        let rank = behavior.expand_rank(state);
         for successor in behavior.node(state).successors() {
             let target = behavior.target_of(successor);
-            if target < state && node.links.iter().any(|link| link.target == target) {
+            if behavior.expand_rank(target) < rank
+                && node.links.iter().any(|link| link.target == target)
+            {
                 continue;
             }
             node.links.push(BtLink {

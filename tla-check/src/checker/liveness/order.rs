@@ -9,6 +9,7 @@ pub(super) fn successor_order(
     successors: &[(Arc<StateMut>, u64)],
     multiplier: &mut usize,
     need_generation: bool,
+    stutter: Option<usize>,
 ) -> VResult<(Vec<usize>, Box<[u32]>, bool)> {
     let mut unique: Vec<usize> = Vec::with_capacity(successors.len());
     let mut buckets: Vec<(u64, Vec<usize>)> = Vec::new();
@@ -54,17 +55,37 @@ pub(super) fn successor_order(
     for (slot, &raw) in unique.iter().enumerate() {
         slot_of_raw[raw] = slot;
     }
-    let generation: Vec<u32> = (0..successors.len())
-        .map(|index| {
-            let raw = if representative[index] == usize::MAX {
-                index
-            } else {
-                representative[index]
-            };
-            position_in_bucket[slot_of_raw[raw]] as u32
-        })
+    let position = |index: usize| {
+        let raw = if representative[index] == usize::MAX {
+            index
+        } else {
+            representative[index]
+        };
+        position_in_bucket[slot_of_raw[raw]] as u32
+    };
+    let mut generation: Vec<u32> = (0..successors.len())
+        .filter(|&index| Some(index) != stutter)
+        .map(position)
         .collect();
+    if let Some(index) = stutter {
+        generation.push(position(index));
+    }
     Ok((ordered, generation.into_boxed_slice(), has_dup_fp))
+}
+
+pub(super) fn stutter_index(
+    current: &StateMut,
+    current_fp: u64,
+    successors: &[(Arc<StateMut>, u64)],
+) -> VResult<Option<usize>> {
+    for (index, (state, fp)) in successors.iter().enumerate().rev() {
+        if *fp == current_fp
+            && (std::ptr::eq(state.as_ref(), current) || same_state(state, current)?)
+        {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn same_state(left: &StateMut, right: &StateMut) -> VResult<bool> {
