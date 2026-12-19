@@ -175,7 +175,7 @@ impl ToolInner {
                         formals.len()
                     )
                 };
-                con1 = con1.cons(*formal, Obj::Value(aval));
+                con1.push(*formal, Obj::Value(aval));
             }
             self.get_actions(self.sema.op_def(def).body, &con1, Some(def), out)?;
             Ok(true)

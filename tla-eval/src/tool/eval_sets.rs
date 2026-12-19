@@ -77,7 +77,7 @@ impl ToolInner {
                         };
                         let mut c1 = c.clone();
                         for (var, elem) in bvars.iter().zip(&tv.elems) {
-                            c1 = c1.cons(*var, Obj::Value(elem.clone()));
+                            c1.push(*var, Obj::Value(elem.clone()));
                         }
                         let bval = self.eval(pred, &c1, s0, s1, control)?;
                         if self.expect_bool(&bval, expr)? {

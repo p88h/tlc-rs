@@ -148,7 +148,7 @@ impl ToolInner {
         let mut c1 = c.clone();
         for sn in subs.iter().rev() {
             for sub in self.sema.subst_in_substs(*sn) {
-                c1 = c1.cons(sub.op, self.get_val(sub.expr, c, false));
+                c1.push(sub.op, self.get_val(sub.expr, c, false));
             }
         }
         let mut found: Vec<Nid> = Vec::new();
@@ -211,7 +211,7 @@ impl ToolInner {
                 };
                 let mut c1 = c.clone();
                 for sub in &subst.substs {
-                    c1 = c1.cons(sub.op, self.get_val(sub.expr, c, false));
+                    c1.push(sub.op, self.get_val(sub.expr, c, false));
                 }
                 self.collect_subscript_vars(subst.body, &c1, found)
             }

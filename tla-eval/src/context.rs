@@ -20,13 +20,21 @@ thread_local! {
 }
 
 #[inline]
+fn link_mut(arc: &mut Arc<Link>) -> Option<&mut Link> {
+    if Arc::strong_count(arc) != 1 {
+        return None;
+    }
+    Arc::get_mut(arc)
+}
+
+#[inline]
 fn alloc_link(name: Option<Nid>, value: Option<Obj>, next: Context, mask: u64) -> Arc<Link> {
     let reused = LINK_POOL
         .try_with(|cell| cell.try_borrow_mut().ok().and_then(|mut pool| pool.pop()))
         .ok()
         .flatten();
     if let Some(mut arc) = reused {
-        if let Some(link) = Arc::get_mut(&mut arc) {
+        if let Some(link) = link_mut(&mut arc) {
             link.name = name;
             link.value = value;
             link.next = next;
@@ -66,7 +74,7 @@ impl Drop for Context {
     fn drop(&mut self) {
         let mut cur = self.0.take();
         while let Some(mut arc) = cur {
-            let Some(link) = Arc::get_mut(&mut arc) else {
+            let Some(link) = link_mut(&mut arc) else {
                 break;
             };
             let next = link.next.0.take();
@@ -111,10 +119,17 @@ impl Context {
     }
 
     #[inline]
+    pub fn push(&mut self, name: Nid, value: Obj) {
+        let mask = self.mask() | bit(name);
+        let next = std::mem::take(self);
+        self.0 = Some(alloc_link(Some(name), Some(value), next, mask));
+    }
+
+    #[inline]
     pub fn rebind_top(&mut self, name: Nid, value: Obj, base: &Context) {
         let new_mask = base.mask() | bit(name);
         if let Some(arc) = &mut self.0 {
-            if let Some(link) = Arc::get_mut(arc) {
+            if let Some(link) = link_mut(arc) {
                 link.name = Some(name);
                 let old_val = link.value.replace(value);
                 if !link.next.same_chain(base) {
@@ -135,7 +150,7 @@ impl Context {
             let Some(arc) = cur.0.as_mut() else {
                 return Err(value);
             };
-            let Some(link) = Arc::get_mut(arc) else {
+            let Some(link) = link_mut(arc) else {
                 return Err(value);
             };
             cur = &mut link.next;
@@ -143,7 +158,7 @@ impl Context {
         let Some(arc) = cur.0.as_mut() else {
             return Err(value);
         };
-        let Some(link) = Arc::get_mut(arc) else {
+        let Some(link) = link_mut(arc) else {
             return Err(value);
         };
         let old_val = link.value.replace(value);
@@ -255,60 +270,5 @@ impl Context {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tla_value::Value;
-
-    fn int(context: &Context, name: u32) -> Option<i32> {
-        match context.lookup(Nid(name)) {
-            Some(Obj::Value(Value::Int(value))) => Some(value),
-            _ => None,
-        }
-    }
-
-    fn int_cutoff(context: &Context, name: u32) -> Option<i32> {
-        match context.lookup_cutoff(Nid(name), true) {
-            Some(Obj::Value(Value::Int(value))) => Some(value),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn empty_context_finds_nothing() {
-        assert!(Context::empty().lookup(Nid(1)).is_none());
-        assert!(Context::empty().lookup_cutoff(Nid(1), true).is_none());
-    }
-
-    #[test]
-    fn cons_shadows_an_earlier_binding_and_keeps_the_original_intact() {
-        let first = Context::empty().cons(Nid(1), Obj::Value(Value::Int(10)));
-        let second = first
-            .cons(Nid(2), Obj::Value(Value::Int(20)))
-            .cons(Nid(1), Obj::Value(Value::Int(30)));
-        assert_eq!(int(&first, 1), Some(10));
-        assert_eq!(int(&first, 2), None);
-        assert_eq!(int(&second, 1), Some(30));
-        assert_eq!(int(&second, 2), Some(20));
-    }
-
-    #[test]
-    fn branch_stops_a_cutoff_lookup_and_is_transparent_without_cutoff() {
-        let before = Context::empty().cons(Nid(1), Obj::Value(Value::Int(10)));
-        let branched = Context::branch(&before).cons(Nid(2), Obj::Value(Value::Int(20)));
-        assert_eq!(int(&branched, 1), Some(10));
-        assert_eq!(int_cutoff(&branched, 1), None);
-        assert_eq!(int_cutoff(&branched, 2), Some(20));
-    }
-
-    #[test]
-    fn rebind_top_preserves_captured_snapshots_when_shared() {
-        let base = Context::empty();
-        let mut loop_ctx = base.cons(Nid(1), Obj::Value(Value::Int(1)));
-        let captured = loop_ctx.clone();
-        loop_ctx.rebind_top(Nid(1), Obj::Value(Value::Int(2)), &base);
-        assert_eq!(int(&captured, 1), Some(1));
-        assert_eq!(int(&loop_ctx, 1), Some(2));
-        loop_ctx.rebind_top(Nid(1), Obj::Value(Value::Int(3)), &base);
-        assert_eq!(int(&loop_ctx, 1), Some(3));
-    }
-}
+#[path = "context_tests.rs"]
+mod tests;

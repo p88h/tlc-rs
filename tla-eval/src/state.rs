@@ -368,7 +368,7 @@ impl StateFun {
         let mut result = context.clone();
         let mut cur = self;
         while let Some(link) = &cur.0 {
-            result = result.cons(link.node, Obj::Value(link.value.clone()));
+            result.push(link.node, Obj::Value(link.value.clone()));
             cur = &link.next;
         }
         result

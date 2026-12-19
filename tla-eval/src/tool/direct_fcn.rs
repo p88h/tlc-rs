@@ -370,7 +370,7 @@ impl ToolInner {
         let mut c1 = c.clone();
         for (formal, slot) in df.formals.iter().zip(vals.iter_mut()).take(arity) {
             let v = std::mem::replace(slot, Value::Null);
-            c1 = c1.cons(*formal, Obj::Value(v));
+            c1.push(*formal, Obj::Value(v));
         }
         Ok(Some((df.body, c1)))
     }
@@ -467,7 +467,7 @@ impl ToolInner {
                     Obj::Node(_) => LazyValue::new(&self.handle(), body, c1.clone(), true),
                 }
             };
-            *c1 = c1.cons(op_def, Obj::Value(rhs));
+            c1.push(op_def, Obj::Value(rhs));
         }
         Ok(())
     }
