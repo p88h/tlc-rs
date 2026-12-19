@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import pathlib
+import random
 import re
 import subprocess
 import sys
@@ -88,16 +89,191 @@ def clean_env() -> dict[str, str]:
 
 
 def parse_summary(returncode: int, stdout: str, stderr: str) -> dict:
-    ok = returncode == 0 and "No error has been found." in stdout
+    if returncode == 0 and "No error has been found." in stdout:
+        verdict = "ok"
+    elif returncode == 12 or re.search(r"Invariant .+ is violated", stdout):
+        verdict = "invariant"
+    else:
+        verdict = "error"
+    distinct_match = re.search(r"(\d+) distinct states found", stdout)
+    distinct = int(distinct_match.group(1)) if distinct_match else -1
     prints = [ln.strip() for ln in stdout.splitlines() if ln.strip().startswith("7  99")]
     arg_match = re.search(r"to argument (\d+), which is not in the domain", stdout)
     first_arg = int(arg_match.group(1)) if arg_match else -1
     return {
         "exit": returncode,
-        "ok": ok,
+        "ok": verdict == "ok",
+        "verdict": verdict,
+        "distinct": distinct,
         "prints": prints,
         "first_arg": first_arg,
     }
+
+
+def gen_int_expr(rng: random.Random, depth: int = 0) -> str:
+    if depth >= 2:
+        return rng.choice(["(-7)", "(-5)", "(-1)", "0", "1", "2", "3", "4", "7", "f[1]", "f[2]", "f[3]"])
+    kind = rng.choice(["lit", "div_mod", "ite", "let_rec", "choose", "add_sub"])
+    if kind == "lit":
+        return rng.choice(["(-9)", "(-7)", "(-3)", "0", "1", "2", "5", "f[1]", "f[2]"])
+    if kind == "div_mod":
+        a = rng.choice(["(-9)", "(-7)", "(-4)", "(-1)", "0", "5", "7", "9"])
+        b = rng.choice(["1", "2", "3"])
+        op = rng.choice(["\\div", "%"])
+        return f"(({a}) {op} {b})"
+    if kind == "add_sub":
+        op = rng.choice(["+", "-", "*"])
+        return f"({gen_int_expr(rng, depth + 1)} {op} {gen_int_expr(rng, depth + 1)})"
+    if kind == "ite":
+        cond = gen_bool_expr(rng, depth + 1)
+        safe = gen_int_expr(rng, depth + 1)
+        if rng.random() < 0.5:
+            bad = rng.choice(["(1 \\div 0)", "f[99]"])
+            return f"(IF {cond} THEN {safe} ELSE {bad})"
+        return f"(IF {cond} THEN {safe} ELSE {gen_int_expr(rng, depth + 1)})"
+    if kind == "let_rec":
+        n = rng.choice([2, 3, 4])
+        idx = rng.choice([1, 2, n])
+        val = rng.choice([10, 20, 50])
+        base = rng.choice(["0", "1"])
+        return (
+            f"(LET rf[i \\in 0..{n}] == IF i = 0 THEN {base} ELSE rf[i - 1] + i "
+            f"IN [rf EXCEPT ![{idx}] = {val}][{rng.choice([0, idx, n])}])"
+        )
+    bound = rng.choice(["1..3", "1..4", "(-2)..2"])
+    thresh = rng.choice(["0", "1", "2"])
+    return f"(CHOOSE x \\in {bound} : x >= {thresh})"
+
+
+def gen_bool_expr(rng: random.Random, depth: int = 0) -> str:
+    if depth >= 2:
+        lhs = gen_int_expr(rng, 2)
+        rhs = gen_int_expr(rng, 2)
+        op = rng.choice(["=", "#", "<", "<=", ">", ">="])
+        return f"({lhs} {op} {rhs})"
+    kind = rng.choice(["cmp", "sc_and", "sc_or", "sc_imp", "quant", "set_pred"])
+    if kind == "cmp":
+        return f"({gen_int_expr(rng, depth + 1)} {rng.choice(['=', '#', '<', '<='])} {gen_int_expr(rng, depth + 1)})"
+    if kind == "sc_and":
+        tail = rng.choice(["f[99] = 0", "(1 \\div 0) = 0", gen_bool_expr(rng, depth + 1)])
+        return f"(~(FALSE /\\ ({tail})))"
+    if kind == "sc_or":
+        tail = rng.choice(["f[99] = 0", "(1 \\div 0) = 0", gen_bool_expr(rng, depth + 1)])
+        return f"(TRUE \\/ ({tail}))"
+    if kind == "sc_imp":
+        tail = rng.choice(["f[99] = 0", "(1 \\div 0) = 0", gen_bool_expr(rng, depth + 1)])
+        return f"(FALSE => ({tail}))"
+    if kind == "quant":
+        q = rng.choice(["\\E", "\\A"])
+        d = rng.choice(["1..3", "(-2)..2", "{1, 2, 3}"])
+        op = rng.choice(["=", ">", "<=", "% 2 ="])
+        rhs = rng.choice(["0", "1", "2"])
+        if op == "% 2 =":
+            return f"({q} z \\in {d} : z % 2 = {rng.choice(['0', '1'])})"
+        return f"({q} z \\in {d} : z {op} {rhs})"
+    k = rng.choice([1, 2])
+    m = rng.choice([2, 3])
+    return f"({{y * {m} : y \\in {{z \\in 1..4 : z % 2 = {k % 2}}}}} # {{}})"
+
+
+def build_random_spec(seed: int, case_id: int) -> tuple[str, str]:
+    rng = random.Random(seed)
+    template = case_id % 6
+    defs = []
+    if template == 0:
+        a = rng.choice(["(-9)", "(-7)", "(-5)", "(-3)", "(-1)", "3", "7"])
+        b = rng.choice(["1", "2", "3"])
+        c = rng.choice(["(-8)", "(-4)", "(-2)", "2", "5"])
+        d = rng.choice(["1", "2", "3"])
+        defs.append(
+            f"Inv == (({a}) \\div {b} = (({a}) - (({a}) % {b})) \\div {b}) "
+            f"/\\ (({c}) % {d} \\in 0..({d} - 1))"
+        )
+    elif template == 1:
+        branch = rng.choice(["TRUE", "FALSE"])
+        bad = rng.choice(["(1 \\div 0)", "f[99]", "f[0]"])
+        safe = gen_int_expr(rng, 1)
+        if branch == "TRUE":
+            expr = f"IF TRUE THEN ({safe}) ELSE {bad}"
+        else:
+            expr = f"IF FALSE THEN {bad} ELSE ({safe})"
+        defs.append(f"Inv == ({expr}) = ({expr})")
+    elif template == 2:
+        fail_a = rng.choice(["f[99]", "f[0]", "(1 \\div 0)"])
+        fail_b = rng.choice(["f[50]", "f[88]", "(2 \\div 0)"])
+        order = rng.sample(["x", "y", "z"], k=3)
+        use_all = rng.random() < 0.4
+        if use_all:
+            body = f"<<{order[0]}, {order[1]}, {order[2]}>> = <<>>"
+            defs.append(f"P(x, y, z) == {body}")
+            defs.append(f"Inv == P({fail_a}, {fail_b}, f[70])")
+        else:
+            keep = rng.choice(["x", "y", "z"])
+            args = [fail_a, fail_b, "f[1]"]
+            rng.shuffle(args)
+            if keep == "x":
+                args[0] = "f[1]"
+            elif keep == "y":
+                args[1] = "f[2]"
+            else:
+                args[2] = "f[3]"
+            defs.append(f"P(x, y, z) == IF {keep} > 0 THEN {keep} ELSE 0")
+            defs.append(f"Inv == P({args[0]}, {args[1]}, {args[2]}) >= 0")
+    elif template == 3:
+        n = rng.choice([2, 3, 4, 5])
+        idx = rng.randint(0, n)
+        probe = rng.randint(0, n)
+        new_val = rng.choice([10, 42, 99])
+        op = rng.choice(["+", "*"])
+        base = "0" if op == "+" else "1"
+        defs.append(
+            f"Inv == LET r[i \\in 0..{n}] == IF i = 0 THEN {base} ELSE r[i - 1] {op} i "
+            f"IN LET r2 == [r EXCEPT ![{idx}] = {new_val}] "
+            f"IN r2[{probe}] = (IF {probe} = {idx} THEN {new_val} ELSE r[{probe}])"
+        )
+    elif template == 4:
+        b1 = gen_bool_expr(rng, 0)
+        b2 = gen_bool_expr(rng, 1)
+        defs.append(f"Inv == (({b1}) /\\ ({b2})) \\/ (~({b1})) \\/ ({b2})")
+    else:
+        lo = rng.choice(["-3", "-1", "0", "1"])
+        hi = rng.choice(["2", "3", "4"])
+        div = rng.choice(["2", "3"])
+        rem = rng.randint(0, int(div) - 1)
+        defs.append(
+            f"S == {{x \\in ({lo})..({hi}) : x % {div} = {rem}}}\n"
+            f"Inv == (S = {{}} \\/ (CHOOSE y \\in S : TRUE) \\in S) "
+            f"/\\ (\\A z \\in {{w * 2 : w \\in S}} : z % 2 = 0) "
+            f"/\\ (\\E q \\in ({lo})..({hi}) : q >= 0)"
+        )
+    cfg = "INIT Init\nNEXT Next\nINVARIANT Inv\n"
+    return HEADER + "\n".join(defs) + "\n====\n", cfg
+
+
+def run_random_pair(seed: int, case_id: int) -> tuple[bool, str, str]:
+    tla_src, cfg_src = build_random_spec(seed, case_id)
+    with tempfile.TemporaryDirectory(prefix="spock-tlc-fuzz-") as d:
+        p = pathlib.Path(d)
+        (p / "DiffSpec.tla").write_text(tla_src)
+        (p / "DiffSpec.cfg").write_text(cfg_src)
+        rs = subprocess.run(
+            [TLC_RS, "-workers", "1", "-fp", "0", "-seed", "1", "-config", "DiffSpec.cfg", "DiffSpec.tla"],
+            cwd=d, env=clean_env(), capture_output=True, text=True,
+        )
+        jv = subprocess.run(
+            ["java", "-cp", JAR_174, "tlc2.TLC", "-workers", "1", "-fp", "0", "-seed", "1", "-cleanup",
+             "-config", "DiffSpec.cfg", "DiffSpec.tla"],
+            cwd=d, capture_output=True, text=True,
+        )
+    s_rs = parse_summary(rs.returncode, rs.stdout, rs.stderr)
+    s_jv = parse_summary(jv.returncode, jv.stdout, jv.stderr)
+    if s_rs["verdict"] != s_jv["verdict"]:
+        return False, f"verdict_seed={seed}_cid={case_id}_rs={s_rs['verdict']}_jv={s_jv['verdict']}", tla_src
+    if s_rs["distinct"] != s_jv["distinct"] and s_rs["verdict"] != "error":
+        return False, f"distinct_seed={seed}_cid={case_id}_rs={s_rs['distinct']}_jv={s_jv['distinct']}", tla_src
+    if s_rs["first_arg"] != s_jv["first_arg"]:
+        return False, f"arg_seed={seed}_cid={case_id}_rs={s_rs['first_arg']}_jv={s_jv['first_arg']}", tla_src
+    return True, "", tla_src
 
 
 def run_pair(case_id: int) -> tuple[bool, str]:
@@ -144,10 +320,13 @@ def run_pair(case_id: int) -> tuple[bool, str]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--include-strict-probe", action="store_true")
+    parser.add_argument("--random-ast", action="store_true")
     args = parser.parse_args()
-    max_case = 9 if args.include_strict_probe else 6
+    max_case = 9 if (args.include_strict_probe or args.random_ast) else 6
 
     state = {"last_case": -1, "checked": 0, "diverged": False, "mismatch_case": -1}
+    reset_count = 0
+    current_seed = 0
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
@@ -155,6 +334,9 @@ def main() -> None:
         msg = json.loads(raw)
         op = msg.get("op")
         if op == "reset":
+            reset_count += 1
+            raw_seed = msg.get("seed")
+            current_seed = int(raw_seed) if raw_seed is not None else reset_count * 1009
             state = {"last_case": -1, "checked": 0, "diverged": False, "mismatch_case": -1}
             sys.stdout.write(json.dumps({"state": state}) + "\n")
             sys.stdout.flush()
@@ -167,7 +349,14 @@ def main() -> None:
                     sys.stdout.write(json.dumps({"outcome": "unsupported", "state": state}) + "\n")
                     sys.stdout.flush()
                     continue
-                ok, reason = run_pair(cid)
+                if args.random_ast:
+                    step_seed = current_seed * 10007 + state["checked"] * 97 + cid
+                    ok, reason, tla_src = run_random_pair(step_seed, cid)
+                    if not ok:
+                        sys.stderr.write(f"[fuzz-mismatch] {reason}\n{tla_src}\n")
+                        sys.stderr.flush()
+                else:
+                    ok, reason = run_pair(cid)
                 state["last_case"] = cid
                 state["checked"] = state["checked"] + 1
                 if not ok:

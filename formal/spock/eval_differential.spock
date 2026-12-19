@@ -65,3 +65,12 @@ test adversarial_strict_parity {
     shrink = true;
     expect = ok;
 }
+
+test randomized_ast_fuzzing {
+    ..adversarial_core_parity;
+    args = ["--random-ast"];
+    seeds = 20;
+    steps = 5;
+    shrink = true;
+    expect = ok;
+}
