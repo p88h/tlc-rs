@@ -34,7 +34,7 @@ Adding any third-party crate requires explicit owner approval, a pinned version,
 
 ## 2. Isolated `unsafe` Surface and Runtime Security Controls (`v0.2.0`)
 
-`tlc-rs` confines `unsafe` Rust to `5` narrow low-level modules and contains `0` `unsafe` blocks in `tla-syntax`, `tla-pcal`, `tla-sema`, `tla-eval`, `tla-check`, or `tla-seal`:
+`tlc-rs` confines `unsafe` Rust to `6` narrow low-level modules and contains `0` `unsafe` blocks in `tla-syntax`, `tla-pcal`, `tla-sema`, `tla-eval`, `tla-check`, or `tla-seal`:
 
 | Module | Isolated `unsafe` Scope | Purpose |
 |---|---|---|
@@ -43,6 +43,7 @@ Adding any third-party crate requires explicit owner approval, a pinned version,
 | `tla-msg/src/clock.rs` | POSIX `localtime_r` FFI call | Formats local wall-clock timestamps without external time crates |
 | `tla-cli/src/diskspace.rs` | POSIX `statvfs` FFI call | Reads free filesystem bytes for `--tlcrs-max-disk` percentage caps |
 | `tla-cli/src/priority.rs` | POSIX `getpriority` / `setpriority` FFI calls | Applies and verifies `--tlcrs-priority` (`low` / `background`) |
+| `tla-cli/src/perfcores.rs` | macOS `sysctlbyname` FFI call (`hw.nperflevels`, `hw.perflevelN.name`, `hw.perflevelN.logicalcpu`) | Reads the performance levels for the search thread cap |
 
 Runtime, MCP, and distribution controls enforced in `v0.2.0`:
 

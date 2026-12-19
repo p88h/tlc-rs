@@ -14,6 +14,7 @@ pub mod llm;
 pub mod mcp;
 mod options;
 pub mod pcal_cmd;
+pub mod perfcores;
 mod priority;
 mod refusal;
 mod request;

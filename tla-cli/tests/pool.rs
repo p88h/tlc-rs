@@ -97,13 +97,12 @@ fn verdict_of(output: &Output) -> (i32, Vec<String>) {
 #[test]
 fn the_pool_runs_the_requested_number_of_workers() {
     let folder = Folder::new("workers");
-    // O pool e limitado pelo numero de nucleos da maquina e por MAX_USEFUL_THREADS (4): no runner
-    // do CI, com menos nucleos, `-workers 4` roda menos. A linha carrega o numero que rodou.
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    for workers in [2, 4] {
+    let cap = tla_cli::perfcores::thread_cap();
+    for workers in [2, 4, 12, 16] {
         let output = folder.run("Diamond", workers, true);
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        let expected = workers.min(4).min(cores);
+        let expected = workers.min(cap).min(cores);
         assert!(
             stderr.contains(&format!("tlc-rs lock stats: workers={expected} ")),
             "no pool line for -workers {workers} (expected {expected}); the error output was:\n{stderr}"
@@ -131,7 +130,7 @@ fn the_pool_runs_the_requested_number_of_workers() {
             .expect("run with TLARS_WORKERS=auto and -coverage 1");
         assert_eq!(env_out.status.code(), Some(0));
         let env_err = String::from_utf8_lossy(&env_out.stderr);
-        let expected_auto = cores.min(8);
+        let expected_auto = cores.min(cap);
         assert!(
             env_err.contains(&format!("tlc-rs lock stats: workers={expected_auto} ")),
             "expected multi-core pool with TLARS_WORKERS=auto + -coverage 1:\n{env_err}"
@@ -264,16 +263,21 @@ Prop == <>(a = 3)
     fs::write(folder.dir.join("LiveFail.cfg"), bad_cfg).expect("write LiveFail.cfg");
 
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let cap = tla_cli::perfcores::thread_cap();
     let single_ok = verdict_of(&folder.run("LiveOk", 1, false));
     assert_eq!(single_ok.0, 0);
-    for workers in [2, 4] {
+    for workers in [2, 4, 12, 16] {
         let out = folder.run("LiveOk", workers, true);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        let expected = workers.min(8).min(cores);
+        let expected = workers.min(cap).min(cores);
         if expected > 1 {
             assert!(
                 stderr.contains(&format!("tlc-rs lock stats: workers={expected} ")),
                 "expected parallel pool on LiveOk with -workers {workers}, got:\n{stderr}"
+            );
+            assert!(
+                stderr.contains(&format!("tlc-rs lock stats: liveness_threads={expected}\n")),
+                "expected {expected} liveness threads on LiveOk with -workers {workers}, got:\n{stderr}"
             );
         }
         assert_eq!(verdict_of(&out), single_ok, "LiveOk -workers {workers}");
@@ -281,7 +285,7 @@ Prop == <>(a = 3)
 
     let single_fail = folder.run("LiveFail", 1, false);
     assert_eq!(single_fail.status.code(), Some(13));
-    for workers in [2, 4] {
+    for workers in [2, 4, 12, 16] {
         let out = folder.run("LiveFail", workers, false);
         assert_eq!(out.status.code(), Some(13), "LiveFail -workers {workers}");
         assert!(

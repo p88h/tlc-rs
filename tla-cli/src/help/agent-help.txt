@@ -286,7 +286,7 @@ Not a number is a usage error: "Error: An integer for seed required. But encount
 
 @topic -workers
 -workers <N|auto>
-Executed with a difference. N must be at least 1, or auto (the number of available cores). The number is shown on the second output line ("with N workers"), but the search runs with a single worker: the result is one of the results TLC itself can give.
+Executed with a difference. N must be at least 1, or auto (the number of available cores). The second output line shows N ("with N workers"), as in TLC. The search runs min(N, thread cap) threads. On macOS, the thread cap is the number of CPUs that are not efficiency CPUs. On Apple silicon without core level data, the cap is 8. On other systems, including Intel Macs without core level data, the cap is the number of CPUs the process can use. The cap is never more than that number. With more than 1 thread, the search order changes between runs: the result is one of the results TLC itself can give.
 N below 1 is a usage error: "Error: at least one worker required."
 
 @topic -maxSetSize
