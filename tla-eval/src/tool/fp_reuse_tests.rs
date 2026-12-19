@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use tla_value::Value;
+use tla_value::{Fp64, Value};
 
 use super::fp_reuse::{push, top};
 use crate::modules::{set_current_state, set_random_worker};
@@ -21,6 +21,11 @@ fn copy_of(state: &StateMut) -> StateMut {
 fn hooked(state: &Arc<StateMut>, fp: u64) {
     set_random_worker(true);
     set_current_state(Some((Arc::as_ptr(state) as usize, fp, 0)));
+}
+
+fn push_counted(state: &Arc<StateMut>) -> Option<super::fp_reuse::Pushed> {
+    hooked(state, 0x1234);
+    push(&State::Mut(Arc::clone(state)))
 }
 
 fn unhook() {
@@ -83,5 +88,31 @@ fn a_nested_frame_restores_the_outer_frame() {
         assert_eq!(top().and_then(|f| f.identical_fp(&inner)), Some(2));
     }
     assert_eq!(top().and_then(|f| f.identical_fp(&outer)), Some(1));
+    unhook();
+}
+
+fn wide(count: usize) -> Arc<StateMut> {
+    Arc::new(StateMut::from_values(
+        (0..count)
+            .map(|i| Value::tuple(vec![Value::Int(i as i32), Value::Int(1)]))
+            .collect(),
+    ))
+}
+
+#[test]
+fn the_use_counters_track_every_slot_of_a_state_wider_than_64_slots() {
+    let fp64 = Fp64::from_index(0).expect("a polynomial");
+    let parent = wide(70);
+    let _frame = push_counted(&parent);
+    let frame = top().expect("a frame");
+    let successor = copy_of(&parent);
+    successor
+        .with_values(|slots| frame.measured_fold(&fp64, slots))
+        .expect("a fold");
+    assert_eq!(frame.single_uses(), 70);
+    successor
+        .with_values(|slots| frame.measured_fold(&fp64, slots))
+        .expect("a fold");
+    assert_eq!(frame.single_uses(), 0);
     unhook();
 }

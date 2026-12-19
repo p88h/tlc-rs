@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -8,16 +8,45 @@ use tla_value::{Fp64, Value};
 use crate::state::{State, StateMut};
 use crate::tool::fp_stats;
 
+#[derive(Default)]
+struct SlotUses {
+    counted: Vec<u64>,
+    reused: Vec<u64>,
+}
+
+impl SlotUses {
+    fn note(&mut self, index: usize) -> bool {
+        let (word, bit) = (index / 64, 1u64 << (index % 64));
+        if self.counted.len() <= word {
+            self.counted.resize(word + 1, 0);
+            self.reused.resize(word + 1, 0);
+        }
+        let first = self.counted[word] & bit == 0;
+        if first {
+            self.counted[word] |= bit;
+        } else {
+            self.reused[word] |= bit;
+        }
+        first
+    }
+
+    fn single(&self) -> u32 {
+        let words = self.counted.iter().zip(&self.reused);
+        words
+            .map(|(counted, reused)| (counted & !reused).count_ones())
+            .sum()
+    }
+}
+
 pub(crate) struct Frame {
     parent: Arc<StateMut>,
     parent_fp: Option<u64>,
-    counted: Cell<u64>,
-    reused: Cell<u64>,
+    uses: RefCell<SlotUses>,
 }
 
 impl Drop for Frame {
     fn drop(&mut self) {
-        fp_stats::single_uses((self.counted.get() & !self.reused.get()).count_ones());
+        fp_stats::single_uses(self.uses.get_mut().single());
     }
 }
 
@@ -49,8 +78,7 @@ pub(crate) fn push(state: &State) -> Option<Pushed> {
     let frame = Rc::new(Frame {
         parent: Arc::clone(parent),
         parent_fp,
-        counted: Cell::new(0),
-        reused: Cell::new(0),
+        uses: RefCell::default(),
     });
     Some(Pushed(TOP.with(|top| top.borrow_mut().replace(frame))))
 }
@@ -141,16 +169,17 @@ impl Frame {
                 let bytes = tla_value::fp_bytes::read().wrapping_sub(before);
                 let same = shared(parent, index, slot);
                 let compound = slot.as_ref().is_some_and(is_compound);
-                let bit = if index < 64 { 1u64 << index } else { 0 };
-                let first_use = same && compound && self.counted.get() & bit == 0;
-                if first_use {
-                    self.counted.set(self.counted.get() | bit);
-                } else if same && compound {
-                    self.reused.set(self.reused.get() | bit);
-                }
+                let first_use = same && compound && self.uses.borrow_mut().note(index);
                 fp_stats::slot(same, compound, first_use, bytes);
             }
             Ok(fp)
         })
+    }
+}
+
+#[cfg(test)]
+impl Frame {
+    pub(crate) fn single_uses(&self) -> u32 {
+        self.uses.borrow().single()
     }
 }
