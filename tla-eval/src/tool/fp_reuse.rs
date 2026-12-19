@@ -55,7 +55,9 @@ pub(crate) struct Frame {
 
 impl Drop for Frame {
     fn drop(&mut self) {
-        fp_stats::single_uses(self.uses.get_mut().single());
+        if fp_stats::enabled() {
+            fp_stats::single_uses(self.uses.get_mut().single());
+        }
     }
 }
 
@@ -69,7 +71,9 @@ impl Drop for Pushed {
     fn drop(&mut self) {
         let previous = self.0.take();
         TOP.with(|top| *top.borrow_mut() = previous);
-        fp_stats::flush();
+        if fp_stats::enabled() {
+            fp_stats::flush();
+        }
     }
 }
 

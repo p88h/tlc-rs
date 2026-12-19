@@ -12,5 +12,6 @@ tla-intern = { path = "../tla-intern" }
 tla-msg = { path = "../tla-msg" }
 
 # The fingerprint reuse counters (`TLARS_FP_STATS`). When off, `fp_bytes` compiles to nothing.
+# When on, each `Fp64` slice writes a thread-local counter. Do not time an fp-stats build.
 [features]
 fp-stats = []

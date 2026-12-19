@@ -26,6 +26,7 @@ tla-value = { path = "../tla-value" }
 
 # `cargo build --release -p tla-cli --features ir-stats` liga os contadores do IR.
 # `--features fp-stats` builds the fingerprint reuse counters (`TLARS_FP_STATS=1`).
+# An fp-stats build is for counting only. Do not use it for timing, also with the variable unset.
 [features]
 ir-stats = ["tla-check/ir-stats"]
 fp-stats = ["tla-check/fp-stats"]

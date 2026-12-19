@@ -55,6 +55,7 @@ Debug builds compare every reused fingerprint with the plain fold (`debug_assert
 
 1. Build: `cargo build --release -p tla-cli --features fp-stats`.
 2. Run: `TLARS_FP_STATS=1 tlc-rs ...`. The report goes to stderr at exit.
+3. Use an fp-stats build for counting only. Do not time it, also with `TLARS_FP_STATS` unset: each `Fp64` slice writes a thread-local byte counter.
 
 Samples, `-workers 1`, 20 s or complete:
 
