@@ -241,6 +241,7 @@ cargo run --release -q -p xtask -- robust-check --jar .refs/tla2tools.jar --bina
 
 - **Train protégé `main` & `next`** : Les Pull Requests courantes de fonctionnalités et de correctifs ciblent `next` (ou `rc/vX.Y.Z` en stabilisation), requièrent l'approbation [`CODEOWNERS`](.github/CODEOWNERS) (`@samuraisatoshi`), passent toutes les portes CI et de parité Java TLC, et sont promues vers `main` protégé (ne faites pas de `force-push`).
 - **Divulgation responsable des vulnérabilités** : Signalez en privé tout défaut de sûreté mémoire ou de justesse de vérification conformément à [`SECURITY.md`](SECURITY.md).
+- **Contributeurs** : Consultez [`CONTRIBUTORS.md`](CONTRIBUTORS.md) pour la liste du mainteneur et des contributeurs de la communauté, dont **Staszek Paśko ([`@p88h`](https://github.com/p88h))**.
 
 `tlc-rs` utilise la **licence MIT** — voir [`LICENSE`](LICENSE) et [`NOTICE`](NOTICE) :
 

@@ -1,0 +1,165 @@
+const SLOTS: Nat;
+const BUG_SKIP_ON_SPURIOUS_CAS: Bool;
+const BUG_BAD_OVERFLOW_MASK: Bool;
+
+type Slot = 0..SLOTS;
+type Key = 1..=2;
+
+struct State {
+    slot_stamp: Map<Slot, Int>,
+    slot_key: Map<Slot, Int>,
+    overflow_full: Bool,
+    overflow_dirty: Bool,
+    t0_key: Int,
+    t0_pos: Int,
+    t0_done: Bool,
+    t0_inserted: Bool,
+    t0_skipped_slot: Bool,
+    t1_key: Int,
+    t1_pos: Int,
+    t1_done: Bool,
+    t1_inserted: Bool,
+    t1_skipped_slot: Bool,
+    reported_overflow: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            slot_stamp: { s -> 0 for s: Slot },
+            slot_key: { s -> 0 for s: Slot },
+            overflow_full: false,
+            overflow_dirty: false,
+            t0_key: 1,
+            t0_pos: 0,
+            t0_done: false,
+            t0_inserted: false,
+            t0_skipped_slot: false,
+            t1_key: 1,
+            t1_pos: 0,
+            t1_done: false,
+            t1_inserted: false,
+            t1_skipped_slot: false,
+            reported_overflow: false,
+        }
+    }
+
+    action t0_try_slot(self, spurious_fail: Bool) -> State {
+        require !self.t0_done && self.t0_pos < SLOTS;
+        let p = self.t0_pos;
+        let st = self.slot_stamp[p];
+        if st == 0 {
+            if spurious_fail {
+                let next_pos = if BUG_SKIP_ON_SPURIOUS_CAS { p + 1 } else { p };
+                let skipped = self.t0_skipped_slot || BUG_SKIP_ON_SPURIOUS_CAS;
+                Self { ..self, t0_pos: next_pos, t0_skipped_slot: skipped }
+            } else {
+                Self {
+                    ..self,
+                    slot_stamp: self.slot_stamp.update(p, 2),
+                    slot_key: self.slot_key.update(p, self.t0_key),
+                    overflow_dirty: true,
+                    t0_done: true,
+                    t0_inserted: true,
+                }
+            }
+        } else if self.slot_key[p] == self.t0_key {
+            Self { ..self, t0_done: true, t0_inserted: false }
+        } else {
+            Self { ..self, t0_pos: p + 1 }
+        }
+    }
+
+    action t1_try_slot(self, spurious_fail: Bool) -> State {
+        require !self.t1_done && self.t1_pos < SLOTS;
+        let p = self.t1_pos;
+        let st = self.slot_stamp[p];
+        if st == 0 {
+            if spurious_fail {
+                let next_pos = if BUG_SKIP_ON_SPURIOUS_CAS { p + 1 } else { p };
+                let skipped = self.t1_skipped_slot || BUG_SKIP_ON_SPURIOUS_CAS;
+                Self { ..self, t1_pos: next_pos, t1_skipped_slot: skipped }
+            } else {
+                Self {
+                    ..self,
+                    slot_stamp: self.slot_stamp.update(p, 2),
+                    slot_key: self.slot_key.update(p, self.t1_key),
+                    overflow_dirty: true,
+                    t1_done: true,
+                    t1_inserted: true,
+                }
+            }
+        } else if self.slot_key[p] == self.t1_key {
+            Self { ..self, t1_done: true, t1_inserted: false }
+        } else {
+            Self { ..self, t1_pos: p + 1 }
+        }
+    }
+
+    action check_overflow(self) -> State {
+        require self.t0_done && self.t1_done && !self.reported_overflow;
+        let bad = if BUG_BAD_OVERFLOW_MASK {
+            self.overflow_full || self.overflow_dirty
+        } else {
+            self.overflow_full
+        };
+        Self { ..self, reported_overflow: bad }
+    }
+
+    action next(self) -> State {
+        any {
+            any sp: Bool { self.t0_try_slot(sp) },
+            any sp: Bool { self.t1_try_slot(sp) },
+            self.check_overflow(),
+        }
+    }
+
+    fn slot_state_inductive(self) -> Bool {
+        self.t0_pos == 0
+            && self.t1_pos == 0
+            && (self.t0_key == 1 && self.t1_key == 1)
+            && (!self.t0_inserted || (self.t0_done && self.slot_stamp[0] == 2 && self.slot_key[0] == 1))
+            && (!self.t1_inserted || (self.t1_done && self.slot_stamp[0] == 2 && self.slot_key[0] == 1))
+            && (!self.t0_done || (self.slot_stamp[0] == 2 && self.slot_key[0] == 1))
+            && (!self.t1_done || (self.slot_stamp[0] == 2 && self.slot_key[0] == 1))
+            && (self.slot_stamp[0] != 2 || (self.t0_inserted != self.t1_inserted))
+            && (self.slot_stamp[0] == 0 || self.slot_stamp[0] == 2)
+    }
+
+    fn no_spurious_skip(self) -> Bool {
+        !self.t0_skipped_slot && !self.t1_skipped_slot
+    }
+
+    fn dirty_is_not_overflow(self) -> Bool {
+        self.overflow_full || !self.reported_overflow
+    }
+
+    fn exact_once_insert(self) -> Bool {
+        !(self.t0_done && self.t1_done) || (
+            (self.t0_inserted && !self.t1_inserted)
+            || (!self.t0_inserted && self.t1_inserted)
+        )
+    }
+}
+
+model bug_spurious_cas_and_dirty_bit {
+    const SLOTS = 2;
+    const BUG_SKIP_ON_SPURIOUS_CAS = true;
+    const BUG_BAD_OVERFLOW_MASK = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_spurious_skip, State::dirty_is_not_overflow, State::exact_once_insert];
+    deadlock = false;
+    expect = invariant(State::no_spurious_skip);
+}
+
+model fixed_metal_visited_cas {
+    const SLOTS = 2;
+    const BUG_SKIP_ON_SPURIOUS_CAS = false;
+    const BUG_BAD_OVERFLOW_MASK = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::slot_state_inductive, State::no_spurious_skip, State::dirty_is_not_overflow, State::exact_once_insert];
+    deadlock = false;
+    expect = ok;
+}

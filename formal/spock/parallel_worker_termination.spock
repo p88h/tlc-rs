@@ -1,0 +1,100 @@
+const WORKERS: Nat;
+const STATES: Nat;
+
+struct State {
+    queue_len: Int,
+    active: Int,
+    visited: Int,
+    expanded: Int,
+    stop: Bool,
+    done: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            queue_len: 1,
+            active: 0,
+            visited: 1,
+            expanded: 0,
+            stop: false,
+            done: false,
+        }
+    }
+
+    action worker_pop(self) -> State {
+        require !self.done && !self.stop;
+        require self.queue_len > 0 && self.active < WORKERS;
+        Self {
+            ..self,
+            queue_len: self.queue_len - 1,
+            active: self.active + 1,
+        }
+    }
+
+    action worker_finish_expand(self, new_states: Int) -> State {
+        require !self.done && self.active > 0;
+        require self.visited + new_states <= STATES;
+        Self {
+            ..self,
+            active: self.active - 1,
+            visited: self.visited + new_states,
+            queue_len: self.queue_len + new_states,
+            expanded: self.expanded + 1,
+        }
+    }
+
+    action trigger_stop(self) -> State {
+        require !self.done && !self.stop;
+        Self {
+            ..self,
+            stop: true,
+        }
+    }
+
+    action finish_pool(self) -> State {
+        require !self.done;
+        require self.active == 0 && (self.queue_len == 0 || self.stop);
+        Self {
+            ..self,
+            done: true,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.worker_pop(),
+            any new_states in 0..=2 { self.worker_finish_expand(new_states) },
+            self.trigger_stop(),
+            self.finish_pool(),
+        }
+    }
+
+    fn bounds_valid(self) -> Bool {
+        0 <= self.active
+            && self.active <= WORKERS
+            && 0 <= self.queue_len
+            && self.visited >= 1
+            && self.visited <= STATES
+            && 0 <= self.expanded
+            && self.queue_len + self.active + self.expanded == self.visited
+    }
+
+    fn no_premature_termination(self) -> Bool {
+        !self.done || (self.active == 0 && (self.queue_len == 0 || self.stop))
+    }
+
+    fn no_lost_state(self) -> Bool {
+        !self.done || self.stop || self.expanded == self.visited
+    }
+}
+
+model parallel_bfs_pool {
+    const WORKERS = 3;
+    const STATES = 5;
+    init = State::init;
+    next = State::next;
+    invariants = [State::bounds_valid, State::no_premature_termination, State::no_lost_state];
+    deadlock = false;
+    expect = ok;
+}

@@ -1,0 +1,50 @@
+type Sym = | a | b;
+
+struct State {
+    x: Sym,
+    y: Int,
+}
+
+impl State {
+    action init() -> State {
+        any s: Sym {
+            State { x: s, y: 0 }
+        }
+    }
+
+    action step_to_one(self) -> State {
+        require self.y == 0;
+        State { x: self.x, y: 1 }
+    }
+
+    action step_stay(self) -> State {
+        require self.y == 1;
+        State { x: self.x, y: 0 }
+    }
+
+    action step_swap(self) -> State {
+        require self.y == 1;
+        let nx = if self.x == a { b } else { a };
+        State { x: nx, y: 0 }
+    }
+
+    action next(self) -> State {
+        any {
+            self.step_to_one(),
+            self.step_stay(),
+            self.step_swap(),
+        }
+    }
+
+    fn y_binary(self) -> Bool {
+        self.y == 0 || self.y == 1
+    }
+}
+
+model symmetry_mc_trace {
+    init = State::init;
+    next = State::next;
+    invariants = [State::y_binary];
+    deadlock = false;
+    expect = ok;
+}
