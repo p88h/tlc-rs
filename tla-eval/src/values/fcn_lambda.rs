@@ -12,7 +12,7 @@ use tla_value::spin::Spin;
 use tla_sema::graph::Nid;
 use tla_value::error::{catch_throwable, fail, VResult};
 use tla_value::kind;
-use tla_value::{ExtValue, Fp64, MVPerm, Value, ValueExcept};
+use tla_value::{ExtKind, ExtValue, Fp64, MVPerm, Value, ValueExcept};
 
 use crate::context::Context;
 use crate::obj::Obj;
@@ -84,7 +84,7 @@ impl FcnLambdaValue {
     /// O `FcnLambdaValue` que o valor é, se é.
     pub fn of(value: &Value) -> Option<&FcnLambdaValue> {
         match value {
-            Value::Ext(ext) => ext.as_any().downcast_ref::<FcnLambdaValue>(),
+            Value::Ext(ext) => ext.cast::<FcnLambdaValue>(),
             _ => None,
         }
     }
@@ -123,6 +123,10 @@ impl FcnLambdaValue {
     pub(super) fn text(&self, me: &Value) -> VResult<String> {
         me.ppr()
     }
+}
+
+impl ExtKind for FcnLambdaValue {
+    const KIND: u8 = kind::FCNLAMBDAVALUE;
 }
 
 impl ExtValue for FcnLambdaValue {

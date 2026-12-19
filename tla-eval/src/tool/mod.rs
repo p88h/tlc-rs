@@ -33,6 +33,7 @@ mod next_appl;
 mod next_arms;
 mod next_tail;
 mod next_unchanged;
+mod node_info;
 pub(crate) mod pred_cache;
 mod quant_cache;
 mod range_plan;

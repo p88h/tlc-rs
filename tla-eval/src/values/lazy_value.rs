@@ -11,7 +11,7 @@ use crate::lock::lock;
 use tla_sema::graph::Nid;
 use tla_value::error::{fail, VResult};
 use tla_value::kind;
-use tla_value::{ExtValue, Fp64, MVPerm, Value, ValueExcept};
+use tla_value::{ExtKind, ExtValue, Fp64, MVPerm, Value, ValueExcept};
 
 use crate::context::Context;
 use crate::tool::Tool;
@@ -53,7 +53,7 @@ impl LazyValue {
     /// O `LazyValue` que o valor é, se é.
     pub fn of(value: &Value) -> Option<&LazyValue> {
         match value {
-            Value::Ext(ext) => ext.as_any().downcast_ref::<LazyValue>(),
+            Value::Ext(ext) => ext.cast::<LazyValue>(),
             _ => None,
         }
     }
@@ -92,6 +92,10 @@ impl LazyValue {
             None => fail(format!("Error(TLC): {what}")),
         }
     }
+}
+
+impl ExtKind for LazyValue {
+    const KIND: u8 = kind::LAZYVALUE;
 }
 
 impl ExtValue for LazyValue {

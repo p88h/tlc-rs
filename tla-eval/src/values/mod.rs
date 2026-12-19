@@ -1,5 +1,7 @@
 //! Os valores que o avaliador define e que atravessam o protocolo de `Value` pela porta `ExtValue`.
 
+#[cfg(test)]
+mod ext_kind_bench;
 pub mod fcn_lambda;
 mod fcn_lambda_apply;
 #[cfg(test)]

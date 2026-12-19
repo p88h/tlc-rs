@@ -4,6 +4,7 @@
 //! NOTICE.
 
 use std::any::Any;
+use std::ops::Deref;
 
 use crate::enumerate::Elements;
 use crate::error::{fail, VResult};
@@ -130,5 +131,67 @@ pub trait ExtValue: std::fmt::Debug + Send + Sync {
     /// `isEmpty()` quando o valor é um conjunto que o avaliador define.
     fn is_empty(&self, me: &Value) -> VResult<bool> {
         fail(format!("Shouldn't call isEmpty() on value {}", me.ppr()?))
+    }
+}
+
+pub trait ExtKind: ExtValue + Sized + 'static {
+    const KIND: u8;
+}
+
+pub struct ExtCell {
+    kind: u8,
+    obj: Box<dyn ExtValue>,
+}
+
+impl ExtCell {
+    pub fn new<T: ExtKind>(object: T) -> ExtCell {
+        debug_assert_eq!(object.kind(), T::KIND);
+        debug_assert_eq!(object.is_op_value(), crate::kind::is_op_kind(T::KIND));
+        ExtCell {
+            kind: T::KIND,
+            obj: Box::new(object),
+        }
+    }
+
+    #[inline]
+    pub fn kind(&self) -> u8 {
+        self.kind
+    }
+
+    #[inline]
+    pub fn cast<T: ExtKind>(&self) -> Option<&T> {
+        if self.kind == T::KIND {
+            self.obj.as_any().downcast_ref::<T>()
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub fn is_op_value(&self) -> bool {
+        crate::kind::is_op_kind(self.kind)
+    }
+}
+
+impl Deref for ExtCell {
+    type Target = dyn ExtValue;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &*self.obj
+    }
+}
+
+impl std::fmt::Debug for ExtCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.obj.fmt(f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_value_with_an_ext_cell_stays_sixteen_bytes() {
+        assert_eq!(std::mem::size_of::<crate::Value>(), 16);
     }
 }

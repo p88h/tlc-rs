@@ -8,7 +8,7 @@ use std::any::Any;
 use tla_sema::graph::Nid;
 use tla_value::error::{fail, VResult};
 use tla_value::kind;
-use tla_value::{ExtValue, Value, ValueError, ValueExcept};
+use tla_value::{ExtKind, ExtValue, Value, ValueError, ValueExcept};
 
 use crate::context::Context;
 use crate::obj::Obj;
@@ -45,10 +45,14 @@ impl OpLambdaValue {
     /// O `OpLambdaValue` que o valor é, se é.
     pub fn of(value: &Value) -> Option<&OpLambdaValue> {
         match value {
-            Value::Ext(ext) => ext.as_any().downcast_ref::<OpLambdaValue>(),
+            Value::Ext(ext) => ext.cast::<OpLambdaValue>(),
             _ => None,
         }
     }
+}
+
+impl ExtKind for OpLambdaValue {
+    const KIND: u8 = kind::OPLAMBDAVALUE;
 }
 
 impl ExtValue for OpLambdaValue {

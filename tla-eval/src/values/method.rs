@@ -10,7 +10,7 @@ use tla_value::error::{
     catch_throwable, fail_params, java_class_of_panic, java_message, ErrorClass, Thrown, VResult,
 };
 use tla_value::kind;
-use tla_value::{ExtValue, Value, ValueError, ValueExcept};
+use tla_value::{ExtKind, ExtValue, Value, ValueError, ValueExcept};
 
 /// Uma função nativa de módulo.
 pub type NativeFn = fn(&[Value]) -> VResult<Value>;
@@ -108,7 +108,7 @@ impl MethodValue {
     /// O `MethodValue` que o valor é, se é.
     pub fn of(value: &Value) -> Option<&MethodValue> {
         match value {
-            Value::Ext(ext) => ext.as_any().downcast_ref::<MethodValue>(),
+            Value::Ext(ext) => ext.cast::<MethodValue>(),
             _ => None,
         }
     }
@@ -281,6 +281,10 @@ impl MethodValue {
     pub fn min_level(&self) -> i32 {
         self.min_level
     }
+}
+
+impl ExtKind for MethodValue {
+    const KIND: u8 = kind::METHODVALUE;
 }
 
 impl ExtValue for MethodValue {

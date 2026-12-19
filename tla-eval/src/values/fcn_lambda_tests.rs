@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use tla_value::error::VResult;
-use tla_value::{ExtValue, Fp64, Value};
+use tla_value::{ExtCell, Fp64, Value};
 
 use crate::lock::lock;
 use crate::opcode::eval_control;
@@ -65,7 +65,7 @@ fn eval_def(tool: &Tool, state: &State, idx: usize) -> Value {
     value
 }
 
-fn weak(value: &Value) -> Weak<Box<dyn ExtValue>> {
+fn weak(value: &Value) -> Weak<ExtCell> {
     match value {
         Value::Ext(ext) => Arc::downgrade(ext),
         _ => panic!("extension value expected"),

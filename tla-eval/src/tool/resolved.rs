@@ -15,48 +15,10 @@ use tla_value::{MVPerm, Value};
 use crate::action::Action;
 use crate::obj::Obj;
 use crate::tool::ToolInner;
+use crate::values::MethodValue;
 
-pub(crate) const NODE_FLAG_IS_OP_DEF: u8 = 1 << 0;
-pub(crate) const NODE_FLAG_HAS_AT: u8 = 1 << 1;
-
-pub(crate) struct NodeInfo {
-    pub kind: i32,
-    pub op_body: Nid,
-    pub tail: Option<Obj>,
-    pub thm_body: Nid,
-    pub var_slot: Option<u32>,
-    pub appl_var: Option<Nid>,
-    pub appl_var_slot: Option<(Nid, u32)>,
-    pub primed_var_slot: Option<(Nid, u32)>,
-    pub appl_opcode: u8,
-    pub flags: u8,
-    pub let_pure_mask: u64,
-    pub let_strict_mask: u64,
-    pub let_plan: Option<crate::tool::direct_fcn::LetGuardPlan>,
-    pub direct_fcn: Option<crate::tool::direct_fcn::DirectFcn>,
-    pub bit_set: Option<crate::tool::bitset::BitSet64>,
-    pub strict_params: Option<(u8, [Nid; 8], u8)>,
-    pub literal: Option<Value>,
-    pub compiled: Option<crate::tool::compiled::CompiledOp>,
-    pub state_pred: Option<std::sync::Arc<crate::tool::state_ir::CompiledPred>>,
-}
-
-impl NodeInfo {
-    #[inline]
-    pub(crate) fn opcode(&self) -> i32 {
-        i32::from(self.appl_opcode)
-    }
-
-    #[inline]
-    pub(crate) fn is_op_def(&self) -> bool {
-        (self.flags & NODE_FLAG_IS_OP_DEF) != 0
-    }
-
-    #[inline]
-    pub(crate) fn has_at(&self) -> bool {
-        (self.flags & NODE_FLAG_HAS_AT) != 0
-    }
-}
+pub(crate) use super::node_info::NodeInfo;
+use super::node_info::{NODE_FLAG_HAS_AT, NODE_FLAG_IS_OP_DEF, NODE_FLAG_TAIL_METHOD};
 
 /// O que o `SpecData` guarda e a busca lê a cada estado, copiado uma vez. Sem isto a expansão de
 /// cada estado tomaria a trava do `spec` e clonaria as ações: com N threads, a trava serializaria
@@ -303,6 +265,11 @@ impl Resolved {
             }
             if has_at {
                 flags |= NODE_FLAG_HAS_AT;
+            }
+            if matches!(tool.sema.node(node).data, Data::OpDef(_) | Data::OpDecl(_))
+                && matches!(tail.as_ref(), Some(Obj::Value(value)) if MethodValue::of(value).is_some())
+            {
+                flags |= NODE_FLAG_TAIL_METHOD;
             }
             info.push(NodeInfo {
                 kind,
