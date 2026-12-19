@@ -1,0 +1,21 @@
+id	spec	cfg	args
+pass	Ok.tla	Ok.cfg	-workers 1 -fp 0 -seed 1 -noTE
+default-config	Ok.tla		-workers 1 -fp 0 -seed 1 -noTE
+no-config-available	NoCfg.tla		-workers 1 -fp 0 -seed 1 -noTE
+invariant-violation	Violation.tla	Violation.cfg	-workers 1 -fp 0 -seed 1 -noTE
+deadlock	Deadlock.tla	Deadlock.cfg	-workers 1 -fp 0 -seed 1 -noTE
+liveness-violation	LiveViolation.tla	LiveViolation.cfg	-workers 1 -fp 0 -seed 1 -noTE
+config-syntax-error	BadConfig.tla	BadConfig.cfg	-workers 1 -fp 0 -seed 1 -noTE
+assume-false	AssumeFalse.tla	AssumeFalse.cfg	-workers 1 -fp 0 -seed 1 -noTE
+evaluation-error	EvalError.tla	EvalError.cfg	-workers 1 -fp 0 -seed 1 -noTE
+postcondition-true	Counter.tla	PostTrue.cfg	-workers 1 -fp 0 -seed 1 -noTE
+postcondition-constant	Counter.tla	PostConstant.cfg	-workers 1 -fp 0 -seed 1 -noTE
+postcondition-false	Counter.tla	PostFalse.cfg	-workers 1 -fp 0 -seed 1 -noTE
+postcondition-evaluation-error	Counter.tla	PostError.cfg	-workers 1 -fp 0 -seed 1 -noTE
+postcondition-stats	Counter.tla	PostStats.cfg	-workers 1 -fp 0 -seed 1 -noTE
+postcondition-after-violation	Counter.tla	PostAfterViolation.cfg	-workers 1 -fp 0 -seed 1 -noTE
+no-generate-spec-te	Counter.tla	Small.cfg	-workers 1 -fp 0 -seed 1 -noGenerateSpecTE
+generate-then-no-generate-spec-te	Counter.tla	Small.cfg	-workers 1 -fp 0 -seed 1 -generateSpecTE -noGenerateSpecTE
+unknown-option	Ok.tla		-bogus
+workers-zero	Ok.tla	Ok.cfg	-workers 0 -fp 0 -seed 1 -noTE
+spec-missing	Nope.tla	Ok.cfg	-workers 1 -fp 0 -seed 1 -noTE

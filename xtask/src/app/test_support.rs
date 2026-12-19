@@ -8,7 +8,8 @@ use std::time::Duration;
 use crate::app::build_report::{Report, SpecReport};
 use crate::domain::errors::Result;
 use crate::domain::ports::{
-    ArtifactStore, CorpusSource, DiskProbe, FileHasher, Sandboxer, SpecRunner, TextReader,
+    ArtifactStore, CommandRunner, CorpusSource, DiskProbe, FileHasher, FixtureStager, Sandboxer,
+    SpecRunner, TextReader,
 };
 use crate::domain::run::{RawRun, RunRecord, RunSettings, RunStatus, Sandbox, Tool};
 use crate::domain::spec_case::{Corpus, Pairing, SpecCase, UnpairedCfg};
@@ -222,5 +223,48 @@ pub fn report_of(tool: Tool, specs: Vec<SpecReport>) -> Report {
         specs,
         unpaired: Vec::new(),
         not_run: Vec::new(),
+    }
+}
+
+pub struct FakeStager;
+
+impl FixtureStager for FakeStager {
+    fn stage(&self, _: &Path, work: &Path, id: &str, attempt: u32) -> Result<PathBuf> {
+        Ok(work.join(id).join(format!("attempt-{attempt}")))
+    }
+}
+
+pub struct EchoRunner {
+    calls: RefCell<u32>,
+    flaky: bool,
+    status: RunStatus,
+    prefix: &'static str,
+}
+
+impl CommandRunner for EchoRunner {
+    fn run(&self, args: &[String], dir: &Path) -> Result<RawRun> {
+        *self.calls.borrow_mut() += 1;
+        let n = if self.flaky { *self.calls.borrow() } else { 0 };
+        Ok(RawRun {
+            status: self.status.clone(),
+            stdout: format!(
+                "{}args {} em {} #{n}\n",
+                self.prefix,
+                args.join(" "),
+                dir.display()
+            )
+            .into_bytes(),
+            stderr: Vec::new(),
+            elapsed: Duration::from_millis(1),
+        })
+    }
+}
+
+pub fn echo_runner(prefix: &'static str, flaky: bool, status: RunStatus) -> EchoRunner {
+    EchoRunner {
+        calls: RefCell::new(0),
+        flaky,
+        status,
+        prefix,
     }
 }

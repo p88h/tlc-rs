@@ -31,7 +31,7 @@ Run `cargo xtask fetch-oracle` to download pinned artifacts and `cargo xtask doc
 | SHA-256 | `b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7` |
 | `doctor` line | `jar 1.8`: advisory only; it does not change the exit status |
 
-Do not use the `v1.8.0` jar as the oracle of the current rulers. The single source of truth stays `.refs/tla2tools.jar`.
+Do not use the `v1.8.0` jar as the oracle of the `v1.7.4` rulers. The single source of truth for them stays `.refs/tla2tools.jar`. Only `tlc18-oracle` (section 5.3) reads the `v1.8.0` jar.
 
 ## 2. Core Port Premises
 
@@ -88,3 +88,37 @@ Do not use the `v1.8.0` jar as the oracle of the current rulers. The single sour
 | `intern-check` | `UniqueString` `Tok` table order across `golden/intern-corpus.tsv` and `601` fixtures |
 | `value-check` | `Value` operations and `Values.ppr` formatting across `964 / 964` `.vscript` cases |
 | `bench-check` | `tlaplus/Examples` parity (`140` comparable specs in `8` shards against `golden/bench-baseline.tsv`) |
+
+### 5.3 Additive TLC `v1.8.0` Fixture Ruler (`tlc18-check`)
+
+TLC `1.8` is the target reference. The `tlc18-check` ruler measures the distance to it. It does not change any `v1.7.4` ruler, golden file, or normalizer.
+
+| Item | Value |
+|---|---|
+| Cases | `xtask/tlc18-fixtures/cases.tsv` (`id`, `spec`, `cfg`, `args`), `20` cases |
+| Default arguments | `-workers 1 -fp 0 -seed 1 -noTE`, unless the case tests these options |
+| Expected text | `xtask/tlc18-fixtures/expected/<id>.out`: the `1.8` stdout, stderr, and `status exit:N` |
+| Ledger | `xtask/tlc18-fixtures/known.tsv` (`id`, short reason, SHA-256 of the masked `tlc-rs` text) |
+| Normalization | `canonical_text_tlc18` (`xtask/src/domain/tlc18.rs`): the `1.8` masks, then the section 4 normalizer |
+| CI | Not wired yet. Add `fetch-oracle --with-tlc18` and `tlc18-check` to `.github/workflows/oracle.yml`. |
+
+The `1.8` masks apply on this path only:
+
+1. The version banner (`1.8` CalVer and rev, or the `v1.7.4` banner of `tlc-rs`) becomes `TLC2 Version <VERSION>`.
+2. The temporary folder of a `1.8` standard-module line becomes `<STDLIB>`. The jar URL suffix stays.
+3. The program name of the `1.8` usage line becomes `<TLC>`. The `[-help]` text stays.
+4. The epoch of the trace-exploration spec path becomes `<EPOCH>`.
+
+| Status | Text | In `known.tsv` | Result |
+|---|---|---|---|
+| `equal` | Same | No | Pass |
+| `known` | Different, same SHA-256 | Yes | Pass |
+| `changed` | Different, other SHA-256 | Yes | Fail |
+| `new` | Different | No | Fail |
+| `stale` | Same | Yes | Fail |
+
+A signal or a timeout of `tlc-rs` fails the check, also for a case in `known.tsv`.
+
+Until `tlc-rs` accepts `-noTE`, `15` of the `20` cases compare only the usage error of `tlc-rs`. They do not measure model checking. Support for `-noTE` is the first TLC `1.8` feature that makes this ruler useful.
+
+Regenerate `expected/` only by hand with `tlc18-oracle --jar .refs/tla2tools-1.8.0.jar [--java <java>]`. It checks the `1.8` SHA-256 pin, runs each case two times, and refuses an unstable case.

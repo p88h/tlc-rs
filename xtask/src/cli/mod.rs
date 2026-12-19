@@ -17,6 +17,7 @@ mod pcal_crc;
 mod pcal_gen;
 mod robust_check;
 mod syntax;
+mod tlc18;
 
 use crate::domain::dump::DumpKind;
 use crate::domain::errors::Result;
@@ -128,6 +129,12 @@ Comandos:
                  o HEAD antes de renomear e não baixa de novo o que já está no lugar; com
                  --with-tlc18 obtém também o jar do TLC 1.8.0 (tla2tools-1.8.0.jar) com o mesmo
                  rito
+  tlc18-oracle   roda o jar do TLC 1.8.0 duas vezes em cada caso de xtask/tlc18-fixtures/cases.tsv
+                 e grava expected/<id>.out; recusa um caso cujas duas saídas diferem
+  tlc18-check    roda o tlc-rs nos mesmos casos e compara com expected/; cada caso fica equal,
+                 known (em known.tsv, com o sha256 do texto do tlc-rs), changed (em known.tsv, com
+                 outro texto), new (diferença fora de known.tsv) ou stale (em known.tsv e igual
+                 agora); changed, new, stale, um tempo esgotado ou um sinal reprovam a régua
   help           mostra esta ajuda
 
 Opções de oracle-run:
@@ -273,6 +280,17 @@ Opções de cli-usage-oracle:
   --out <pasta>         onde gravar usage-corpus.tsv e expected/ (padrão: xtask/cli-fixtures)
   --timeout-secs <n>    prazo por execução (padrão: 60)
 
+Opções de tlc18-oracle e tlc18-check:
+  --jar <caminho>       só tlc18-oracle: tla2tools-1.8.0.jar (obrigatório; confere o SHA-256 do 1.8)
+  --java <comando>      só tlc18-oracle: o executável Java (padrão: java)
+  --binary <caminho>    só tlc18-check: o tlc-rs medido (obrigatório)
+  --fixtures <pasta>    specs, cases.tsv, known.tsv e expected/ (padrão: xtask/tlc18-fixtures)
+  --work <pasta>        pasta de trabalho, que precisa ser nova (padrão: .oracle-out/tlc18-oracle
+                        ou .oracle-out/tlc18-check)
+  --out <pasta>         só tlc18-oracle: onde gravar expected/ (padrão: a pasta de --fixtures)
+  --outputs <pasta>     só tlc18-check: grava também o texto mascarado do tlc-rs de cada caso
+  --timeout-secs <n>    prazo por execução (padrão: 60)
+
 Opções de lexer-check, config-check, parser-check e sema-check (o gabarito é --dumps ou --manifest, nunca os dois):
   --corpus <pasta>      corpus de specs (o mesmo padrão de oracle-run)
   --manifest <arquivo>  hashes dos dumps do jar (padrão: golden/lexer-corpus.tsv,
@@ -398,6 +416,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
         Some("cli-usage-oracle") => {
             command_line::cli_usage_oracle(&Options::parse(args, command_line::USAGE_ORACLE_FLAGS)?)
         }
+        Some("tlc18-oracle") => {
+            tlc18::tlc18_oracle(&Options::parse(args, tlc18::TLC18_ORACLE_FLAGS)?)
+        }
+        Some("tlc18-check") => tlc18::tlc18_check(&Options::parse(args, tlc18::TLC18_CHECK_FLAGS)?),
         Some("eval-run") => {
             let tla = args
                 .next()
@@ -481,8 +503,25 @@ mod tests {
             "intern-check",
             "value-oracle",
             "value-check",
+            "tlc18-oracle",
+            "tlc18-check",
         ] {
             assert!(USAGE.contains(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn the_usage_text_documents_each_flag_of_the_tlc18_commands() {
+        let block = USAGE
+            .split("Opções de tlc18-oracle e tlc18-check:\n")
+            .nth(1)
+            .and_then(|rest| rest.split("\n\n").next())
+            .expect("the tlc18 options block");
+        for flag in tlc18::TLC18_ORACLE_FLAGS
+            .iter()
+            .chain(tlc18::TLC18_CHECK_FLAGS)
+        {
+            assert!(block.contains(&format!("  --{flag} ")), "--{flag}");
         }
     }
 

@@ -1,0 +1,4 @@
+TLC2 Version <VERSION>
+Error: unrecognized option: -bogus
+Usage: <TLC> [-help] [-option] inputfile
+status exit:1

@@ -1,0 +1,28 @@
+TLC2 Version <VERSION>
+Running breadth-first search Model-Checking with fp <FP> and seed <SEED> with 1 worker on <CORES> cores with <HEAP>MB heap and <OFFHEAP>MB offheap memory [pid: <PID>] (<ENV>).
+Parsing file <SPECDIR>/LiveViolation.tla
+Parsing file <STDLIB>/Naturals.tla (jar:file:<JAR>!/tla2sany/StandardModules/Naturals.tla)
+Semantic processing of module Naturals
+Semantic processing of module LiveViolation
+Linting of module LiveViolation
+Starting... (<DATETIME>)
+Implied-temporal checking--satisfiability problem has 1 branches.
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at <DATETIME>.
+Checking temporal properties for the complete state space with 3 total distinct states at (<DATETIME>)
+Error: Temporal property Eventually was violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+x = 0
+
+State 2: <Next line 5, col 9 to line 5, col 24 of module LiveViolation>
+x = 1
+
+State 3: Stuttering
+Finished checking temporal properties in <DURATION> at <DATETIME>
+4 states generated, 3 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 3.
+Finished in <DURATION> at (<DATETIME>)
+status exit:13

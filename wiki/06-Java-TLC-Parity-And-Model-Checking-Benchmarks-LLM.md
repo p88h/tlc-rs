@@ -37,7 +37,30 @@ HOW_MUCH=tla_case_states=10800,tla_case_vars=37,tla_case_invariants=12,tla_case_
 
 1. Run `cargo xtask fetch-oracle --with-tlc18` to fetch the `v1.8.0` jar. Without the flag, `fetch-oracle` fetches only the `v1.7.4` jar.
 2. Read the `doctor` line `jar 1.8`: `ok` (pinned), `aviso` (absent or wrong hash). It does not change the `doctor` exit status. `doctor` checks only `.refs/tla2tools-1.8.0.jar`.
-3. Do not pass `tla2tools-1.8.0.jar` to the parity rulers. The rulers use the `v1.7.4` jar.
+3. Do not pass `tla2tools-1.8.0.jar` to the `v1.7.4` parity rulers. Only `tlc18-oracle` uses the `v1.8.0` jar.
+
+### Additive TLC `v1.8.0` Fixture Ruler
+
+| Command | Input | Pass Criterion |
+| :--- | :--- | :--- |
+| `xtask tlc18-check --binary target/release/tlc-rs` | `20` cases in `xtask/tlc18-fixtures/cases.tsv`, `expected/<id>.out`, `known.tsv` | `changed=0`, `new=0`, and `stale=0` |
+| `xtask tlc18-oracle --jar .refs/tla2tools-1.8.0.jar [--java <java>]` | The same cases, two runs each | Every case stable. Manual regeneration only. |
+
+```text
+WHAT=TLC18_FIXTURE_RULER
+REPORT=equal|known|changed|new|stale
+PASS=changed=0,new=0,stale=0,no_signal,no_timeout
+LEDGER=xtask/tlc18-fixtures/known.tsv(id,reason,sha256_of_masked_tlcrs_text)
+BLIND_UNTIL=tlc-rs accepts -noTE (15 of 20 cases compare only the usage error)
+MASKS_1_8_ONLY=banner,stdlib_folder_and_jar_path,usage_program_name,te_spec_epoch
+DEFAULT_ARGS=-workers 1 -fp 0 -seed 1 -noTE
+```
+
+1. Treat `known` as a different text that `known.tsv` lists with the same SHA-256. It passes.
+2. Treat `changed` as a different text that `known.tsv` lists with another SHA-256. It fails. Update the row.
+3. Treat `stale` as an equal text that `known.tsv` lists. It fails. Remove the row.
+4. Treat `new` as a different text that `known.tsv` does not list. It fails.
+5. Do not add a `1.8` mask to the `v1.7.4` normalizer.
 
 ## 3. Verified `.cfg` Directives (`ModelConfig v1.7.4`)
 
