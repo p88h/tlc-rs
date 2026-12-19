@@ -22,7 +22,7 @@ private = { ignore = true }
 multiple-versions = "deny"
 wildcards = "allow"
 allow = [
-    "tla-intern", "tla-msg", "tla-value", "tla-syntax", "tla-sema", "tla-eval",
+    "tla-intern", "tla-msg", "tla-value", "tla-layout", "tla-syntax", "tla-sema", "tla-eval",
     "tla-check", "tla-seal", "tla-pcal", "tla-cli", "xtask",
 ]
 

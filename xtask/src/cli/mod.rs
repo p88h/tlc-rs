@@ -7,6 +7,7 @@ mod command_line;
 mod doctor;
 mod fetch_oracle;
 mod help_check;
+mod layout_check;
 mod limits_check;
 mod liveness_check;
 mod options;
@@ -59,6 +60,7 @@ Comandos:
   value-oracle   grava, para cada script .vscript de uma pasta, o que as classes de valor do jar
                  pinado devolvem a cada comando (o gabarito do tla-value)
   value-check    compara o tla-value com o do value-oracle
+  layout-check   roda a sonda do layout plano sobre o corpus: tipos inferidos, ida e volta e Fp64 de cada estado
   check-oracle   de uma rodada do oracle-run do TLC (com --repeat 2 ou mais), grava o manifesto e
                  o censo da régua da busca: o resumo canônico de cada par (término, contagens,
                  profundidade, mensagem e traço) e a classe de cada um (compara ou fica fora, com
@@ -440,6 +442,13 @@ pub fn run(args: Vec<String>) -> Result<()> {
         Some("value-check") => {
             syntax::dump_check(DumpKind::Value, &Options::parse(args, syntax::CHECK_FLAGS)?)
         }
+        Some("layout-check") => {
+            layout_check::layout_check(&Options::parse(args, layout_check::LAYOUT_CHECK_FLAGS)?)
+        }
+        Some("layout-probe") => layout_check::layout_probe_command(&Options::parse(
+            args,
+            layout_check::LAYOUT_PROBE_FLAGS,
+        )?),
         Some("doctor") => doctor::doctor(&Options::parse(args, doctor::DOCTOR_FLAGS)?),
         Some("fetch-oracle") => fetch_oracle::fetch_oracle(args),
         Some("help" | "--help" | "-h") => {
@@ -452,83 +461,4 @@ pub fn run(args: Vec<String>) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_unknown_command_is_a_usage_error_with_exit_code_two() {
-        let error = run(vec!["nada".to_string()]).expect_err("deveria falhar");
-        assert_eq!(error.exit_code(), 2);
-        assert!(run(vec![]).is_err());
-    }
-
-    #[test]
-    fn the_usage_text_lists_every_command() {
-        for command in [
-            "oracle-run",
-            "oracle-report",
-            "oracle-verify",
-            "token-oracle",
-            "lexer-check",
-            "config-oracle",
-            "config-check",
-            "tree-oracle",
-            "parser-check",
-            "sema-oracle",
-            "sema-check",
-            "eval-oracle",
-            "eval-check",
-            "eval-run",
-            "check-oracle",
-            "check-check",
-            "cli-oracle",
-            "cli-check",
-            "bench-check",
-            "robust-check",
-            "limits-check",
-            "doctor",
-            "fetch-oracle",
-            "pcal-check",
-            "pcal-port",
-            "pcal-labels",
-            "pcal-ast-raw",
-            "pcal-crc",
-            "pcal-gen",
-            "pcal-oracle",
-            "pcal-oracle",
-            "cli-usage-oracle",
-            "help-seal",
-            "help-check",
-            "intern-oracle",
-            "intern-check",
-            "value-oracle",
-            "value-check",
-            "tlc18-oracle",
-            "tlc18-check",
-        ] {
-            assert!(USAGE.contains(command), "{command}");
-        }
-    }
-
-    #[test]
-    fn the_usage_text_documents_each_flag_of_the_tlc18_commands() {
-        let block = USAGE
-            .split("Opções de tlc18-oracle e tlc18-check:\n")
-            .nth(1)
-            .and_then(|rest| rest.split("\n\n").next())
-            .expect("the tlc18 options block");
-        for flag in tlc18::TLC18_ORACLE_FLAGS
-            .iter()
-            .chain(tlc18::TLC18_CHECK_FLAGS)
-        {
-            assert!(block.contains(&format!("  --{flag} ")), "--{flag}");
-        }
-    }
-
-    #[test]
-    fn the_usage_text_documents_the_tlc18_switch_of_fetch_oracle() {
-        assert!(USAGE.contains(fetch_oracle::TLC18_SWITCH));
-        assert!(USAGE.contains("tla2tools-1.8.0.jar"));
-        assert!(USAGE.contains(".refs/tla2tools-1.8.0.jar (só aviso"));
-    }
-}
+mod tests;

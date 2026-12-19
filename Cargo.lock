@@ -32,6 +32,7 @@ name = "tla-eval"
 version = "0.4.0"
 dependencies = [
  "tla-intern",
+ "tla-layout",
  "tla-msg",
  "tla-sema",
  "tla-syntax",
@@ -41,6 +42,14 @@ dependencies = [
 [[package]]
 name = "tla-intern"
 version = "0.4.0"
+
+[[package]]
+name = "tla-layout"
+version = "0.4.0"
+dependencies = [
+ "tla-intern",
+ "tla-value",
+]
 
 [[package]]
 name = "tla-msg"

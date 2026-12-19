@@ -9,6 +9,7 @@ use crate::tool::state_ir_ext::eval_sso_empty;
 use crate::tool::state_ir_inline::{
     eval_quant, select_compound_ref, select_record_ref, slots_unchanged,
 };
+use crate::tool::state_ir_val::ExtIr;
 
 pub(super) const MAX_REGS: usize = 24;
 
@@ -125,12 +126,13 @@ pub(super) enum ValIr {
     SeqLen(Box<ValIr>),
     Interval(Box<ValIr>, Box<ValIr>),
     Guard(Box<BoolIr>, Box<ValIr>),
+    Ext(Box<ExtIr>),
 }
 
 pub(super) struct EvalEnv<'a> {
     pub(super) s0: &'a State,
     pub(super) s1: Option<&'a State>,
-    pub(super) regs: [Value; MAX_REGS],
+    pub(super) regs: &'a mut [Value],
 }
 
 pub(super) enum RefOrOwned<'a> {
@@ -166,10 +168,11 @@ impl CompiledPred {
         if self.uses_prime && s1.is_none() {
             return None;
         }
+        let mut regs = [const { Value::Null }; MAX_REGS];
         let mut env = EvalEnv {
             s0,
             s1,
-            regs: [const { Value::Null }; MAX_REGS],
+            regs: &mut regs,
         };
         self.root.eval(&mut env)
     }
@@ -527,6 +530,7 @@ impl ValIr {
                 }
                 body.eval_ref(env)
             }
+            ValIr::Ext(ext) => ext.eval(env).map(RefOrOwned::Owned),
         }
     }
 }

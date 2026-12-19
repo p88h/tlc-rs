@@ -1,0 +1,82 @@
+use tla_value::{kind, Fp64};
+
+use crate::error::LayoutError;
+use crate::types::{Domain, FiniteType, Kind};
+
+impl FiniteType {
+    pub fn fingerprint(&self, fp64: &Fp64, slots: &[u64], fp: u64) -> Result<u64, LayoutError> {
+        match self.kind() {
+            Kind::Bool => Ok(fp64.extend_byte_byte(
+                fp,
+                kind::BOOLVALUE,
+                if slots[0] != 0 { b't' } else { b'f' },
+            )),
+            Kind::Int { .. } => {
+                Ok(fp64.extend_byte_int(fp, kind::INTVALUE, slots[0] as i64 as i32))
+            }
+            Kind::Enum(universe) => match universe.value_at(slots[0] as usize) {
+                Some(member) => Ok(member.fingerprint(fp64, fp)?),
+                None => Err(LayoutError::Outside(format!("universe index {}", slots[0]))),
+            },
+            Kind::Fcn { domain, range } => {
+                let width = range.slots();
+                let count = domain.len();
+                let mut fp = fp64.extend_byte_int(fp, kind::FCNRCDVALUE, count as i32);
+                for position in 0..count {
+                    fp = match domain {
+                        Domain::Interval { low, .. } => fp64.extend_byte_int(
+                            fp,
+                            kind::INTVALUE,
+                            low.wrapping_add(position as i32),
+                        ),
+                        Domain::Keys(_) => domain.key_at(position).fingerprint(fp64, fp)?,
+                    };
+                    fp = range.fingerprint(
+                        fp64,
+                        &slots[position * width..(position + 1) * width],
+                        fp,
+                    )?;
+                }
+                Ok(fp)
+            }
+            Kind::Record(fields) => {
+                let mut fp = fp64.extend_byte_int(fp, kind::FCNRCDVALUE, fields.len() as i32);
+                let mut at = 0;
+                for field in fields {
+                    let next = at + field.ty.slots();
+                    fp = fp64.extend_str_tok(fp, field.name);
+                    fp = field.ty.fingerprint(fp64, &slots[at..next], fp)?;
+                    at = next;
+                }
+                Ok(fp)
+            }
+            Kind::Tuple(elems) => {
+                let mut fp = fp64.extend_byte_int(fp, kind::FCNRCDVALUE, elems.len() as i32);
+                let mut at = 0;
+                for (position, ty) in elems.iter().enumerate() {
+                    let next = at + ty.slots();
+                    fp = fp64.extend_byte_int(fp, kind::INTVALUE, position as i32 + 1);
+                    fp = ty.fingerprint(fp64, &slots[at..next], fp)?;
+                    at = next;
+                }
+                Ok(fp)
+            }
+            Kind::Union(variants) => {
+                let variant = variants
+                    .get(slots[0] as usize)
+                    .ok_or_else(|| LayoutError::Outside(format!("union tag {}", slots[0])))?;
+                variant.fingerprint(fp64, &slots[1..=variant.slots()], fp)
+            }
+            Kind::Subset { members, .. } => {
+                let chosen: i32 = slots.iter().map(|word| word.count_ones() as i32).sum();
+                let mut fp = fp64.extend_byte_int(fp, kind::SETENUMVALUE, chosen);
+                for (position, member) in members.iter().enumerate() {
+                    if slots[position / 64] >> (position % 64) & 1 == 1 {
+                        fp = member.fingerprint(fp64, fp)?;
+                    }
+                }
+                Ok(fp)
+            }
+        }
+    }
+}

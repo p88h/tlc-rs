@@ -20,6 +20,29 @@ pub(super) struct Compiler<'a> {
     pub(super) regs: Vec<Nid>,
     pub(super) sym_mask: u64,
     pub(super) uses_prime: bool,
+    pub(super) con: Option<&'a Context>,
+    pub(super) reg_limit: usize,
+    pub(super) keep_regs: bool,
+    pub(super) prime: Option<PrimeRegs>,
+    pub(super) at_regs: Vec<u8>,
+    pub(super) at_used: bool,
+}
+
+fn normalize_const(val: &Value) {
+    if matches!(
+        val,
+        Value::SetOfFcns(_) | Value::SetOfRcds(_) | Value::Subset(_)
+    ) {
+        let _ = val.normalize();
+    } else {
+        let _ = val.deep_normalize();
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PrimeRegs {
+    pub(super) base: usize,
+    pub(super) assigned: u64,
 }
 
 pub(crate) fn compile_nullary_pred(
@@ -40,6 +63,12 @@ pub(crate) fn compile_nullary_pred(
         regs: Vec::new(),
         sym_mask: 0,
         uses_prime: false,
+        con: None,
+        reg_limit: MAX_REGS,
+        keep_regs: false,
+        prime: None,
+        at_regs: Vec::new(),
+        at_used: false,
     };
     let root = ctx.compile_bool(body, false, 0)?;
     Some(Arc::new(CompiledPred {
@@ -50,13 +79,38 @@ pub(crate) fn compile_nullary_pred(
 }
 
 impl<'a> Compiler<'a> {
+    pub(super) fn pop_scope(&mut self, base: usize) {
+        if self.keep_regs {
+            for slot in &mut self.regs[base..] {
+                *slot = Nid::NULL;
+            }
+        } else {
+            self.regs.truncate(base);
+        }
+    }
+
+    fn primed_val(&self, slot: u16) -> Option<ValIr> {
+        match self.prime {
+            None => Some(ValIr::PrimedVar(slot)),
+            Some(p) if (p.assigned >> slot) & 1 == 1 => {
+                Some(ValIr::Reg((p.base + slot as usize) as u8))
+            }
+            Some(_) => None,
+        }
+    }
+
     pub(super) fn var_slot(&mut self, op: Nid) -> Option<u16> {
         let pos = self.variables.iter().position(|&v| v == op)?;
         self.sym_mask |= sym_bit(op);
         u16::try_from(pos).ok()
     }
 
-    fn collect_var_slots(&mut self, expr: Nid, out: &mut Vec<u16>, depth: usize) -> bool {
+    pub(super) fn collect_var_slots(
+        &mut self,
+        expr: Nid,
+        out: &mut Vec<u16>,
+        depth: usize,
+    ) -> bool {
         if expr.is_null() || depth > 8 {
             return false;
         }
@@ -215,7 +269,7 @@ impl<'a> Compiler<'a> {
                         self.uses_prime = true;
                         self.compile_bool(args[0], true, depth + 1)
                     }
-                    OPCODE_UNCHANGED if args.len() == 1 && !primed => {
+                    OPCODE_UNCHANGED if args.len() == 1 && !primed && self.prime.is_none() => {
                         self.uses_prime = true;
                         let mut slots = Vec::new();
                         if !self.collect_var_slots(args[0], &mut slots, 0) {
@@ -223,7 +277,7 @@ impl<'a> Compiler<'a> {
                         }
                         Some(BoolIr::UnchangedSlots(slots.into_boxed_slice()))
                     }
-                    OPCODE_SA | OPCODE_AA if args.len() == 2 && !primed => {
+                    OPCODE_SA | OPCODE_AA if args.len() == 2 && !primed && self.prime.is_none() => {
                         self.uses_prime = true;
                         let mut slots = Vec::new();
                         if !self.collect_var_slots(args[1], &mut slots, 0) {
@@ -265,6 +319,9 @@ impl<'a> Compiler<'a> {
                                     self.sym_mask |= sym_bit(op);
                                     return self.compile_bool(def.body, primed, depth + 1);
                                 }
+                            }
+                            if let Some(body) = self.replaced_body(op) {
+                                return self.compile_bool(body, primed, depth + 1);
                             }
                         } else if let Some(b_ir) =
                             self.compile_user_op_bool(op, args, primed, depth + 1)
@@ -310,7 +367,7 @@ impl<'a> Compiler<'a> {
                 pairs.push((sym, bound.clone()));
             }
         }
-        if pairs.is_empty() || self.regs.len() + pairs.len() > MAX_REGS {
+        if pairs.is_empty() || self.regs.len() + pairs.len() > self.reg_limit {
             return None;
         }
         let base_len = self.regs.len();
@@ -321,7 +378,7 @@ impl<'a> Compiler<'a> {
             assigned.push((reg, bound));
         }
         let inner_body = self.compile_bool(appl.operands[0], primed, depth + 1);
-        self.regs.truncate(base_len);
+        self.pop_scope(base_len);
         let mut current = inner_body?;
         for (reg, bound) in assigned {
             current = BoolIr::Quant {
@@ -365,12 +422,28 @@ impl<'a> Compiler<'a> {
                     if let Some(r_pos) = self.regs.iter().rposition(|&r| r == op) {
                         return Some(ValIr::Reg(r_pos as u8));
                     }
+                    if let Some(con) = self.con {
+                        if let Some(obj) = con.lookup_ref(op) {
+                            return match obj {
+                                Obj::Value(val)
+                                    if !matches!(
+                                        val,
+                                        Value::Ext(_) | Value::Undef | Value::Null
+                                    ) =>
+                                {
+                                    normalize_const(val);
+                                    Some(ValIr::Const(val.clone()))
+                                }
+                                _ => None,
+                            };
+                        }
+                    }
                     if let Some(slot) = self.var_slot(op) {
-                        return Some(if primed {
-                            ValIr::PrimedVar(slot)
+                        return if primed {
+                            self.primed_val(slot)
                         } else {
-                            ValIr::StateVar(slot)
-                        });
+                            Some(ValIr::StateVar(slot))
+                        };
                     }
                     if let Obj::Value(val) = self.tool.lookup(op, &Context::empty(), false) {
                         if !matches!(val, Value::Ext(_) | Value::Undef | Value::Null) {
@@ -397,6 +470,9 @@ impl<'a> Compiler<'a> {
                             self.sym_mask |= sym_bit(op);
                             return self.compile_val(def.body, primed, depth + 1);
                         }
+                    }
+                    if let Some(body) = self.replaced_body(op) {
+                        return self.compile_val(body, primed, depth + 1);
                     }
                     return None;
                 }
@@ -434,34 +510,16 @@ impl<'a> Compiler<'a> {
                         primed,
                         depth + 1,
                     )?))),
-                    OPCODE_SE if args.len() <= 64 => {
-                        let mut vals = Vec::with_capacity(args.len());
-                        for &elem in args {
-                            let ValIr::Const(v) = self.compile_val(elem, primed, depth + 1)? else {
-                                return None;
-                            };
-                            vals.push(v);
-                        }
-                        let set = Value::set(vals, false);
-                        set.normalize().ok()?;
-                        Some(ValIr::Const(set))
-                    }
-                    OPCODE_CUP if args.len() == 2 => {
-                        let ValIr::Const(a) = self.compile_val(args[0], primed, depth + 1)? else {
-                            return None;
-                        };
-                        let ValIr::Const(b) = self.compile_val(args[1], primed, depth + 1)? else {
-                            return None;
-                        };
-                        let cup = if a.is_reducible() {
-                            a.reducible_cup(&b).ok()?
-                        } else if b.is_reducible() {
-                            b.reducible_cup(&a).ok()?
-                        } else {
-                            Value::cup(a, b).to_set_enum().ok()??
-                        };
-                        cup.normalize().ok()?;
-                        Some(ValIr::Const(cup))
+                    OPCODE_SE | OPCODE_CUP | OPCODE_EXC | OPCODE_SETDIFF | OPCODE_CAP
+                    | OPCODE_TUP => self.compile_ext_val(opcode, args, primed, depth),
+                    OPCODE_CL | OPCODE_LAND | OPCODE_DL | OPCODE_LOR | OPCODE_IMPLIES
+                    | OPCODE_EQUIV | OPCODE_LNOT | OPCODE_EQ | OPCODE_NOTEQ | OPCODE_SUBSETEQ
+                    | OPCODE_IN | OPCODE_NOTIN | OPCODE_BF | OPCODE_BE => Some(ValIr::FromBool(
+                        Box::new(self.compile_bool(node, primed, depth + 1)?),
+                    )),
+                    OPCODE_RC | OPCODE_FC | OPCODE_NRFS | OPCODE_SOA | OPCODE_SSO | OPCODE_BC
+                    | OPCODE_DOMAIN | OPCODE_UNION | OPCODE_CP => {
+                        self.compile_coll(opcode, node, primed, depth)
                     }
                     OPCODE_SOR | OPCODE_SOF | OPCODE_SUBSET => {
                         self.compile_const_lazy_set(opcode, args, primed, depth)
@@ -475,6 +533,7 @@ impl<'a> Compiler<'a> {
                     _ => None,
                 }
             }
+            Data::At { .. } => self.compile_at(),
             _ => None,
         }
     }

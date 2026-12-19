@@ -3,6 +3,9 @@
 //! Derivado de `tlc2/tool/impl/Tool.java, Spec.java e FastTool.java` do TLA+ Tools, tag v1.7.4 (commit 5a47802b). Licença MIT do original: veja
 //! NOTICE.
 
+mod action_dispatch;
+mod action_ir;
+mod action_ir_compile;
 mod bitset;
 mod checks;
 mod compiled;
@@ -28,6 +31,7 @@ mod lookup;
 mod next;
 mod next_appl;
 mod next_arms;
+mod next_tail;
 mod next_unchanged;
 pub(crate) mod pred_cache;
 mod quant_cache;
@@ -36,10 +40,15 @@ mod range_quant;
 mod resolved;
 mod state_fp;
 mod state_ir;
+mod state_ir_coll;
+mod state_ir_coll_compile;
 mod state_ir_compile;
 mod state_ir_ext;
 mod state_ir_inline;
+mod state_ir_val;
+mod state_ir_val_compile;
 mod strict_analysis;
+mod type_infer;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -54,6 +63,7 @@ use tla_value::spin::Spin;
 use tla_value::{Fp64, MVPerm};
 
 pub use contexts::{ContextEnumerator, QuantVar};
+pub use type_infer::{InferredLayout, Refusal};
 
 use crate::action::Action;
 use crate::fast_map::{DenseMap, FastMap};
