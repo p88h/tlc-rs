@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       bench:
-        description: "Run 8-shard bench-check in addition to the 5 parity rulers"
+        description: "Run 8-shard bench-check in addition to the 6 parity rulers"
         type: boolean
         default: true
       shards:
@@ -31,7 +31,7 @@ env:
 
 jobs:
   rulers:
-    name: 5 differential oracle rulers
+    name: 6 differential oracle rulers
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -66,8 +66,8 @@ jobs:
       - name: cargo build --release --workspace
         run: cargo build --release --workspace
 
-      - name: cargo xtask fetch-oracle
-        run: cargo xtask fetch-oracle
+      - name: cargo xtask fetch-oracle --with-tlc18
+        run: cargo xtask fetch-oracle --with-tlc18
 
       - name: cargo xtask doctor
         run: cargo xtask doctor
@@ -106,6 +106,13 @@ jobs:
           log="$RUNNER_TEMP/help-check.log"
           ./target/release/xtask help-check --binary target/release/tlc-rs --work "$RUNNER_TEMP/help-check" | tee "$log"
           echo "::notice title=ruler help-check::$(grep -m1 'pedidos conferidos' "$log")"
+
+      - name: tlc18-check
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/tlc18-check.log"
+          ./target/release/xtask tlc18-check --binary target/release/tlc-rs --work "$RUNNER_TEMP/tlc18-check" | tee "$log"
+          echo "::notice title=ruler tlc18-check::$(grep -m1 'Casos TLC 1.8 conferidos:' "$log")"
 
   bench:
     name: bench-check shard ${{ matrix.shard }}/8
