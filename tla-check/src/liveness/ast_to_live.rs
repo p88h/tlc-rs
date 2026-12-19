@@ -27,7 +27,7 @@ fn ast_to_live(tool: &ToolInner, node: Nid, con: &Context) -> VResult<LiveExpr> 
         Data::SubstIn(subst) | Data::ApSubstIn(subst) => {
             let mut con1 = con.clone();
             for sub in &subst.substs {
-                con1 = con1.cons(sub.op, tool.get_val(sub.expr, &con1, false));
+                con1.push(sub.op, tool.get_val(sub.expr, &con1, false));
             }
             ast_to_live(tool, subst.body, &con1)
         }
@@ -153,7 +153,7 @@ fn expand_user_operator(
             return Ok(None);
         };
         let value = tool.eval(*arg, con, &empty, None, eval_control::CLEAR)?;
-        con1 = con1.cons(*formal, Obj::Value(value));
+        con1.push(*formal, Obj::Value(value));
     }
     let result = ast_to_live(tool, tool.sema.op_def(def).body, &con1)?;
     let level = result.level();

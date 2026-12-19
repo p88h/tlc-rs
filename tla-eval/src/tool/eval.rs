@@ -112,7 +112,7 @@ impl ToolInner {
                         Obj::Node(_) => LazyValue::new(&self.handle(), body, c1.clone(), true),
                     }
                 };
-                c1 = c1.cons(*op_def, Obj::Value(rhs));
+                c1.push(*op_def, Obj::Value(rhs));
             }
         }
         self.eval(let_in.body, &c1, s0, s1, control)
@@ -133,7 +133,7 @@ impl ToolInner {
         };
         let mut c1 = c.clone();
         for sub in substs {
-            c1 = c1.cons(sub.op, self.get_val(sub.expr, c, true));
+            c1.push(sub.op, self.get_val(sub.expr, c, true));
         }
         self.eval(body, &c1, s0, s1, control)
     }

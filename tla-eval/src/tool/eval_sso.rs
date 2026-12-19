@@ -63,7 +63,7 @@ impl ToolInner {
                             tuple.elems.len()
                         );
                     };
-                    c1 = c1.cons(*var, Obj::Value(value.clone()));
+                    c1.push(*var, Obj::Value(value.clone()));
                 }
                 if self.eval_sso_pred(pred, &c1, s0, s1, control)? {
                     check_room(vals.len())?;

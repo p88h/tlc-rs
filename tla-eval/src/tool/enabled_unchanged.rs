@@ -116,7 +116,7 @@ impl ToolInner {
             if self.sema.arity(*op_def) == 0 {
                 let body = self.sema.op_def(*op_def).body;
                 let rhs = LazyValue::new(&self.handle(), body, c1.clone(), true);
-                c1 = c1.cons(*op_def, Obj::Value(rhs));
+                c1.push(*op_def, Obj::Value(rhs));
             }
         }
         self.enabled_node(let_in.body, acts, &c1, s0, s1)

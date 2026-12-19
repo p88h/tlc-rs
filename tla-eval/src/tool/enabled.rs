@@ -174,7 +174,7 @@ impl ToolInner {
                 };
                 let mut c1 = c.clone();
                 for sub in substs {
-                    c1 = c1.cons(sub.op, self.get_val(sub.expr, c, false));
+                    c1.push(sub.op, self.get_val(sub.expr, c, false));
                 }
                 self.enabled_node(body, acts, &c1, s0, s1)
             }
