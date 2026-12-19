@@ -1,0 +1,33 @@
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.93
+allow = ["MIT"]
+private = { ignore = true }
+
+[bans]
+multiple-versions = "deny"
+wildcards = "allow"
+allow = [
+    "tla-intern", "tla-msg", "tla-value", "tla-syntax", "tla-sema", "tla-eval",
+    "tla-check", "tla-seal", "tla-pcal", "tla-cli", "xtask",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = []
+allow-git = []
