@@ -14,6 +14,7 @@ mod numeric;
 mod pool;
 mod requests;
 mod simulate;
+mod spec_te;
 mod tlcrs;
 
 use environment::fill_priority;
@@ -434,10 +435,6 @@ impl Reader<'_> {
                 self.check_deadlock = false;
                 self.hashed.push(("-deadlock".to_string(), "1".to_string()));
             }
-            "-noGenerateSpecTE" => {
-                self.generate_spec_te = false;
-                self.hashed.retain(|(name, _)| name != "-generateSpecTE");
-            }
             "-generateSpecTE" => {
                 self.generate_spec_te = true;
                 self.hashed
@@ -498,6 +495,11 @@ impl Reader<'_> {
             "-fp" => self.fp()?,
             "-fpmem" => self.fpmem()?,
             "-fpbits" => self.fpbits()?,
+            _ if spec_te::turns_off_spec(option) => {
+                self.generate_spec_te = false;
+                self.hashed.retain(|(name, _)| name != "-generateSpecTE");
+            }
+            _ if spec_te::turns_off_binary_trace(option) => {}
             _ => self.positional(option)?,
         }
         Ok(())
