@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tla_intern::Tok;
 
 use crate::error::VResult;
-use crate::ext::ExtValue;
+use crate::ext::{ExtCell, ExtKind};
 use crate::fcn_rcd::FcnRcd;
 use crate::interval::Interval;
 use crate::kind;
@@ -51,7 +51,7 @@ pub enum Value {
     /// A caixa dentro da contagem de referência existe para que o ponteiro seja fino: `Arc<dyn _>`
     /// tem 16 bytes e faria todo `Value` (e todo `Result<Value, _>` do avaliador) ter 24; com o
     /// ponteiro fino o valor tem 16 bytes e o resultado volta em dois registradores.
-    Ext(Arc<Box<dyn ExtValue>>),
+    Ext(Arc<ExtCell>),
     /// O `null` de Java dentro de um array de valores: `TupleValue.takeExcept` com um índice fora
     /// da tupla devolve uma tupla de `null`. Usar este valor é `NullPointerException`.
     Null,
@@ -64,8 +64,8 @@ thread_local! {
 
 impl Value {
     /// Um valor que o avaliador define (`LazyValue`, `FcnLambdaValue`, ...).
-    pub fn ext(object: impl ExtValue + 'static) -> Value {
-        Value::Ext(Arc::new(Box::new(object)))
+    pub fn ext<T: ExtKind>(object: T) -> Value {
+        Value::Ext(Arc::new(ExtCell::new(object)))
     }
 
     /// `new StringValue(str)`: a cadeia é internada.

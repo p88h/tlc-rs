@@ -8,7 +8,7 @@ use tla_value::spin::Spin;
 
 use tla_value::error::{fail, VResult};
 use tla_value::kind;
-use tla_value::{ExtValue, Value, ValueError, ValueExcept};
+use tla_value::{ExtKind, ExtValue, Value, ValueError, ValueExcept};
 
 /// `OpRcdValue`: cada linha tem os argumentos e o valor.
 #[derive(Debug, Default)]
@@ -25,7 +25,7 @@ impl OpRcdValue {
     /// O `OpRcdValue` que o valor é, se é.
     pub fn of(value: &Value) -> Option<&OpRcdValue> {
         match value {
-            Value::Ext(ext) => ext.as_any().downcast_ref::<OpRcdValue>(),
+            Value::Ext(ext) => ext.cast::<OpRcdValue>(),
             _ => None,
         }
     }
@@ -39,6 +39,10 @@ impl OpRcdValue {
     pub fn arity(&self) -> usize {
         crate::lock::lock(&self.lines)[0].0.len()
     }
+}
+
+impl ExtKind for OpRcdValue {
+    const KIND: u8 = kind::OPRCDVALUE;
 }
 
 impl ExtValue for OpRcdValue {

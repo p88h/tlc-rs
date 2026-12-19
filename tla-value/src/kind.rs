@@ -31,6 +31,11 @@ pub const UNDEFVALUE: u8 = 24;
 pub const LAZYVALUE: u8 = 25;
 pub const DUMMYVALUE: u8 = 26;
 
+#[inline]
+pub const fn is_op_kind(kind: u8) -> bool {
+    matches!(kind, OPLAMBDAVALUE | OPRCDVALUE | METHODVALUE)
+}
+
 /// `Value.ValueImage[kind]`: a descrição de um tipo de valor, como as mensagens de erro a usam.
 pub fn image(kind: u8) -> &'static str {
     match kind {

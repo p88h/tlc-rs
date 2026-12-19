@@ -69,6 +69,18 @@ impl ToolInner {
         if opcode == 0 {
             let cutoff = eval_control::is_primed(control);
             if let Some(info) = self.info(op_node) {
+                if info.tail_is_method()
+                    && !c.may_bind(op_node)
+                    && !crate::callstack::recording_threads()
+                    && !crate::coverage::enabled()
+                {
+                    if let Some(Obj::Value(value)) = info.tail.as_ref() {
+                        if args.is_empty() {
+                            return value.apply_args_with(&[], eval_control::CLEAR);
+                        }
+                        return self.apply_op_value(value, args, c, s0, s1, control);
+                    }
+                }
                 let borrowed = c
                     .lookup_cutoff_ref(op_node, cutoff && info.kind == VARIABLE_DECL_KIND)
                     .or(info.tail.as_ref());

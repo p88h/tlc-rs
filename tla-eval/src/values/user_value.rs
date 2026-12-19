@@ -7,7 +7,7 @@ use std::any::Any;
 
 use tla_value::error::{fail, VResult};
 use tla_value::kind;
-use tla_value::{ExtValue, Value, ValueExcept};
+use tla_value::{ExtKind, ExtValue, Value, ValueExcept};
 
 /// `UserObj`: o que a classe do módulo implementa.
 pub trait UserObj: std::fmt::Debug + Send + Sync {
@@ -36,7 +36,7 @@ impl UserValue {
     /// O `UserValue` que o valor é, se é.
     pub fn of(value: &Value) -> Option<&UserValue> {
         match value {
-            Value::Ext(ext) => ext.as_any().downcast_ref::<UserValue>(),
+            Value::Ext(ext) => ext.cast::<UserValue>(),
             _ => None,
         }
     }
@@ -45,6 +45,10 @@ impl UserValue {
     pub fn obj_of<T: 'static>(value: &Value) -> Option<&T> {
         UserValue::of(value).and_then(|user| user.obj.as_any().downcast_ref::<T>())
     }
+}
+
+impl ExtKind for UserValue {
+    const KIND: u8 = kind::USERVALUE;
 }
 
 impl ExtValue for UserValue {

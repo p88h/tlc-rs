@@ -18,11 +18,14 @@ IllegalInit	compare
 IncompleteNext	compare	
 InitDeadlock	compare	
 InitProperty	compare	
+InstanceOverrideBind	compare	
 InvariantInit	compare	
 InvariantLater	compare	
+LetShadowModuleOp	compare	
 ManyActions	compare	
 MultiInit	compare	
 NoInvariant	compare	
+OverrideOpMethod	compare	
 PrintInInit	compare	
 PrintInNext	compare	
 RandomNext	compare	
