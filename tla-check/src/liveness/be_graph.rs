@@ -220,6 +220,8 @@ pub struct BEGraph {
     /// (`LongToIntMapping`); sem ele, `find_or_add` era uma busca linear e a construção do grafo
     /// ficava quadrática no número de estados iniciais (EWD840/MC: 2^20 inícios).
     index: HashMap<(u64, i32), usize>,
+    expand_seq: Vec<u32>,
+    expanded: u32,
 }
 
 impl BEGraph {
@@ -259,8 +261,30 @@ impl BEGraph {
         }
         let index = self.nodes.len();
         self.nodes.push(BEGraphNode::new(fp, tidx));
+        self.expand_seq.push(u32::MAX);
         self.index.insert((fp, tidx), index);
         index
+    }
+
+    pub fn set_done(&mut self, node: usize) {
+        self.nodes[node].set_done();
+        if self.expand_seq[node] == u32::MAX {
+            self.expand_seq[node] = self.expanded;
+            self.expanded += 1;
+        }
+    }
+
+    pub fn expand_rank(&self, node: usize) -> u64 {
+        match self.expand_seq[node] {
+            u32::MAX => (1u64 << 32) | node as u64,
+            seq => seq as u64,
+        }
+    }
+
+    pub fn expansion_order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.nodes.len()).collect();
+        order.sort_by_key(|&node| self.expand_rank(node));
+        order
     }
 
     pub fn reset_number_field(&mut self) {
@@ -328,6 +352,7 @@ impl BEGraph {
         let node = self.node_mut(from);
         node.set_checks_bits(state_bits);
         node.set_resolved_successors(resolved, generation);
+        self.set_done(from);
     }
 
     fn index_of(&self, fp: u64, tidx: i32) -> Option<usize> {

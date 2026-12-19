@@ -310,7 +310,7 @@ fn first_counterexample_clears_reused_members_between_large_sccs() {
     let mut behavior = BEGraph::new();
     for idx in 0..40u64 {
         let node = behavior.find_or_add(idx + 1, -1);
-        behavior.node_mut(node).set_done();
+        behavior.set_done(node);
     }
     for i in 0..20 {
         let next = (i + 1) % 20;
@@ -357,7 +357,7 @@ fn first_counterexample_many_singleton_sccs_with_ae_action_is_linear() {
         behavior
             .node_mut(node)
             .add_instance(fp, -1, vec![false], Vec::new());
-        behavior.node_mut(node).set_done();
+        behavior.set_done(node);
         behavior.add_init_node(node);
     }
     let graph = from_behavior(&behavior);

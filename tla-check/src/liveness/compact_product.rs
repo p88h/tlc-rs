@@ -213,7 +213,7 @@ impl<'a> CompactProductBuilder<'a> {
             self.next_for_state[tail] = idx_u32;
             self.state_tail[state] = idx_u32;
         }
-        let is_private = !init && state_u32 <= epoch;
+        let is_private = !init && self.behavior.expand_rank(state) <= epoch as u64;
         self.private.push(is_private);
         self.epoch.push(epoch);
         if init {
@@ -232,10 +232,12 @@ impl<'a> CompactProductBuilder<'a> {
         let tableau_node = self.tableau.get_node(tab);
         let next_count = tableau_node.next_size();
         let (edge_start, edge_len) = self.behavior.edge_range(state);
-        let self_edge = (0..edge_len)
-            .rev()
-            .find(|&pos| self.behavior.edge_target(edge_start + pos) == state)
-            .map(|pos| edge_start + pos);
+        let self_edge = self.behavior.stutter_edge(state).or_else(|| {
+            (0..edge_len)
+                .rev()
+                .find(|&pos| self.behavior.edge_target(edge_start + pos) == state)
+                .map(|pos| edge_start + pos)
+        });
 
         self.scratch_links.clear();
         for next_pos in 0..next_count {
@@ -375,7 +377,7 @@ impl<'a> CompactProductBuilder<'a> {
                     ) else {
                         continue;
                     };
-                    if next_state < state && link_targets[start..].contains(&target) {
+                    if link_targets[start..].contains(&target) {
                         continue;
                     }
                     link_targets.push(target);
@@ -410,8 +412,9 @@ pub(crate) fn build_compact_product(
             }
         }
     }
-    for state in 0..behavior.node_count() {
-        builder.expand(state, state as u32);
+    for state in behavior.expansion_order() {
+        let epoch = u32::try_from(behavior.expand_rank(state as usize)).unwrap_or(u32::MAX);
+        builder.expand(state as usize, epoch);
     }
     builder.finish()
 }
@@ -427,13 +430,23 @@ pub(crate) fn build_compact_from_behavior(
     let mut link_spans = Vec::with_capacity(state_count);
     let mut link_targets = Vec::new();
     let mut link_checks = BitMatrix::new(action_checks.width());
+    let limits = behavior.merge_limits();
     for state in 0..state_count {
         let (edge_start, edge_len) = behavior.edge_range(state);
         let start = link_targets.len();
+        let rank = behavior.expand_rank(state);
+        let marks = limits.get(&state).map_or(&[][..], Vec::as_slice);
         for pos in 0..edge_len {
             let edge_idx = edge_start + pos;
             let target = behavior.edge_target(edge_idx) as u32;
-            if (target as usize) < state && link_targets[start..].contains(&target) {
+            let limit = marks
+                .iter()
+                .rev()
+                .find(|&&(offset, _)| offset <= pos)
+                .map_or(rank, |&(_, expanded)| expanded);
+            if behavior.expand_rank(target as usize) < limit
+                && link_targets[start..].contains(&target)
+            {
                 continue;
             }
             link_targets.push(target);

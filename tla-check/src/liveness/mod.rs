@@ -6,6 +6,8 @@ pub mod bt_graph;
 pub(crate) mod compact_bits;
 pub(crate) mod compact_check;
 pub mod compact_graph;
+#[cfg(test)]
+mod compact_order_tests;
 pub(crate) mod compact_product;
 #[cfg(test)]
 mod compact_tests;
