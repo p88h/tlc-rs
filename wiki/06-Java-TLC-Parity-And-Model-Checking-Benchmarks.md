@@ -172,7 +172,7 @@ Run the check. It needs no jar:
 | `new` | Different text, not in `known.tsv` | Fail |
 | `stale` | Same text, in `known.tsv` | Fail. Remove the row. |
 
-Until `tlc-rs` accepts `-noTE`, `15` of the `20` cases compare only the usage error of `tlc-rs`. They do not measure model checking. Support for `-noTE` is the first TLC `1.8` feature that makes this ruler useful.
+`tlc-rs` accepts `-noTE`, `-noGenerateSpecTEBin`, and `-noTEBin` as TLC `1.8` reads them. Each case now measures model checking or startup, not a `tlc-rs` usage error. No case is `equal` yet. Each `known.tsv` row names the remaining differences of its case.
 
 1. When a TLC `1.8` feature lands, remove the rows of the cases that it makes equal.
 2. After a fixture change, regenerate `expected/` by hand with `tlc18-oracle`.
