@@ -21,7 +21,7 @@ const SINGLE_USES: usize = 15;
 const FOLD_LARGE: usize = 16;
 const BYTES_LARGE: usize = 17;
 const COUNTERS: usize = 18;
-const LARGE_LEN: u64 = crate::tool::fp_reuse::MIN_TERM_LEN;
+const LARGE_LEN: u64 = 64;
 
 static TOTALS: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
 static REPORTED: AtomicBool = AtomicBool::new(false);

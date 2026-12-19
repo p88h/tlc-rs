@@ -2,7 +2,7 @@ use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Instant;
 
-use tla_value::{state_fingerprint_opt, Fp64, Fp64Term, Value};
+use tla_value::{state_fingerprint_opt, Fp64, Value};
 
 use super::fp_reuse::{push, quiet, top};
 use crate::modules::{set_current_state, set_random_worker};
@@ -45,20 +45,14 @@ fn one_changed(parent: &[Value], round: i32) -> Arc<StateMut> {
     Arc::new(StateMut::from_values(values))
 }
 
-fn all_changed(parent: &[Value]) -> Arc<StateMut> {
-    let copies = parent.iter().map(|v| v.deep_copy().expect("a copy"));
-    Arc::new(StateMut::from_values(copies.collect()))
-}
-
 fn reused(fp64: &Fp64, state: &StateMut) -> u64 {
-    let frame = top().expect("a frame");
     if quiet() {
-        if let Some(fp) = frame.identical_fp(state) {
+        if let Some(fp) = top().and_then(|frame| frame.identical_fp(state)) {
             return fp;
         }
     }
     state
-        .with_values(|slots| frame.fold(fp64, slots))
+        .with_values(|slots| state_fingerprint_opt(fp64, slots))
         .expect("a fold")
 }
 
@@ -104,79 +98,32 @@ fn framed(label: &str, fp64: &Fp64, parent: &Arc<StateMut>, states: &[Arc<StateM
 
 #[test]
 #[ignore]
-fn fp_reuse_bench_one_changed_slot_of_twenty_two() {
+fn fp_reuse_bench_identical_and_changed_successors_of_twenty_two_slots() {
     let _gate = tla_intern::exclusive();
     let fp64 = Fp64::from_index(0).expect("a polynomial");
     let values = parent();
     let parent = Arc::new(StateMut::from_values(values.clone()));
-    let states: Vec<_> = (0..64).map(|round| one_changed(&values, round)).collect();
-    let fresh: Vec<_> = (0..64).map(|_| all_changed(&values)).collect();
+    let changed: Vec<_> = (0..64).map(|round| one_changed(&values, round)).collect();
     let same = vec![Arc::new(StateMut::from_values(values.clone()))];
     fp64.freeze_interned();
-    for value in &values {
-        let term = Fp64Term::of(&fp64, value).expect("a fold").expect("a term");
-        print!("{} ", term.len());
-    }
-    println!("bytes per slot");
-    plain("plain fold, one slot changed", &fp64, &states);
-    for k in [1, 4, 16, 64] {
+    plain("plain fold, one slot changed", &fp64, &changed);
+    for k in [1, 4] {
         framed(
-            &format!("reuse, one slot changed, {k} successors per frame"),
+            &format!("frame, one slot changed, {k} successors per frame"),
             &fp64,
             &parent,
-            &states,
+            &changed,
             k,
         );
     }
     plain("plain fold, identical successor", &fp64, &same);
-    framed(
-        "reuse, identical successor (PR-B)",
-        &fp64,
-        &parent,
-        &same,
-        4,
-    );
-    plain("plain fold, all slots changed", &fp64, &fresh);
-    framed("reuse, all slots changed", &fp64, &parent, &fresh, 4);
-}
-
-#[test]
-#[ignore]
-fn fp_reuse_bench_term_apply_against_fold() {
-    let _gate = tla_intern::exclusive();
-    let fp64 = Fp64::from_index(0).expect("a polynomial");
-    let mut values: Vec<_> = (0..5).map(|index| slot(index, 1)).collect();
-    values.push(Value::set(vec![Value::Int(1), Value::Int(2)], false));
-    values.push(Value::tuple(vec![
-        Value::Int(1),
-        Value::Int(2),
-        Value::Int(3),
-    ]));
-    values.push(car(2));
-    fp64.freeze_interned();
-    for (index, value) in values.iter().enumerate() {
-        let term = Fp64Term::of(&fp64, value).expect("a fold").expect("a term");
-        let started = Instant::now();
-        let mut acc = fp64.new_fp();
-        for _ in 0..RUNS {
-            acc = value.fingerprint(&fp64, acc).expect("a fold");
-        }
-        let fold = started.elapsed().as_nanos() as f64 / RUNS as f64;
-        let started = Instant::now();
-        for _ in 0..RUNS {
-            acc = term.apply(&fp64, acc);
-        }
-        let apply = started.elapsed().as_nanos() as f64 / RUNS as f64;
-        let started = Instant::now();
-        for _ in 0..RUNS {
-            let len = Fp64Term::byte_len(&fp64, value).expect("a walk");
-            acc ^= Fp64Term::after_fold(&fp64, acc, acc, len.unwrap_or(0)).len();
-        }
-        let make = started.elapsed().as_nanos() as f64 / RUNS as f64;
-        black_box(acc);
-        println!(
-            "fp_reuse bench: value {index}, {} bytes: fold {fold:.1} ns, term {apply:.1} ns, term made after the fold {make:.1} ns",
-            term.len()
+    for k in [1, 4] {
+        framed(
+            &format!("frame, identical successor, {k} successors per frame"),
+            &fp64,
+            &parent,
+            &same,
+            k,
         );
     }
 }

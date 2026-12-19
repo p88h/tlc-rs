@@ -12,24 +12,32 @@ updated: 2026-12-19
 Each successor fingerprint folds every slot again.
 Unchanged slots are the same objects as the parent slots.
 
-## 2. Algebra
+## 2. Design (`tla-eval/src/tool/fp_reuse.rs`)
 
-The fold is affine over GF(2) in its seed:
-`fold(fp, v) = fp * x^(8*len(v)) mod P xor fold(0, v)`.
-
-| Name | Content |
-| :--- | :--- |
-| `Fp64Term` | `fold(0, v)` and `len(v)`, the byte length of the encoding of `v` |
-| `Fp64::shift(fp, n)` | `fp * x^(8n) mod P`: one 4-bit table per set bit of `n/8`, then `n mod 8` zero bytes |
-| `apply(fp)` | `shift(fp, len) xor fold(0, v)` |
-
-## 3. Design (`tla-eval/src/tool/fp_reuse.rs`)
-
-1. `get_next_states` pushes a frame with the parent state.
+1. `get_next_states` pushes a frame with the parent state, when the parent fingerprint is known or the counters are on.
 2. PR-B: the frame keeps the parent fingerprint from the worker `set_current_state` hook, if the hook names the same `Arc`.
 3. PR-B: a state whose every slot is the parent object gets the parent fingerprint, before the SYMMETRY search.
-4. PR-C: the first use of a shared compound slot folds it and makes its term. Later uses apply the term.
-5. PR-C: a slot with `len < 64` bytes keeps the plain fold. A thread hint remembers it for 256 frames.
+
+## 3. PR-C is not in this change
+
+PR-C reused a term `fold(0, v)` and `len(v)` for a shared compound slot. Its measurements did not show a gain larger than the noise.
+
+| Evidence | Value |
+| :--- | ---: |
+| Micro-benchmark, plain fold, 22 slots | 994 ns |
+| PR-C, 1 successor per frame | 1311 ns (+32%) |
+| PR-C, 4 successors per frame | 638 ns |
+| `TwoPhaseCommit`, successors per frame | 2.07 |
+| End-to-end, PR-B and PR-C, `-workers 1` | -2.1% to +1.6% |
+| Noise between runs | about 2% |
+
+The first use of a slot walked the value two times: the fold, then a byte length walk.
+That walk was a third copy of the TLC encoding layout.
+Do not add PR-C again before these steps:
+
+1. Make the term and the byte length in one counting fold.
+2. Run the issue 92 A/B plan: 5 pairs, `-workers 1` and `-workers 8`, CPU seconds per distinct state, with spread.
+3. Show a gain larger than the spread.
 
 ## 4. Guards
 
@@ -39,7 +47,7 @@ The fold is affine over GF(2) in its seed:
 | No hook, main-thread hook, other `Arc` | No PR-B |
 | Call stack, coverage, value source recording | Plain fold |
 | `TLARS_FP_STATS` on | Plain fold (the counters measure the baseline) |
-| Slot is `Ext`, lazy, `Undef` or null, at any depth | Plain fold |
+| Slot is `Ext`, lazy, `Undef` or null | Plain fold |
 
 Debug builds compare every reused fingerprint with the plain fold (`debug_assert_eq`).
 
@@ -66,22 +74,23 @@ SYMMETRY models fold most successors under a permutation. Reuse does not apply t
 
 Command: `cargo test --release -p tla-eval --lib fp_reuse_bench -- --ignored --nocapture`.
 
-| Case (22 slots, 1M fingerprints) | Plain | Reuse |
+| Case (22 slots, 1M fingerprints) | Plain | PR-B frame |
 | :--- | ---: | ---: |
-| One slot changed, 1 successor per frame | 985 ns | 1228 ns |
-| One slot changed, 4 per frame | 985 ns | 634 ns |
-| One slot changed, 16 per frame | 985 ns | 479 ns |
-| Identical successor (PR-B) | 977 ns | 37 ns |
-| All slots changed | 995 ns | 809 ns |
+| One slot changed, 1 successor per frame | 1017 ns | 1030 ns |
+| One slot changed, 4 per frame | 1017 ns | 1028 ns |
+| Identical successor, 1 per frame | 1011 ns | 40 ns |
+| Identical successor, 4 per frame | 1011 ns | 31 ns |
 
 ## 7. End-to-end (cycles per generated state, median of 5, `-workers 1`)
 
-| Model | PR-B only | PR-B and PR-C |
-| :--- | ---: | ---: |
-| `ElevatorSafetyMedium`, 2 elevators | -0.8% | -2.1% |
-| bench `Sets` | -0.7% | -0.5% |
-| bench `UploadPipeline` | +1.3% | +1.6% |
-| bench `Wallet` | -1.4% | -0.1% |
-| `MCCheckpointCoordinationFailure` | +2.0% | +1.4% |
+| Model | PR-B |
+| :--- | ---: |
+| `ElevatorSafetyMedium`, 2 elevators | -0.8% |
+| bench `Sets` | -0.7% |
+| bench `UploadPipeline` | +1.3% |
+| bench `Wallet` | -1.4% |
+| `MCCheckpointCoordinationFailure` | +2.0% |
 
 The noise between runs on this laptop is about 2%.
+These medians do not complete the issue 92 plan.
+Before merge, put the A/B pairs for `-workers 1` and `-workers 8`, with spread, in the PR body.
