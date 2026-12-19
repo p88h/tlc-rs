@@ -49,3 +49,16 @@ fn the_symmetry_model_verdict_follows_the_fingerprint_like_tlc() {
         }
     }
 }
+
+#[test]
+fn a_view_successor_inconsistent_with_the_tableau_does_not_hide_its_twin() {
+    for fp_index in [0, 1, 14, 30, 37, 78] {
+        for workers in [1, 2, 4] {
+            assert_eq!(
+                verdict("LivenessViewOrder", fp_index, workers),
+                Outcome::Finished(TLC_TEMPORAL_PROPERTY_VIOLATED),
+                "fp {fp_index}, {workers} workers"
+            );
+        }
+    }
+}

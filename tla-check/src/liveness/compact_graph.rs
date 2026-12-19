@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::bt_graph::{CheckBits, CheckMask};
 use super::compact_bits::BitMatrix;
 use super::solution::OrderOfSolution;
@@ -116,6 +118,7 @@ pub struct CompactBehaviorGraph {
     has_dup_edges: bool,
     expand_seq: Vec<u32>,
     expanded: u32,
+    rerecords: Vec<(u32, u32, u32)>,
     gen_spans: Vec<u64>,
     gen_u8: Vec<u8>,
     gen_u32: Vec<u32>,
@@ -148,6 +151,7 @@ impl CompactBehaviorGraph {
             has_dup_edges: false,
             expand_seq: Vec::new(),
             expanded: 0,
+            rerecords: Vec::new(),
             gen_spans: Vec::new(),
             gen_u8: Vec::new(),
             gen_u32: Vec::new(),
@@ -164,6 +168,7 @@ impl CompactBehaviorGraph {
         self.has_dup_edges = false;
         self.expand_seq.clear();
         self.expanded = 0;
+        self.rerecords.clear();
         self.gen_spans.clear();
         self.gen_u8.clear();
         self.gen_u32.clear();
@@ -216,6 +221,17 @@ impl CompactBehaviorGraph {
             EMPTY_SLOT => (1u64 << 32) | node as u64,
             seq => seq as u64,
         }
+    }
+
+    pub(crate) fn merge_limits(&self) -> HashMap<usize, Vec<(usize, u64)>> {
+        let mut limits: HashMap<usize, Vec<(usize, u64)>> = HashMap::new();
+        for &(node, offset, expanded) in &self.rerecords {
+            limits
+                .entry(node as usize)
+                .or_default()
+                .push((offset as usize, expanded as u64));
+        }
+        limits
     }
 
     pub(crate) fn expansion_order(&self) -> Vec<u32> {
@@ -334,6 +350,14 @@ impl CompactBehaviorGraph {
         }
     }
 
+    pub(crate) fn stutter_edge(&self, node: usize) -> Option<usize> {
+        let mut last = None;
+        self.for_each_generation_pos(node, |pos| last = Some(pos));
+        let (start, len) = self.edge_range(node);
+        last.filter(|&pos| pos < len && self.edge_target(start + pos) == node)
+            .map(|pos| start + pos)
+    }
+
     fn find_or_add(&mut self, fp: u64) -> usize {
         if let Some(existing) = self.fp_table.get(fp, &self.fps) {
             return existing as usize;
@@ -389,6 +413,10 @@ impl CompactBehaviorGraph {
         let (old_start, old_len) = self.edge_range(from);
         if old_len > 0 || step.has_dup_fp {
             self.has_dup_edges = true;
+        }
+        if old_len > 0 {
+            self.rerecords
+                .push((from as u32, old_len as u32, self.expanded));
         }
         let new_start = self.edge_targets.len();
         let total_len = old_len + target_ids.len();
@@ -458,8 +486,15 @@ impl CompactBehaviorGraph {
         }
         self.node_spans[from] =
             NODE_DONE_BIT | ((total_len as u64) << NODE_LEN_SHIFT) | (new_start as u64);
-        if self.any_tableau {
+        if self.any_tableau && old_len == 0 {
             self.store_generation(from, target_ids.len(), step.generation);
+        } else if self.any_tableau {
+            let shifted: Vec<u32> = step
+                .generation
+                .iter()
+                .map(|&pos| pos + old_len as u32)
+                .collect();
+            self.store_generation(from, target_ids.len(), &shifted);
         }
     }
 

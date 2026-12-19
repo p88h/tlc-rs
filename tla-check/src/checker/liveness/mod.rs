@@ -43,7 +43,7 @@ impl Liveness {
         let Some(temporal) = parse_liveness(tool)? else {
             return Ok(None);
         };
-        let has_symmetry = {
+        let has_dup_fps = {
             let config = &lock(&tool.spec).config;
             let has_symmetry = !config.symmetry.is_empty();
             if has_symmetry {
@@ -52,13 +52,13 @@ impl Liveness {
             if !config.constraints.is_empty() || !config.action_constraints.is_empty() {
                 sink::print_warning(ec::TLC_FEATURE_LIVENESS_CONSTRAINTS, &[]);
             }
-            has_symmetry
+            has_symmetry || !config.view.is_empty()
         };
         let solutions = process_liveness(&temporal)?;
         if !solutions.is_empty() {
             report::implied_branches(solutions.len());
         }
-        let graph = CompactBehaviorGraph::from_solutions(&solutions, has_symmetry);
+        let graph = CompactBehaviorGraph::from_solutions(&solutions, has_dup_fps);
         let plan = EvalPlan::new(&solutions);
         Ok(Some(Liveness {
             graph,
@@ -159,8 +159,8 @@ impl Liveness {
             let current_fp = tool.state_fingerprint(current)?;
             let next_fp = tool.state_fingerprint(next)?;
             let successors = [
-                (Arc::clone(next), next_fp),
                 (Arc::clone(current), current_fp),
+                (Arc::clone(next), next_fp),
             ];
             let step = self.plan.prepare_step(
                 tool,

@@ -232,10 +232,12 @@ impl<'a> CompactProductBuilder<'a> {
         let tableau_node = self.tableau.get_node(tab);
         let next_count = tableau_node.next_size();
         let (edge_start, edge_len) = self.behavior.edge_range(state);
-        let self_edge = (0..edge_len)
-            .rev()
-            .find(|&pos| self.behavior.edge_target(edge_start + pos) == state)
-            .map(|pos| edge_start + pos);
+        let self_edge = self.behavior.stutter_edge(state).or_else(|| {
+            (0..edge_len)
+                .rev()
+                .find(|&pos| self.behavior.edge_target(edge_start + pos) == state)
+                .map(|pos| edge_start + pos)
+        });
 
         self.scratch_links.clear();
         for next_pos in 0..next_count {
@@ -428,14 +430,21 @@ pub(crate) fn build_compact_from_behavior(
     let mut link_spans = Vec::with_capacity(state_count);
     let mut link_targets = Vec::new();
     let mut link_checks = BitMatrix::new(action_checks.width());
+    let limits = behavior.merge_limits();
     for state in 0..state_count {
         let (edge_start, edge_len) = behavior.edge_range(state);
         let start = link_targets.len();
         let rank = behavior.expand_rank(state);
+        let marks = limits.get(&state).map_or(&[][..], Vec::as_slice);
         for pos in 0..edge_len {
             let edge_idx = edge_start + pos;
             let target = behavior.edge_target(edge_idx) as u32;
-            if behavior.expand_rank(target as usize) < rank
+            let limit = marks
+                .iter()
+                .rev()
+                .find(|&&(offset, _)| offset <= pos)
+                .map_or(rank, |&(_, expanded)| expanded);
+            if behavior.expand_rank(target as usize) < limit
                 && link_targets[start..].contains(&target)
             {
                 continue;

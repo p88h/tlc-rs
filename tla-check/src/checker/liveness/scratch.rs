@@ -8,7 +8,7 @@ use tla_value::Value;
 use crate::liveness::bt_graph::CheckBits;
 
 use super::atoms::{ActionAtom, StateAtom, SubscriptAtom};
-use super::order::successor_order;
+use super::order::{stutter_index, successor_order};
 use super::plan::{EdgeEvalCtx, EvalPlan};
 
 pub(crate) struct PreparedLiveStep {
@@ -64,8 +64,12 @@ impl EvalPlan {
         scratch: &mut EvalScratch,
     ) -> VResult<PreparedLiveStep> {
         let any_tableau = self.solutions.iter().any(|s| s.tableau.is_some());
+        let stutter = match current {
+            State::Mut(state) if any_tableau => stutter_index(state, current_fp, successors)?,
+            _ => None,
+        };
         let (ordered, generation, has_dup_fp) =
-            successor_order(successors, multiplier, any_tableau)?;
+            successor_order(successors, multiplier, any_tableau, stutter)?;
         let memoize = !tla_eval::coverage::enabled();
         let state_atoms_len = self.state_atoms.len();
         let subscripts_len = self.subscripts.len();

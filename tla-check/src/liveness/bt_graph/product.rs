@@ -149,11 +149,19 @@ impl<'a> ProductBuilder<'a> {
         let state_node = behavior.node(state);
         let state_fp = state_node.fp;
         let state_checks = state_node.checks_bits();
-        let self_checks = state_node
-            .successors()
-            .iter()
-            .rev()
-            .find(|successor| successor.fp == state_fp)
+        let successors = state_node.successors();
+        let stutter = state_node
+            .generation_order()
+            .last()
+            .map(|&position| &successors[position as usize])
+            .filter(|successor| successor.fp == state_fp);
+        let self_checks = stutter
+            .or_else(|| {
+                successors
+                    .iter()
+                    .rev()
+                    .find(|successor| successor.fp == state_fp)
+            })
             .map(|successor| successor.checks_bits().clone())
             .unwrap_or_default();
         let mut links: Vec<BtLink> = Vec::new();
@@ -170,7 +178,6 @@ impl<'a> ProductBuilder<'a> {
                 });
             }
         }
-        let successors = state_node.successors();
         for &position in state_node.generation_order() {
             let successor = &successors[position as usize];
             let next_state = behavior.target_of(successor);
