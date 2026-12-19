@@ -140,9 +140,46 @@ Fetch the pinned TLC `v1.8.0` jar beside the `v1.7.4` jar only when you need it:
 
 1. Run `./target/release/xtask fetch-oracle --with-tlc18`.
 2. Run `./target/release/xtask doctor` and read the `jar 1.8` item. `doctor` checks only `.refs/tla2tools-1.8.0.jar`.
-3. Do not pass `tla2tools-1.8.0.jar` to the rulers. The rulers use the `v1.7.4` jar.
+3. Do not pass `tla2tools-1.8.0.jar` to the `v1.7.4` rulers. Only `tlc18-oracle` uses the `v1.8.0` jar.
 
 | Jar | File in `.refs/` | SHA-256 | Size | Fetch command |
 |---|---|---|---|---|
 | TLC `v1.7.4` (rev `5a47802`) | `tla2tools.jar` | `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88` | `2,274,532 B` | `cargo xtask fetch-oracle` |
 | TLC `v1.8.0` (rev `7c00e6c`) | `tla2tools-1.8.0.jar` | `b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7` | `4,515,105 B` | `cargo xtask fetch-oracle --with-tlc18` |
+
+### 4.1 Additive TLC `v1.8.0` Fixture Ruler (`tlc18-check`)
+
+The `tlc18-check` ruler compares `tlc-rs` with TLC `v1.8.0` on `20` small cases in `xtask/tlc18-fixtures/`. It does not change the `v1.7.4` rulers or their golden files.
+
+| Item | Location | Content |
+|---|---|---|
+| Case list | `xtask/tlc18-fixtures/cases.tsv` | `id`, `spec`, `cfg`, `args`. Each case uses `-workers 1 -fp 0 -seed 1 -noTE`, unless it tests these options. |
+| Expected text | `xtask/tlc18-fixtures/expected/<id>.out` | Normalized TLC `v1.8.0` stdout, stderr, and `status exit:N` line |
+| Ledger | `xtask/tlc18-fixtures/known.tsv` | `id`, a short reason, and the SHA-256 of the masked `tlc-rs` text for each known difference |
+| `1.8` masks | `xtask/src/domain/tlc18.rs` | Version banner, standard-module folder and jar path, usage program name, trace-exploration epoch |
+
+Run the check. It needs no jar:
+
+```sh
+./target/release/xtask tlc18-check --binary target/release/tlc-rs --work /tmp/tlcrs-tlc18-check
+```
+
+| Status | Condition | Result |
+|---|---|---|
+| `equal` | Same text, not in `known.tsv` | Pass |
+| `known` | Different text, in `known.tsv`, same SHA-256 | Pass |
+| `changed` | Different text, in `known.tsv`, other SHA-256 | Fail. Read the text with `--outputs`, then update the row. |
+| `new` | Different text, not in `known.tsv` | Fail |
+| `stale` | Same text, in `known.tsv` | Fail. Remove the row. |
+
+Until `tlc-rs` accepts `-noTE`, `15` of the `20` cases compare only the usage error of `tlc-rs`. They do not measure model checking. Support for `-noTE` is the first TLC `1.8` feature that makes this ruler useful.
+
+1. When a TLC `1.8` feature lands, remove the rows of the cases that it makes equal.
+2. After a fixture change, regenerate `expected/` by hand with `tlc18-oracle`.
+3. `tlc18-oracle` runs each case two times and refuses a case with two different outputs.
+4. A signal or a timeout of `tlc-rs` fails the check, also for a case in `known.tsv`.
+
+```sh
+./target/release/xtask fetch-oracle --with-tlc18
+./target/release/xtask tlc18-oracle --jar .refs/tla2tools-1.8.0.jar [--java <java>] --work /tmp/tlcrs-tlc18-oracle
+```

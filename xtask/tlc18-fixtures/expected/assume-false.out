@@ -1,0 +1,11 @@
+TLC2 Version <VERSION>
+Running breadth-first search Model-Checking with fp <FP> and seed <SEED> with 1 worker on <CORES> cores with <HEAP>MB heap and <OFFHEAP>MB offheap memory [pid: <PID>] (<ENV>).
+Parsing file <SPECDIR>/AssumeFalse.tla
+Parsing file <STDLIB>/Naturals.tla (jar:file:<JAR>!/tla2sany/StandardModules/Naturals.tla)
+Semantic processing of module Naturals
+Semantic processing of module AssumeFalse
+Linting of module AssumeFalse
+Starting... (<DATETIME>)
+Error: Assumption line 4, col 8 to line 4, col 12 of module AssumeFalse is false.
+Finished in <DURATION> at (<DATETIME>)
+status exit:10

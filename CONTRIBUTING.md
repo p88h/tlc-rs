@@ -70,7 +70,21 @@ cargo run --release -q -p xtask -- pcal-crc --corpus corpus/pcal-examples
 ```
 
    To also fetch the pinned TLC `v1.8.0` jar (`.refs/tla2tools-1.8.0.jar`), run `cargo xtask fetch-oracle --with-tlc18`.
-   The rulers use only the `v1.7.4` jar. `doctor` reports the `v1.8.0` jar as an advisory line only.
+   The `v1.7.4` rulers use only the `v1.7.4` jar. `doctor` reports the `v1.8.0` jar as an advisory line only.
+
+   Also run the additive TLC `v1.8.0` fixture ruler. It needs no jar:
+
+```sh
+./target/release/xtask tlc18-check --binary target/release/tlc-rs --work /tmp/tlcrs-tlc18-check
+```
+
+   The ruler reads `xtask/tlc18-fixtures/known.tsv`, the known-differences ledger (`id`, short reason, SHA-256 of the masked `tlc-rs` text). Obey these rules:
+
+   1. Do not add a row for a new difference without a reason that names the TLC `1.8` behavior.
+   2. When a TLC `1.8` feature makes a case equal, remove its row in the same pull request. A `stale` row fails the check.
+   3. When a change alters the `tlc-rs` text of a known case, the case is `changed` and the check fails. Read the text with `--outputs <folder>`. Then write its SHA-256 in the row.
+   4. After a fixture change, regenerate `expected/` with `./target/release/xtask tlc18-oracle --jar .refs/tla2tools-1.8.0.jar [--java <java>] --work /tmp/tlcrs-tlc18-oracle`.
+   5. Do not add a `1.8` mask to the `v1.7.4` normalizer (`xtask/src/domain/normalizer.rs`). Put `1.8` masks in `xtask/src/domain/tlc18.rs`.
 
 5. Open a pull request against `next` (or `rc/vX.Y.Z` with a `Fixes: <sha>` trailer) and complete [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md).
 

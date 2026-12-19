@@ -1,0 +1,4 @@
+TLC2 Version <VERSION>
+Error: at least one worker required.
+Usage: <TLC> [-help] [-option] inputfile
+status exit:1

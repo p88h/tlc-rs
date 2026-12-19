@@ -1,7 +1,6 @@
 use super::*;
+use crate::app::test_support::{echo_runner, EchoRunner, FakeStager};
 use crate::domain::run::RawRun;
-use std::cell::RefCell;
-use std::path::PathBuf;
 use std::time::Duration;
 
 struct FakeDigest;
@@ -12,40 +11,8 @@ impl TextDigest for FakeDigest {
     }
 }
 
-struct FakeStager;
-
-impl FixtureStager for FakeStager {
-    fn stage(&self, _: &Path, work: &Path, id: &str, attempt: u32) -> Result<PathBuf> {
-        Ok(work.join(id).join(format!("attempt-{attempt}")))
-    }
-}
-
-/// Responde por caso; `flaky` faz o caso mudar a cada chamada.
-struct FakeRunner {
-    calls: RefCell<u32>,
-    flaky: bool,
-    status: RunStatus,
-}
-
-impl CommandRunner for FakeRunner {
-    fn run(&self, args: &[String], dir: &Path) -> Result<RawRun> {
-        *self.calls.borrow_mut() += 1;
-        let n = if self.flaky { *self.calls.borrow() } else { 0 };
-        Ok(RawRun {
-            status: self.status.clone(),
-            stdout: format!("args {} em {} #{n}\n", args.join(" "), dir.display()).into_bytes(),
-            stderr: Vec::new(),
-            elapsed: Duration::from_millis(1),
-        })
-    }
-}
-
-fn runner(flaky: bool, status: RunStatus) -> FakeRunner {
-    FakeRunner {
-        calls: RefCell::new(0),
-        flaky,
-        status,
-    }
+fn runner(flaky: bool, status: RunStatus) -> EchoRunner {
+    echo_runner("", flaky, status)
 }
 
 #[test]
@@ -218,7 +185,7 @@ fn agent_help_cases_are_checked_against_the_sealed_texts_and_not_against_the_jar
 #[test]
 fn a_case_that_does_not_repeat_or_does_not_finish_is_refused() {
     let cases = parse_cases("id\texpect\targs\tfiles\na\tsame\t-help\t\n").expect("lista");
-    let run = |runner: &FakeRunner| {
+    let run = |runner: &EchoRunner| {
         run_cases(
             &cases,
             Path::new("/fixtures"),

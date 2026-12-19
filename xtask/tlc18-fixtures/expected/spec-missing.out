@@ -1,0 +1,22 @@
+TLC2 Version <VERSION>
+Running breadth-first search Model-Checking with fp <FP> and seed <SEED> with 1 worker on <CORES> cores with <HEAP>MB heap and <OFFHEAP>MB offheap memory [pid: <PID>] (<ENV>).
+
+Fatal errors while parsing TLA+ spec in file Nope
+
+Unknown location
+
+Cannot find source file for module Nope
+*** Errors: 1
+
+Unknown location
+
+Cannot find source file for module Nope
+
+
+
+Starting... (<DATETIME>)
+Error: Parsing or semantic analysis failed.
+Finished in <DURATION> at (<DATETIME>)
+--- stderr ---
+File does not exist: <SPECDIR>/./Nope.tla while looking in these directories: <SPECDIR>, , classpath:/tla2sany/StandardModules, classpath:/
+status exit:150

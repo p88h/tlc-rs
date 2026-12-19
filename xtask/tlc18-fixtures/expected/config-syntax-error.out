@@ -1,0 +1,6 @@
+TLC2 Version <VERSION>
+Running breadth-first search Model-Checking with fp <FP> and seed <SEED> with 1 worker on <CORES> cores with <HEAP>MB heap and <OFFHEAP>MB offheap memory [pid: <PID>] (<ENV>).
+Error: TLC found an error in the configuration file at line 2
+It was expecting a keyword, but did not find it.
+Finished in <DURATION> at (<DATETIME>)
+status exit:151

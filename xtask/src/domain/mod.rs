@@ -16,4 +16,5 @@ pub mod run;
 pub mod search_census;
 pub mod search_summary;
 pub mod spec_case;
+pub mod tlc18;
 pub mod verdict;

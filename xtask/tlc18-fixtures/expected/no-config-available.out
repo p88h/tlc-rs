@@ -1,0 +1,5 @@
+TLC2 Version <VERSION>
+Running breadth-first search Model-Checking with fp <FP> and seed <SEED> with 1 worker on <CORES> cores with <HEAP>MB heap and <OFFHEAP>MB offheap memory [pid: <PID>] (<ENV>).
+Error: TLC encountered the following error when trying to read the configuration file NoCfg.cfg:
+File not found.
+status exit:151

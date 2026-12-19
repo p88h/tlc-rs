@@ -4,11 +4,15 @@ use std::path::Path;
 
 use crate::domain::errors::{Result, XtaskError};
 use crate::domain::ports::FileHasher;
-use crate::domain::run::PINNED_JAR_SHA256;
+use crate::domain::run::{PINNED_JAR_SHA256, PINNED_TLC18_JAR_SHA256};
 
 /// Confere o SHA-256 do jar contra o pinado e devolve o hash.
 pub fn verify_pinned_jar(hasher: &dyn FileHasher, jar: &Path) -> Result<String> {
     verify_jar(hasher, jar, PINNED_JAR_SHA256)
+}
+
+pub fn verify_tlc18_jar(hasher: &dyn FileHasher, jar: &Path) -> Result<String> {
+    verify_jar(hasher, jar, PINNED_TLC18_JAR_SHA256)
 }
 
 pub fn verify_jar(hasher: &dyn FileHasher, jar: &Path, expected: &str) -> Result<String> {
@@ -45,7 +49,6 @@ mod tests {
 
     #[test]
     fn an_explicit_hash_is_the_one_checked_and_the_174_pin_is_not_implied() {
-        use crate::domain::run::PINNED_TLC18_JAR_SHA256;
         let jar = Path::new("/jar/tla2tools-1.8.0.jar");
         assert_eq!(
             verify_jar(
@@ -68,5 +71,20 @@ mod tests {
             "{message}"
         );
         assert!(verify_pinned_jar(&FixedHasher(PINNED_TLC18_JAR_SHA256), jar).is_err());
+    }
+
+    #[test]
+    fn the_tlc18_check_takes_only_the_18_pin() {
+        let jar = Path::new("/jar/tla2tools-1.8.0.jar");
+        assert_eq!(
+            verify_tlc18_jar(&FixedHasher(PINNED_TLC18_JAR_SHA256), jar).expect("the 1.8 pin"),
+            PINNED_TLC18_JAR_SHA256
+        );
+        let error =
+            verify_tlc18_jar(&FixedHasher(PINNED_JAR_SHA256), jar).expect_err("the 1.7.4 pin");
+        assert!(
+            error.to_string().contains(PINNED_TLC18_JAR_SHA256),
+            "{error}"
+        );
     }
 }
