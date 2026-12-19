@@ -49,6 +49,8 @@
 5. Restrict `rc/vX.Y.Z` Pull Requests to defect fixes (`Fixes: <sha>`), security hardening, parity fixes, and documentation.
 6. Promote `rc/vX.Y.Z` to `main` through one Release Promotion Pull Request after all release gates pass.
 7. Do not create any Git tag or GitHub Release without an explicit owner command naming `vX.Y.Z`.
+8. Do not increment a MINOR version for each Epic.
+9. Bundle multiple completed Epics into one owner-approved release milestone.
 
 ## 6. External Pull Request Zero-Trust Review Protocol
 
