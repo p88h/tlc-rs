@@ -23,15 +23,24 @@
 ## 3. Repository and CLI Boundaries
 
 1. Do not modify files or branches outside the active workspace repository.
-2. Preserve `100%` classic CLI behavior (`tlc-rs [options] <Spec>`) with `LOC <= 550`.
-3. Do not include code comments in added or modified Rust source lines.
-4. Keep the core workspace and the `tlc-rs` artifact at zero external crates (`0` dependencies).
-5. Allow external crates only in the separate `jit/` workspace and the `tlc-rs-jit` artifact.
-6. List every `jit/` crate with an exact version in `jit/deny.toml`.
-7. Require owner approval in a Pull Request for each new crate or version change in `jit/deny.toml`.
-8. Do not make any core crate depend on a `jit/` crate.
+2. Preserve `100%` classic CLI behavior (`tlc-rs [options] <Spec>`).
+3. Keep the core workspace and the `tlc-rs` artifact at zero external crates (`0` dependencies).
+4. Allow external crates only in the separate `jit/` workspace and the `tlc-rs-jit` artifact.
+5. List every `jit/` crate with an exact version in `jit/deny.toml`.
+6. Require owner approval in a Pull Request for each new crate or version change in `jit/deny.toml`.
+7. Do not make any core crate depend on a `jit/` crate.
 
-## 4. Linux-Inspired Branch and Release Governance
+## 4. Architecture and Design Patterns
+
+1. Structure every subsystem with **Hexagonal Architecture** (ports and adapters).
+2. Isolate domain logic from CLI, filesystem, process, and hardware adapters.
+3. Apply **SOLID Principles** across all modules, traits, and structs.
+4. Model each subsystem with **Domain-Driven Design** (ubiquitous language and bounded contexts).
+5. Keep every Rust source file at `LOC <= 540` lines maximum.
+6. Write self-documenting code with zero comments (`0` comments in added or modified Rust lines).
+7. Put technical explanations in versioned Markdown documentation, not in source code comments.
+
+## 5. Linux-Inspired Branch and Release Governance
 
 1. Branch topic work (`feat/<subsys>-<topic>`, `fix/<subsys>-<defect>`) from `next` or `rc/vX.Y.Z`.
 2. Open routine Pull Requests against `next` during the Merge Window.
