@@ -11,9 +11,8 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 TLC_RS = str(ROOT / "target" / "debug" / "tlc-rs")
-JAR_174 = str(ROOT / ".refs" / "tla2tools-v1.7.4.jar")
-JAR_180 = str(ROOT / ".refs" / "tla2tools-master-20261211.jar")
-SYM_DIR = ROOT / ".refs" / "tlaplus-v1.7.4" / "tlatools" / "org.lamport.tlatools" / "test-model" / "symmetry"
+JAR_180 = str(ROOT / ".refs" / "tla2tools-1.8.0.jar")
+SYM_DIR = ROOT / ".refs" / "tlaplus-v1.8.0" / "tlatools" / "org.lamport.tlatools" / "test-model" / "symmetry"
 
 HEADER = """---- MODULE DiffSpec ----
 EXTENDS Integers, Sequences, TLC
@@ -25,31 +24,31 @@ Next == UNCHANGED f
 CASES = {
     0: {
         "name": "neg_div_mod",
-        "jar": JAR_174,
+        "jar": JAR_180,
         "defs": "Inv == ((-7) \\div 3 = -3) /\\ ((-7) % 3 = 2) /\\ (7 \\div (-3) = -3) /\\ (7 % 3 = 1)\n",
         "cfg": "INIT Init\nNEXT Next\nINVARIANT Inv\n",
     },
     1: {
         "name": "dead_branch_div_zero",
-        "jar": JAR_174,
+        "jar": JAR_180,
         "defs": "Inv == (IF TRUE THEN 1 ELSE 1 \\div 0) = 1\n",
         "cfg": "INIT Init\nNEXT Next\nINVARIANT Inv\n",
     },
     2: {
         "name": "short_circuit_ops",
-        "jar": JAR_174,
+        "jar": JAR_180,
         "defs": "Inv == (~(FALSE /\\ f[99] = 0)) /\\ (TRUE \\/ f[99] = 0) /\\ (FALSE => f[99] = 0)\n",
         "cfg": "INIT Init\nNEXT Next\nINVARIANT Inv\n",
     },
     3: {
         "name": "let_rec_except",
-        "jar": JAR_174,
+        "jar": JAR_180,
         "defs": "Inv == LET r[i \\in 0..5] == IF i = 0 THEN 0 ELSE r[i - 1] + i IN [r EXCEPT ![3] = 100][5] = 15 /\\ [r EXCEPT ![3] = 100][3] = 100\n",
         "cfg": "INIT Init\nNEXT Next\nINVARIANT Inv\n",
     },
     4: {
         "name": "choose_filter_map",
-        "jar": JAR_174,
+        "jar": JAR_180,
         "defs": "Inv == (CHOOSE x \\in 1..5 : x * x > 10) = 4 /\\ {y * 2 : y \\in {z \\in 1..4 : z % 2 = 0}} = {4, 8}\n",
         "cfg": "INIT Init\nNEXT Next\nINVARIANT Inv\n",
     },
@@ -65,19 +64,19 @@ CASES = {
     },
     7: {
         "name": "strict_unused_ood",
-        "jar": JAR_174,
+        "jar": JAR_180,
         "defs": "P(x, n) == IF n = 0 THEN 0 ELSE x\nInv == P(f[99], 0) = 0\n",
         "cfg": "INIT Init\nNEXT Next\nINVARIANT Inv\n",
     },
     8: {
         "name": "strict_unused_print",
-        "jar": JAR_174,
+        "jar": JAR_180,
         "defs": "P(x, n) == IF n = 0 THEN 0 ELSE x\nInv == P(f[Print(7, 99)], 0) = 0\n",
         "cfg": "INIT Init\nNEXT Next\nINVARIANT Inv\n",
     },
     9: {
         "name": "strict_tuple_err_order",
-        "jar": JAR_174,
+        "jar": JAR_180,
         "defs": "P(x, y, z) == <<z, y, x>> = <<>>\nInv == P(f[99], f[50], f[70])\n",
         "cfg": "INIT Init\nNEXT Next\nINVARIANT Inv\n",
     },
@@ -261,7 +260,7 @@ def run_random_pair(seed: int, case_id: int) -> tuple[bool, str, str]:
             cwd=d, env=clean_env(), capture_output=True, text=True,
         )
         jv = subprocess.run(
-            ["java", "-cp", JAR_174, "tlc2.TLC", "-workers", "1", "-fp", "0", "-seed", "1", "-cleanup",
+            ["java", "-cp", JAR_180, "tlc2.TLC", "-noTE", "-workers", "1", "-fp", "0", "-seed", "1", "-cleanup",
              "-config", "DiffSpec.cfg", "DiffSpec.tla"],
             cwd=d, capture_output=True, text=True,
         )
@@ -285,7 +284,7 @@ def run_pair(case_id: int) -> tuple[bool, str]:
                 env=clean_env(), capture_output=True, text=True,
             )
             jv = subprocess.run(
-                ["java", "-cp", JAR_174, "tlc2.TLC", "-workers", "1", "-fp", fp, "-cleanup",
+                ["java", "-cp", JAR_180, "tlc2.TLC", "-noTE", "-workers", "1", "-fp", fp, "-cleanup",
                  "-config", str(SYM_DIR / "MC.cfg"), str(SYM_DIR / "MC.tla")],
                 capture_output=True, text=True,
             )
@@ -302,7 +301,7 @@ def run_pair(case_id: int) -> tuple[bool, str]:
             cwd=d, env=clean_env(), capture_output=True, text=True,
         )
         jv = subprocess.run(
-            ["java", "-cp", spec["jar"], "tlc2.TLC", "-workers", "1", "-fp", "0", "-seed", "1", "-cleanup",
+            ["java", "-cp", spec["jar"], "tlc2.TLC", "-noTE", "-workers", "1", "-fp", "0", "-seed", "1", "-cleanup",
              "-config", "DiffSpec.cfg", "DiffSpec.tla"],
             cwd=d, capture_output=True, text=True,
         )
