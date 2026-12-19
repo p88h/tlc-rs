@@ -30,7 +30,7 @@ TOPICS
   help by words:   --help-llm (it also takes loose words such as timeout or threads)
   executed:   -config, -deadlock, -fp, -seed, -workers, -maxSetSize, -nowarning, -continue, -terse, -view, -metadir, -cleanup, -depth
   executed, with their own line below:   -aril, -checkpoint, -coverage, -debug, -dfid, -difftrace, -dump, -generateSpecTE, -noGenerateSpecTE, -lncheck, -recover, -simulate, -tool, -userFile
-  accepted, no effect:   -modelcheck, -gzip, -fpbits, -fpmem
+  accepted, no effect:   -modelcheck, -gzip, -fpbits, -fpmem, -noGenerateSpecTEBin
   refused (exit 2):   none of the options (only some forms and combinations; topic refused-options)
   limits (off by default):   --tlcrs-max-time, --tlcrs-max-output, --tlcrs-max-memory, --tlcrs-max-disk and the variables TLCRS_MAX_TIME, TLCRS_MAX_OUTPUT, TLCRS_MAX_MEMORY, TLCRS_MAX_DISK
   history of runs (off by default):   --tlcrs-history, --tlcrs-home, --tlcrs-history-keep, --tlcrs-history-max-size, the variables TLCRS_HISTORY, TLCRS_HOME, TLCRS_HISTORY_KEEP, TLCRS_HISTORY_MAX_SIZE, and the command --tlcrs-runs with list, show, clean, query, summary, stop, pause and watch
@@ -48,7 +48,7 @@ OPTIONS TLC 2.19 HAS AND THIS PROGRAM ALSO RUNS
   -difftrace                  a trace shows only the variables that changed from the previous state
   -dump [dot options] <file>  writes the states of the search to <file> (the .dot or .dump suffix is added when it is missing)
   -generateSpecTE             turns on the Toolbox protocol and the SpecTE notice; the SpecTE pair itself is refused (exit 2) when the run ends with an error trace
-  -noGenerateSpecTE           disables -generateSpecTE; tlc-rs does not write a SpecTE pair unless -generateSpecTE is active
+  -noGenerateSpecTE, -noTE    disables -generateSpecTE; tlc-rs does not write a SpecTE pair unless -generateSpecTE is active; -noTE is read in any letter case, as TLC 1.8 reads it
   -lncheck <strategy>         liveness checking strategy: final and seqfinal check once, at the end; anything else keeps the periodic check
   -recover <dir>              resumes the search from a checkpoint that -checkpoint wrote in <dir> (a checkpoint of TLC 2.19 itself is refused, exit 2)
   -simulate [num=N,file=F]   random simulation instead of the breadth-first search; -depth sets the length of each trace and -seed the draw, and without num= it never ends; file=F writes each successful trace as F_<worker>_<trace>; temporal properties are checked on each trace
@@ -213,6 +213,7 @@ Refusals are tracked as work to do.
 @alias -dump general
 @alias -generateSpecTE general
 @alias -noGenerateSpecTE general
+@alias -noTE general
 @alias -lncheck general
 @alias -recover general
 @alias -simulate general
@@ -305,6 +306,12 @@ Accepted, no effect. Model checking is the only mode tlc-rs runs.
 @topic -gzip
 -gzip
 Accepted, no effect. TLC uses it for the value streams it writes to disk; tlc-rs keeps its state in memory.
+
+@topic -noGenerateSpecTEBin
+-noGenerateSpecTEBin, -noTEBin
+Accepted, no effect. TLC 1.8 uses it to stop the binary trace file of a trace-exploration spec. tlc-rs does not write that file. TLC 1.8 reads -noTEBin in any letter case and -noGenerateSpecTEBin only as written.
+
+@alias -noTEBin -noGenerateSpecTEBin
 
 @topic -metadir
 -metadir <path>
