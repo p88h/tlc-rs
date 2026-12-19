@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["tla-jit", "tla-metal", "jit-check", "tlc-rs-jit"]
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

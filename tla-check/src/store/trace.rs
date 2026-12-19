@@ -227,6 +227,45 @@ impl TraceLog {
         self.len.load(Ordering::Acquire)
     }
 
+    pub fn collect_fp_shards(&self, shards: usize, shift: u32) -> Vec<Vec<u64>> {
+        let total = self.len();
+        let mut buckets: Vec<Vec<u64>> = (0..shards).map(|_| Vec::new()).collect();
+        let mut idx = 0usize;
+        while idx < total {
+            let page_idx = idx >> PAGE_BITS;
+            let take = PAGE_LEN.min(total - idx);
+            if let Some(page) = self.pages[page_idx].get() {
+                for slot in 0..take {
+                    let fp = page.fps[slot].load(Ordering::Relaxed);
+                    buckets[(fp >> shift) as usize].push(fp);
+                }
+            }
+            idx += take;
+        }
+        buckets
+    }
+
+    pub(crate) fn fingerprints_since(&self, start: usize) -> Vec<u64> {
+        let total = self.len();
+        if start >= total {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(total - start);
+        let mut idx = start;
+        while idx < total {
+            let page_idx = idx >> PAGE_BITS;
+            let offset = idx & PAGE_MASK;
+            let take = (PAGE_LEN - offset).min(total - idx);
+            if let Some(page) = self.pages[page_idx].get() {
+                for slot in offset..offset + take {
+                    out.push(page.fps[slot].load(Ordering::Relaxed));
+                }
+            }
+            idx += take;
+        }
+        out
+    }
+
     pub fn restore(records: Vec<TraceRecord>) -> TraceLog {
         let log = TraceLog::new();
         let count = records.len();

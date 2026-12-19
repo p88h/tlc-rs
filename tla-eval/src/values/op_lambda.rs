@@ -191,7 +191,7 @@ impl OpLambdaValue {
             .clone()
             .unwrap_or_default();
         for (i, arg) in args.iter().enumerate() {
-            c1 = c1.cons(formals[i], Obj::Value(arg.clone()));
+            c1.push(formals[i], Obj::Value(arg.clone()));
         }
         let body = self.tool.sema.op_def(self.op_def).body;
         self.tool

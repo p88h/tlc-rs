@@ -82,7 +82,7 @@ impl ContextEnumerator {
         for i in (0..level).rev() {
             let value = self.current[i].clone().unwrap_or(Value::Null);
             match &self.vars[i] {
-                QuantVar::One(var) => con1 = con1.cons(*var, Obj::Value(value)),
+                QuantVar::One(var) => con1.push(*var, Obj::Value(value)),
                 QuantVar::Tuple(var_list) => {
                     let Value::Tuple(tuple) = &value else {
                         return fail_code(ec::TLC_ARGUMENT_MISMATCH, (self.tool_text)(var_list[0]));
@@ -91,7 +91,7 @@ impl ContextEnumerator {
                         return fail_code(ec::TLC_ARGUMENT_MISMATCH, (self.tool_text)(var_list[0]));
                     }
                     for (var, elem) in var_list.iter().zip(&tuple.elems) {
-                        con1 = con1.cons(*var, Obj::Value(elem.clone()));
+                        con1.push(*var, Obj::Value(elem.clone()));
                     }
                 }
             }
@@ -190,7 +190,7 @@ impl ToolInner {
                 match arg_val.to_tuple()? {
                     Some(Value::Tuple(tuple)) if arg_val.size()? as usize == ids.len() => {
                         for (id, elem) in ids.iter().zip(&tuple.elems) {
-                            fcon = fcon.cons(*id, Obj::Value(elem.clone()));
+                            fcon.push(*id, Obj::Value(elem.clone()));
                         }
                     }
                     _ => {
@@ -204,7 +204,7 @@ impl ToolInner {
                     }
                 }
             } else {
-                fcon = fcon.cons(params.formals[0][0], Obj::Value(arg_val));
+                fcon.push(params.formals[0][0], Obj::Value(arg_val));
             }
         } else {
             let Some(Value::Tuple(tv)) = arg_val.to_tuple()? else {
@@ -232,7 +232,7 @@ impl ToolInner {
                     match current.to_tuple()? {
                         Some(Value::Tuple(tv1)) if tv1.elems.len() == ids.len() => {
                             for (id, elem) in ids.iter().zip(&tv1.elems) {
-                                fcon = fcon.cons(*id, Obj::Value(elem.clone()));
+                                fcon.push(*id, Obj::Value(elem.clone()));
                             }
                         }
                         _ => {
@@ -256,7 +256,7 @@ impl ToolInner {
                                 self.node_text(args[0])
                             ));
                         }
-                        fcon = fcon.cons(*id, Obj::Value(elems[argn].clone()));
+                        fcon.push(*id, Obj::Value(elems[argn].clone()));
                         argn += 1;
                     }
                 }

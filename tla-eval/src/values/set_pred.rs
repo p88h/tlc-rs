@@ -84,11 +84,11 @@ impl SetPredValue {
     fn bind_element(&self, elem: &Value) -> VResult<Context> {
         let mut con1 = self.con.clone();
         match &self.vars {
-            PredVars::One(var) => con1 = con1.cons(*var, Obj::Value(elem.clone())),
+            PredVars::One(var) => con1.push(*var, Obj::Value(elem.clone())),
             PredVars::Tuple(ids) => match elem.to_tuple()? {
                 Some(Value::Tuple(tuple)) if tuple.elems.len() == ids.len() => {
                     for (id, value) in ids.iter().zip(&tuple.elems) {
-                        con1 = con1.cons(*id, Obj::Value(value.clone()));
+                        con1.push(*id, Obj::Value(value.clone()));
                     }
                 }
                 _ => {
@@ -377,7 +377,7 @@ impl ElementsSource for PredElements {
                     Some(Value::Tuple(tuple)) if tuple.elems.len() == ids.len() => {
                         let mut bound = env.con.clone();
                         for (id, value) in ids.iter().zip(&tuple.elems) {
-                            bound = bound.cons(*id, Obj::Value(value.clone()));
+                            bound.push(*id, Obj::Value(value.clone()));
                         }
                         con1 = bound;
                     }

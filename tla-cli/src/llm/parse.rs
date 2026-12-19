@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::llm::engine::EngineFacts;
 use crate::llm::trace::{
     clean_field as sanitize, is_trace_terminator, parse_back_to_state, parse_state_header,
     parse_trace, shell_arg, truncate as clip,
@@ -60,6 +61,7 @@ pub struct Digest {
     pub lasso_step: Option<usize>,
     pub steps: Vec<StepDelta>,
     pub spec_data: Vec<String>,
+    pub engine: Option<EngineFacts>,
 }
 
 pub fn build(
@@ -220,6 +222,7 @@ pub fn build(
         lasso_step,
         steps,
         spec_data,
+        engine: EngineFacts::from_stderr(&captured.stderr),
     }
 }
 

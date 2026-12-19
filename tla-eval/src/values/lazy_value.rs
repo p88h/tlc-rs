@@ -4,9 +4,7 @@
 //! NOTICE.
 
 use std::any::Any;
-use tla_value::spin::Spin;
-
-use crate::lock::lock;
+use std::sync::OnceLock;
 
 use tla_sema::graph::Nid;
 use tla_value::error::{fail, VResult};
@@ -16,15 +14,6 @@ use tla_value::{ExtKind, ExtValue, Fp64, MVPerm, Value, ValueExcept};
 use crate::context::Context;
 use crate::tool::Tool;
 
-#[derive(Debug, Clone)]
-enum Cell {
-    /// `null`: ainda não foi avaliado.
-    Null,
-    /// `UndefValue.ValUndef`: nunca se guarda o resultado.
-    Uncachable,
-    Value(Value),
-}
-
 /// `LazyValue`.
 #[derive(Debug)]
 pub struct LazyValue {
@@ -32,7 +21,8 @@ pub struct LazyValue {
     pub con: Context,
     /// Só para imprimir o `<LAZY expr>`.
     tool: Tool,
-    val: Spin<Cell>,
+    uncachable: bool,
+    val: OnceLock<Value>,
 }
 
 impl LazyValue {
@@ -42,11 +32,8 @@ impl LazyValue {
             expr,
             con,
             tool: tool.clone(),
-            val: Spin::new(if cachable {
-                Cell::Null
-            } else {
-                Cell::Uncachable
-            }),
+            uncachable: !cachable,
+            val: OnceLock::new(),
         })
     }
 
@@ -59,13 +46,19 @@ impl LazyValue {
     }
 
     /// `isUncachable()`.
+    #[inline]
     pub fn is_uncachable(&self) -> bool {
-        matches!(&*lock(&self.val), Cell::Uncachable)
+        self.uncachable
     }
 
     #[inline]
     pub fn has_cached_value(&self) -> bool {
-        matches!(&*lock(&self.val), Cell::Value(_))
+        self.val.get().is_some()
+    }
+
+    #[inline]
+    pub fn cached(&self) -> Option<&Value> {
+        self.val.get()
     }
 
     /// `setValue(aValue)`.
@@ -74,20 +67,17 @@ impl LazyValue {
             !self.is_uncachable(),
             "AssertionError: valor preguiçoso que não se guarda"
         );
-        *lock(&self.val) = Cell::Value(value);
+        let _ = self.val.set(value);
     }
 
     /// `getValue()`: o valor guardado, se há (o original devolve `null` ou `ValUndef` senão).
     pub fn get_value(&self) -> Option<Value> {
-        match &*lock(&self.val) {
-            Cell::Value(value) => Some(value.clone()),
-            Cell::Null | Cell::Uncachable => None,
-        }
+        self.cached().cloned()
     }
 
     /// O valor guardado, ou o erro que o original lança quando se usa um valor ainda não avaliado.
-    fn stored(&self, what: &str) -> VResult<Value> {
-        match self.get_value() {
+    fn stored(&self, what: &str) -> VResult<&Value> {
+        match self.cached() {
             Some(value) => Ok(value),
             None => fail(format!("Error(TLC): {what}")),
         }
@@ -100,7 +90,7 @@ impl ExtKind for LazyValue {
 
 impl ExtValue for LazyValue {
     fn deep_copy(&self, me: &Value) -> VResult<Value> {
-        match self.get_value() {
+        match self.cached() {
             Some(Value::Undef) | None => Ok(me.clone()),
             Some(value) => value.deep_copy(),
         }
@@ -140,7 +130,7 @@ impl ExtValue for LazyValue {
     }
 
     fn is_normalized(&self) -> bool {
-        match self.get_value() {
+        match self.cached() {
             Some(value) => value.is_normalized(),
             None => panic!(
                 "util.Assert$TLCRuntimeException: Error(TLC): Attempted to normalize lazy value."
@@ -182,7 +172,7 @@ impl ExtValue for LazyValue {
     }
 
     fn print(&self, _me: &Value, out: &mut String, offset: i32, swallow: bool) -> VResult<()> {
-        match self.get_value() {
+        match self.cached() {
             Some(value) => value.print(out, offset, swallow),
             None => {
                 out.push_str(&format!("<LAZY {}>", self.tool.node_text(self.expr)));

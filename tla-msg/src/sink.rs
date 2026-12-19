@@ -34,6 +34,7 @@ struct Output {
     /// ficar no buffer: o programa de linha de comando mostra a saída à medida que ela sai.
     echo: bool,
     quiet: bool,
+    silenced: bool,
     /// `TLCGlobals.warn`: com `-nowarning` os avisos não saem.
     warnings_off: bool,
     /// `tlc2.module.TLC.OUTPUT`: o arquivo do `-userFile`, que recebe `Print`/`PrintT` no lugar da
@@ -62,6 +63,21 @@ pub fn set_echo(on: bool) {
     OUTPUT.with(|out| out.borrow_mut().echo = on);
 }
 
+struct Silence(bool);
+
+impl Drop for Silence {
+    fn drop(&mut self) {
+        let previous = self.0;
+        OUTPUT.with(|out| out.borrow_mut().silenced = previous);
+    }
+}
+
+pub fn silenced<R>(run: impl FnOnce() -> R) -> R {
+    let previous = OUTPUT.with(|out| std::mem::replace(&mut out.borrow_mut().silenced, true));
+    let _restore = Silence(previous);
+    run()
+}
+
 pub fn set_quiet(on: bool) {
     OUTPUT.with(|out| out.borrow_mut().quiet = on);
 }
@@ -78,6 +94,9 @@ pub fn set_warnings(on: bool) {
 }
 
 fn write_line(stream: Stream, text: &str) {
+    if OUTPUT.with(|out| out.borrow().silenced) {
+        return;
+    }
     let muted = OUTPUT.with(|out| {
         let o = out.borrow();
         o.echo && o.quiet
@@ -136,6 +155,9 @@ pub fn has_user_output() -> bool {
 /// `TLC.Print`/`TLC.PrintT` com `-userFile`: a linha vai ao arquivo e não à saída padrão. Sem
 /// `-userFile`, é o `ToolIO.out.println(text)` de sempre.
 pub fn user_println(text: &str) {
+    if OUTPUT.with(|out| out.borrow().silenced) {
+        return;
+    }
     if has_user_output() {
         OUTPUT.with(|out| {
             if let Some(writer) = out.borrow_mut().user_output.as_mut() {
@@ -370,7 +392,10 @@ pub fn print_state(code: i32, parameters: &[String]) {
 /// `MP.printWarning(errorCode, parameters)`: imprime o aviso, se ainda não foi impresso.
 pub fn print_warning(code: i32, parameters: &[String]) {
     debug_enter(MessageClass::Warning, code);
-    if OUTPUT.with(|out| out.borrow().warnings_off) {
+    if OUTPUT.with(|out| {
+        let state = out.borrow();
+        state.warnings_off || state.silenced
+    }) {
         debug_leave(MessageClass::Warning);
         return;
     }

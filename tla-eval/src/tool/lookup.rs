@@ -225,7 +225,7 @@ impl ToolInner {
                     formals.len()
                 ),
             };
-            c1 = c1.cons(formal, value);
+            c1.push(formal, value);
         }
         c1
     }
@@ -239,7 +239,7 @@ impl ToolInner {
         for sn in &action.substs {
             let outer = c.clone();
             for sub in self.sema.subst_in_substs(*sn) {
-                c = c.cons(sub.op, self.get_val(sub.expr, &outer, cachable));
+                c.push(sub.op, self.get_val(sub.expr, &outer, cachable));
             }
         }
         c
@@ -257,7 +257,7 @@ impl ToolInner {
                 let mut level = 0;
                 for op_def in &let_in.op_defs {
                     level = level.max(self.get_level_bound(self.sema.op_def(*op_def).body, &c1));
-                    c1 = c1.cons(*op_def, Obj::Value(Value::Int(1)));
+                    c1.push(*op_def, Obj::Value(Value::Int(1)));
                 }
                 level.max(self.get_level_bound(let_in.body, &c1))
             }
@@ -270,7 +270,7 @@ impl ToolInner {
                 };
                 let mut c1 = c.clone();
                 for sub in &substs {
-                    c1 = c1.cons(sub.op, self.get_val(sub.expr, c, true));
+                    c1.push(sub.op, self.get_val(sub.expr, c, true));
                 }
                 self.get_level_bound(body, &c1)
             }
@@ -303,7 +303,7 @@ impl ToolInner {
                 .unbounded_bound_symbols
                 .as_ref()
                 .expect("RecursiveFcnSpec tem o nome da função")[0];
-            c = c.cons(fname, Obj::Value(Value::Int(1)));
+            c.push(fname, Obj::Value(Value::Int(1)));
         }
         for arg in &appl.operands {
             if !arg.is_null() {

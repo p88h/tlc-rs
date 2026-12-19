@@ -11,6 +11,7 @@ tla-intern = { path = "../tla-intern" }
 tla-msg = { path = "../tla-msg" }
 tla-value = { path = "../tla-value" }
 tla-layout = { path = "../tla-layout" }
+tla-flat = { path = "../tla-flat" }
 tla-sema = { path = "../tla-sema" }
 tla-syntax = { path = "../tla-syntax" }
 

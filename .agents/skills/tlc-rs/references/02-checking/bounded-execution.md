@@ -11,7 +11,8 @@
 7. Read `tlc-rs notice:` lines on `stderr`. They report a long set filter, set map, or quantifier.
 8. Do not treat a notice as an error. A notice does not change the exit code.
 9. Set `TLCRS_EVAL_NOTICE=off` to hide notices. The default delay is `30` seconds.
-10. Read `Stopped inside: <place>.` after an `exit=4` stop. Reduce the constants or the set at that place.
+10. Set `TLCRS_ENGINE=interp` to force the tree interpreter. Read the `engine=` field of the `WHO` line to see the engine used.
+11. Read `Stopped inside: <place>.` after an `exit=4` stop. Reduce the constants or the set at that place.
 
 ## Recommended Command Pattern
 

@@ -47,10 +47,10 @@ impl FcnLambdaValue {
                     return Ok(None);
                 }
                 for (id, elem) in ids.iter().zip(&arg.elems) {
-                    c1 = c1.cons(*id, Obj::Value(elem.clone()));
+                    c1.push(*id, Obj::Value(elem.clone()));
                 }
             } else {
-                c1 = c1.cons(formals[0][0], Obj::Value(args.clone()));
+                c1.push(formals[0][0], Obj::Value(args.clone()));
             }
         } else {
             let Some(Value::Tuple(tv)) = args.to_tuple()? else {
@@ -107,7 +107,7 @@ impl FcnLambdaValue {
                         return Ok(None);
                     }
                     for (id, elem) in ids.iter().zip(&tv1.elems) {
-                        c1 = c1.cons(*id, Obj::Value(elem.clone()));
+                        c1.push(*id, Obj::Value(elem.clone()));
                     }
                 } else {
                     for id in ids {
@@ -123,7 +123,7 @@ impl FcnLambdaValue {
                                 elems[argn].ppr()?
                             ));
                         }
-                        c1 = c1.cons(*id, Obj::Value(elems[argn].clone()));
+                        c1.push(*id, Obj::Value(elems[argn].clone()));
                         argn += 1;
                     }
                 }
@@ -199,10 +199,10 @@ impl FcnLambdaValue {
                         panic!("ClassCastException: o argumento não é uma tupla");
                     };
                     for (id, elem) in formals[0].iter().zip(&tuple.elems) {
-                        c1 = c1.cons(*id, Obj::Value(elem.clone()));
+                        c1.push(*id, Obj::Value(elem.clone()));
                     }
                 } else {
-                    c1 = c1.cons(formals[0][0], Obj::Value(arg.clone()));
+                    c1.push(formals[0][0], Obj::Value(arg.clone()));
                 }
             } else {
                 let Value::Tuple(list) = &arg else {
@@ -216,11 +216,11 @@ impl FcnLambdaValue {
                         };
                         argn += 1;
                         for (id, elem) in ids.iter().zip(&avals.elems) {
-                            c1 = c1.cons(*id, Obj::Value(elem.clone()));
+                            c1.push(*id, Obj::Value(elem.clone()));
                         }
                     } else {
                         for id in ids {
-                            c1 = c1.cons(*id, Obj::Value(list.elems[argn].clone()));
+                            c1.push(*id, Obj::Value(list.elems[argn].clone()));
                             argn += 1;
                         }
                     }

@@ -138,7 +138,7 @@ impl ToolInner {
                                     } else {
                                         self.get_val(arg_nid, c, true)
                                     };
-                                    c1 = c1.cons(params[k], obj);
+                                    c1.push(params[k], obj);
                                 }
                                 return self.eval(info.op_body, &c1, s0, s1, control);
                             }

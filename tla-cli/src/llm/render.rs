@@ -37,7 +37,7 @@ pub fn render_5w2h(digest: &Digest) -> String {
     } else {
         digest.dead_actions.join(",")
     };
-    let _ = writeln!(
+    let _ = write!(
         out,
         "WHO\taction={}\tchanged_vars={}\tdead_actions={}\tworkers={}",
         clean_field(&digest.who_action),
@@ -45,6 +45,17 @@ pub fn render_5w2h(digest: &Digest) -> String {
         clean_field(&dead),
         digest.workers
     );
+    if let Some(engine) = &digest.engine {
+        let _ = write!(
+            out,
+            "\tengine={}\tflat_states={}\tinterpreted_states={}\tengine_refused={}",
+            clean_field(&engine.name),
+            engine.flat_states,
+            engine.interpreted_states,
+            clean_field(&engine.refusal_text())
+        );
+    }
+    out.push('\n');
     let _ = writeln!(
         out,
         "HOW_MUCH\tgen={}\tdist={}\tqueue={}\tram_mib={}\tdead_count={}\tfp_coll={}\ttrace_steps={}",
@@ -168,5 +179,24 @@ mod tests {
         assert!(text.contains("WHAT\tVALID_EXHAUSTIVE\texit=0\tproof=yes\t"));
         assert!(text.contains("Warning: 1 action(s) generated 0 states (AbortTimeout)."));
         assert!(text.contains("dead_actions=AbortTimeout"));
+    }
+
+    #[test]
+    fn the_engine_facts_reach_the_who_line_and_the_trace_json() {
+        let captured = Captured {
+            stdout: vec![
+                "Model checking completed. No error has been found.".to_string(),
+                "14 states generated, 8 distinct states found, 0 states left on queue.".to_string(),
+                "The depth of the complete state graph search is 4.".to_string(),
+            ],
+            stderr: vec!["tlc-rs engine: flat-jit (requested Auto) flat-states=8 interpreted-states=0 outside-layout=0 trapped=0".to_string()],
+        };
+        let digest = build(&captured, 0, "verdict", None, &sample_ctx());
+        let text = render_5w2h(&digest);
+        assert!(text.contains(
+            "\tengine=flat-jit\tflat_states=8\tinterpreted_states=0\tengine_refused=-\n"
+        ));
+        let json = crate::llm::json::render_trace_json(&digest);
+        assert!(json.contains("\"engine\": {\"name\": \"flat-jit\", \"flat_states\": 8"));
     }
 }

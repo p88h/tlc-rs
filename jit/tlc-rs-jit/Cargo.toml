@@ -1,0 +1,18 @@
+[package]
+name = "tlc-rs-jit"
+version = "0.4.0"
+edition = "2021"
+publish = false
+description = "tlc-rs with the native Cranelift engine connected to the model checker"
+
+[[bin]]
+name = "tlc-rs-jit"
+path = "src/main.rs"
+
+[dependencies]
+tla-cli = { path = "../../tla-cli" }
+tla-flat = { path = "../../tla-flat" }
+tla-jit = { path = "../tla-jit" }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+tla-metal = { path = "../tla-metal" }

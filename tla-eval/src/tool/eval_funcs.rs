@@ -14,7 +14,7 @@ use crate::obj::Obj;
 use crate::opcode::*;
 use crate::state::State;
 use crate::tool::ToolInner;
-use crate::values::{FcnLambdaValue, FcnParams};
+use crate::values::{FcnLambdaValue, FcnParams, LazyValue};
 
 impl ToolInner {
     pub(super) fn eval_function_op(
@@ -422,6 +422,20 @@ impl ToolInner {
                 {
                     if !matches!(value, Value::Ext(_)) {
                         return Ok(Some(value));
+                    }
+                    if !LENIENT {
+                        if let Some(lazy) = LazyValue::of(value) {
+                            if s1.is_some()
+                                && !lazy.is_uncachable()
+                                && !eval_control::is_enabled(control)
+                            {
+                                if let Some(cached) = lazy.cached() {
+                                    if !matches!(cached, Value::Ext(_)) {
+                                        return Ok(Some(cached));
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
