@@ -31,7 +31,7 @@ Every pull request must satisfy these `6` non-negotiable engineering invariants:
 2. **SOLID and Domain-Driven Design**: Keep domain aggregates cohesive and isolate CLI, filesystem, and subprocess adapters behind explicit ports.
 3. **File Size Ceiling (`LOC <= 550`)**: No Rust source file (`.rs`) may exceed `550` lines.
 4. **Zero Code Comments in New Rust Diffs**: Write self-explanatory Rust types and functions without inline comments in submitted diffs.
-5. **Zero External Runtime Crates**: Do not add third-party crates to `Cargo.toml` (`obsidian-vault/04-Operations/SECURITY-POSTURE.md`).
+5. **Zero External Crates in the Core**: Do not add third-party crates to the core workspace. Only the separate `jit/` workspace may use crates from `jit/deny.toml`, with owner approval (`obsidian-vault/04-Operations/SECURITY-POSTURE.md`).
 6. **ASD-STE100 Documentation**: Write all documentation in EN-US following ASD-STE100 active-voice rules (`<= 20` words per sentence).
 
 ---

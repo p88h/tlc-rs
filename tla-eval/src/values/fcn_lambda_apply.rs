@@ -19,7 +19,7 @@ impl FcnLambdaValue {
         args: &Value,
         applying: bool,
     ) -> VResult<Option<Context>> {
-        let mut c1 = self.con();
+        let mut c1 = self.body_con(Some(me));
         let formals = &self.params.formals;
         let domains = &self.params.domains;
         let is_tuples = &self.params.is_tuples;
@@ -189,9 +189,10 @@ impl FcnLambdaValue {
         let mut domain = Vec::with_capacity(size);
         let mut values = Vec::with_capacity(size);
         let mut elements = self.params.elements()?;
+        let base = self.body_con(None);
         while let Some(arg) = elements.next_element()? {
             domain.push(arg.clone());
-            let mut c1 = self.con();
+            let mut c1 = base.clone();
             if self.params.length() == 1 {
                 if is_tuples[0] {
                     let Value::Tuple(tuple) = &arg else {

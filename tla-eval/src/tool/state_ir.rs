@@ -350,7 +350,7 @@ fn floor_div_i32(x: i32, y: i32) -> Option<i32> {
         return None;
     }
     let mut q = x.wrapping_div(y);
-    if q < 0 && q.wrapping_mul(y) != x {
+    if ((x < 0) != (y < 0)) && q.wrapping_mul(y) != x {
         q -= 1;
     }
     Some(q)

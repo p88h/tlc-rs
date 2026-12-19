@@ -10,7 +10,7 @@
 
 - [ ] Preserves Hexagonal Architecture, SOLID principles, and Domain-Driven Design boundaries.
 - [ ] Every modified or added `.rs` file has `<= 550` lines (`wc -l`).
-- [ ] Adds zero inline comments in Rust source diffs and zero external crates in `Cargo.toml`.
+- [ ] Adds zero inline comments in Rust source diffs and zero external crates outside `jit/deny.toml`.
 - [ ] Documentation changes follow EN-US ASD-STE100 (`<= 20` words per sentence, active voice).
 
 ## Verification Evidence

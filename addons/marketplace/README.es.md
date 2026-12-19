@@ -14,5 +14,5 @@
 ## 2. Procedimiento de Publicación
 
 1. Genere los paquetes listos con `./addons/pack-plugins.sh dist-plugins`.
-2. Envíe `https://github.com/samuraisatoshi/tlc-rs` (`v0.3.0`) al catálogo comunitario correspondiente.
+2. Envíe `https://github.com/samuraisatoshi/tlc-rs` (`v0.4.0`) al catálogo comunitario correspondiente.
 3. Mantenga `version` sincronizado con `Cargo.toml` en futuras versiones `v0.1.x`.

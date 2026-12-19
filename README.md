@@ -85,7 +85,7 @@ curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/ins
 Or download a release archive and verify `SHA256SUMS.txt` manually from [**GitHub Releases**](https://github.com/samuraisatoshi/tlc-rs/releases/latest) (see [`wiki/01-Install-tlc-rs.md`](wiki/01-Install-tlc-rs.md)):
 
 ```sh
-TAG="v0.3.0"
+TAG="v0.4.0"
 TARGET="x86_64-unknown-linux-gnu"   # or aarch64-apple-darwin, x86_64-apple-darwin, aarch64-unknown-linux-gnu
 curl -fsSLO "https://github.com/samuraisatoshi/tlc-rs/releases/download/${TAG}/tlc-rs-${TAG}-${TARGET}.tar.gz"
 curl -fsSLO "https://github.com/samuraisatoshi/tlc-rs/releases/download/${TAG}/SHA256SUMS.txt"
@@ -258,6 +258,7 @@ cargo xtask doctor
 
 - **Protected `main` & `next` Train**: Routine feature and defect Pull Requests target `next` (or `rc/vX.Y.Z` during stabilization), require [`CODEOWNERS`](.github/CODEOWNERS) approval (`@samuraisatoshi`), pass all CI and Java TLC parity gates, and promote to protected `main` without force-pushes.
 - **Responsible Security Disclosure**: Report memory-safety or verification-soundness defects privately per [`SECURITY.md`](SECURITY.md).
+- **Contributors**: See [`CONTRIBUTORS.md`](CONTRIBUTORS.md) for the maintainer and community contributors, including **Staszek Paśko ([`@p88h`](https://github.com/p88h))**.
 
 `tlc-rs` uses the **MIT License** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE):
 

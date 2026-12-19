@@ -85,7 +85,7 @@ curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/ins
 Téléchargez sinon une archive de version et vérifiez manuellement `SHA256SUMS.txt` depuis [**GitHub Releases**](https://github.com/samuraisatoshi/tlc-rs/releases/latest) (voir [`wiki/01-Install-tlc-rs.md`](wiki/01-Install-tlc-rs.md)) :
 
 ```sh
-TAG="v0.3.0"
+TAG="v0.4.0"
 TARGET="x86_64-unknown-linux-gnu"   # ou aarch64-apple-darwin, x86_64-apple-darwin, aarch64-unknown-linux-gnu
 curl -fsSLO "https://github.com/samuraisatoshi/tlc-rs/releases/download/${TAG}/tlc-rs-${TAG}-${TARGET}.tar.gz"
 curl -fsSLO "https://github.com/samuraisatoshi/tlc-rs/releases/download/${TAG}/SHA256SUMS.txt"
@@ -241,6 +241,7 @@ cargo run --release -q -p xtask -- robust-check --jar .refs/tla2tools.jar --bina
 
 - **Train protégé `main` & `next`** : Les Pull Requests courantes de fonctionnalités et de correctifs ciblent `next` (ou `rc/vX.Y.Z` en stabilisation), requièrent l'approbation [`CODEOWNERS`](.github/CODEOWNERS) (`@samuraisatoshi`), passent toutes les portes CI et de parité Java TLC, et sont promues vers `main` protégé (ne faites pas de `force-push`).
 - **Divulgation responsable des vulnérabilités** : Signalez en privé tout défaut de sûreté mémoire ou de justesse de vérification conformément à [`SECURITY.md`](SECURITY.md).
+- **Contributeurs** : Consultez [`CONTRIBUTORS.md`](CONTRIBUTORS.md) pour la liste du mainteneur et des contributeurs de la communauté, dont **Staszek Paśko ([`@p88h`](https://github.com/p88h))**.
 
 `tlc-rs` utilise la **licence MIT** — voir [`LICENSE`](LICENSE) et [`NOTICE`](NOTICE) :
 

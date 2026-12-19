@@ -13,6 +13,7 @@ mod report;
 mod run;
 pub mod simulator;
 pub mod store;
+pub mod threads;
 mod writer;
 
 pub use checker::{CheckOutcome, Checker};

@@ -87,6 +87,7 @@ pub struct ProcessOptions {
     /// `TLARS_WORKERS` ou de uma fração dos núcleos, preso entre o piso e o teto.
     pub pool: usize,
     pub pool_explicit: bool,
+    pub thread_cap: Option<usize>,
     /// `-maxSetSize N`: o máximo de elementos de um conjunto construído; sem a opção vale o do jar.
     pub max_set_size: Option<usize>,
     /// `false` com `-nowarning`: nenhum aviso sai.
@@ -137,6 +138,7 @@ impl Default for ProcessOptions {
             workers: 1,
             pool: 1,
             pool_explicit: false,
+            thread_cap: None,
             max_set_size: None,
             warnings: true,
             lncheck: LnCheck::Final,

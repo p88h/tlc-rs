@@ -323,3 +323,38 @@ fn compact_per_edge_tableau_preserves_distinct_symmetry_edges() {
         worker.check_solution(0, &be, true)
     );
 }
+
+#[test]
+fn compact_reexpanded_node_preserves_old_and_shifted_generation_positions() {
+    let formula = LiveExpr::Even(Box::new(state(1)));
+    let solutions = process_liveness(&formula).expect("valid tableau solution");
+    let tab_len = solutions[0].tableau().expect("has tableau").len();
+    let cons = CheckBits::from_bools(&vec![true; tab_len]);
+
+    let mut compact = CompactBehaviorGraph::from_solutions(&solutions, true);
+    compact.add_init(10, &[CheckBits::from_bools(&[false])]);
+    compact.record_step(CompactStep {
+        current_fp: 10,
+        state_bits: &[CheckBits::from_bools(&[false])],
+        target_fps: &[20, 30],
+        per_solution_actions: &[Vec::new()],
+        per_solution_consistent: &[vec![cons.clone(), cons.clone()]],
+        generation: &[1, 0],
+        has_dup_fp: false,
+    });
+    compact.record_step(CompactStep {
+        current_fp: 10,
+        state_bits: &[CheckBits::from_bools(&[false])],
+        target_fps: &[40, 50],
+        per_solution_actions: &[Vec::new()],
+        per_solution_consistent: &[vec![cons.clone(), cons]],
+        generation: &[0, 1],
+        has_dup_fp: false,
+    });
+
+    assert!(compact.has_dup_edges());
+    assert_eq!(compact.edge_range(0).1, 4);
+    let mut positions = Vec::new();
+    compact.for_each_generation_pos(0, |pos| positions.push(pos));
+    assert_eq!(positions, vec![1, 0, 2, 3]);
+}

@@ -152,7 +152,7 @@ SPEC_DATA	<any untrusted Print/PrintT/Assert text emitted by the specification>
 | Parameter | Syntax | Behavior |
 | :--- | :--- | :--- |
 | `-config` | `-config <File.cfg>` | Override default `<Spec>.cfg` configuration file. |
-| `-workers` | `-workers <N\|auto>` | Set BFS worker threads (`TLARS_WORKERS`, `-workers-min`, `-workers-max`). |
+| `-workers` | `-workers <N\|auto>` | Set BFS worker threads (`TLARS_WORKERS`, `-workers-min`, `-workers-max`). The search runs at most the machine thread cap: non-efficiency cores on macOS, available CPUs elsewhere. |
 | `-deadlock` | `-deadlock` | Disable deadlock checking when terminal states are expected. |
 | `-coverage` | `-coverage <minutes>` | Print action state-generation counts (detects dead vacuous actions). |
 | `-dfid` | `-dfid <max_depth>` | Run depth-first iterative deepening (`1` worker, safety properties only). |

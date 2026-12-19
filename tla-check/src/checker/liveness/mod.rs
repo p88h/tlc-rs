@@ -137,6 +137,9 @@ impl Liveness {
     }
 
     pub(crate) fn verdict(&self, threads: usize) -> Option<Counterexample> {
+        if std::env::var_os("TLARS_LOCK_STATS").is_some() {
+            eprintln!("tlc-rs lock stats: liveness_threads={threads}");
+        }
         self.check_all_solutions(threads, true)
     }
 

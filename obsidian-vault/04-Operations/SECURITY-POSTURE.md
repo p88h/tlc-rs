@@ -20,9 +20,21 @@ updated: 2026-12-08
 
 Adding any third-party crate requires explicit owner approval, a pinned version, and a fresh dependency vulnerability scan.
 
+### 1.1 Layered Crate Policy (`v0.4.0`)
+
+| Layer | External crates | Control |
+|---|---|---|
+| Core workspace and the `tlc-rs` artifact | `0` | Root `deny.toml` (no registry, no git) and the `supply-chain` CI job |
+| `jit/` workspace and the `tlc-rs-jit` artifact | Exact-version allowlist | `jit/deny.toml`, `cargo deny`, `cargo audit`, Snyk SBOM scan, `CODEOWNERS` |
+
+1. Keep `jit/` in its own workspace with its own `Cargo.lock`.
+2. Do not make any core crate depend on a `jit/` crate.
+3. Scan a lockfile with `python3 xtask/generators/cargo_sbom.py <dir> <file>` and `snyk_sbom_scan`.
+4. Read the evidence in `obsidian-vault/04-Operations/V040-DEPENDENCY-SPIKE.md`.
+
 ## 2. Isolated `unsafe` Surface and Runtime Security Controls (`v0.2.0`)
 
-`tlc-rs` confines `unsafe` Rust to `5` narrow low-level modules and contains `0` `unsafe` blocks in `tla-syntax`, `tla-pcal`, `tla-sema`, `tla-eval`, `tla-check`, or `tla-seal`:
+`tlc-rs` confines `unsafe` Rust to `6` narrow low-level modules and contains `0` `unsafe` blocks in `tla-syntax`, `tla-pcal`, `tla-sema`, `tla-eval`, `tla-check`, or `tla-seal`:
 
 | Module | Isolated `unsafe` Scope | Purpose |
 |---|---|---|
@@ -31,6 +43,7 @@ Adding any third-party crate requires explicit owner approval, a pinned version,
 | `tla-msg/src/clock.rs` | POSIX `localtime_r` FFI call | Formats local wall-clock timestamps without external time crates |
 | `tla-cli/src/diskspace.rs` | POSIX `statvfs` FFI call | Reads free filesystem bytes for `--tlcrs-max-disk` percentage caps |
 | `tla-cli/src/priority.rs` | POSIX `getpriority` / `setpriority` FFI calls | Applies and verifies `--tlcrs-priority` (`low` / `background`) |
+| `tla-cli/src/perfcores.rs` | macOS `sysctlbyname` FFI call (`hw.nperflevels`, `hw.perflevelN.name`, `hw.perflevelN.logicalcpu`) | Reads the performance levels for the search thread cap |
 
 Runtime, MCP, and distribution controls enforced in `v0.2.0`:
 

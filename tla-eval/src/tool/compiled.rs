@@ -159,11 +159,11 @@ impl Ir {
             }
             Ir::Div(a, b) => {
                 let (x, y) = (int(a, env)?, int(b, env)?);
-                if y == 0 {
+                if y == 0 || (x == i32::MIN && y == -1) {
                     return None;
                 }
                 let mut quotient = x.wrapping_div(y);
-                if quotient < 0 && quotient.wrapping_mul(y) != x {
+                if ((x < 0) != (y < 0)) && quotient.wrapping_mul(y) != x {
                     quotient -= 1;
                 }
                 Some(Value::Int(quotient))
@@ -478,11 +478,17 @@ fn pure_argument(tool: &ToolInner, node: Nid, c: &Context) -> bool {
         Data::Numeral(_) => true,
         Data::OpAppl(appl) if appl.operands.is_empty() => {
             let okind = tool.sema.kind(appl.operator);
-            if matches!(
-                okind,
-                VARIABLE_DECL_KIND | CONSTANT_DECL_KIND | FORMAL_PARAM_KIND | BOUND_SYMBOL_KIND
-            ) {
+            if matches!(okind, VARIABLE_DECL_KIND | CONSTANT_DECL_KIND) {
                 return true;
+            }
+            if matches!(okind, FORMAL_PARAM_KIND | BOUND_SYMBOL_KIND) {
+                return match c.lookup_ref(appl.operator).and_then(|obj| match obj {
+                    Obj::Value(val) => LazyValue::of(val),
+                    _ => None,
+                }) {
+                    Some(lazy) => lazy.has_cached_value(),
+                    None => true,
+                };
             }
             if okind == USER_DEFINED_OP_KIND {
                 if let Some(Obj::Value(val)) = c
