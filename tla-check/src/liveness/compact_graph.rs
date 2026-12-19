@@ -484,17 +484,22 @@ impl CompactBehaviorGraph {
                 }
             }
         }
+        let merged_generation = if self.any_tableau && old_len > 0 {
+            let mut merged = Vec::new();
+            self.for_each_generation_pos(from, |pos| merged.push(pos as u32));
+            merged.extend(step.generation.iter().map(|&pos| pos + old_len as u32));
+            Some(merged)
+        } else {
+            None
+        };
         self.node_spans[from] =
             NODE_DONE_BIT | ((total_len as u64) << NODE_LEN_SHIFT) | (new_start as u64);
-        if self.any_tableau && old_len == 0 {
-            self.store_generation(from, target_ids.len(), step.generation);
-        } else if self.any_tableau {
-            let shifted: Vec<u32> = step
-                .generation
-                .iter()
-                .map(|&pos| pos + old_len as u32)
-                .collect();
-            self.store_generation(from, target_ids.len(), &shifted);
+        if self.any_tableau {
+            if let Some(merged) = merged_generation {
+                self.store_generation(from, total_len, &merged);
+            } else {
+                self.store_generation(from, target_ids.len(), step.generation);
+            }
         }
     }
 

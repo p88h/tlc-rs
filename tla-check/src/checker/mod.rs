@@ -222,6 +222,7 @@ pub struct Checker {
     pub(crate) workers: usize,
     pub(crate) pool: usize,
     pub(crate) pool_explicit: bool,
+    pub(crate) thread_cap: usize,
     /// `-seed N`: cada thread da busca em paralelo recomeça o sorteio desta semente, como o jar.
     pub(crate) seed: i64,
     /// `-nowarning`: as threads da busca em paralelo copiam a decisão da thread principal.
@@ -292,6 +293,7 @@ impl Checker {
             workers: options.workers,
             pool: options.pool,
             pool_explicit: options.pool_explicit,
+            thread_cap: crate::threads::cap_of(options.thread_cap),
             seed: options.seed,
             warnings: options.warnings,
             search_started: std::time::Instant::now(),
@@ -457,12 +459,7 @@ impl Checker {
                         sink::debug_line("checking liveness");
                     }
                     let started = std::time::Instant::now();
-                    let live_threads = if self.pool > 1 && (self.workers > 1 || self.pool_explicit)
-                    {
-                        self.pool.min(pool::MAX_USEFUL_THREADS)
-                    } else {
-                        1
-                    };
+                    let live_threads = self.live_threads();
                     let found = self.liveness.as_ref().and_then(|liveness| {
                         report::checking_temporal_props(
                             true,

@@ -241,6 +241,7 @@ cargo run --release -q -p xtask -- robust-check --jar .refs/tla2tools.jar --bina
 
 - **Branches `main` Protegida e Trem `next`**: Pull Requests rotineiros de funcionalidades e correções apontam para `next` (ou `rc/vX.Y.Z` durante a estabilização), exigem aprovação de [`CODEOWNERS`](.github/CODEOWNERS) (`@samuraisatoshi`), passam em todos os gates de CI e de paridade com o Java TLC, e promovem para a `main` protegida sem force-pushes.
 - **Divulgação Responsável de Segurança**: Relate defeitos de segurança de memória ou de corretude de verificação de forma privada conforme [`SECURITY.md`](SECURITY.md).
+- **Contribuidores**: Consulte [`CONTRIBUTORS.md`](CONTRIBUTORS.md) para ver o mantenedor e os contribuidores da comunidade, incluindo **Staszek Paśko ([`@p88h`](https://github.com/p88h))**.
 
 O `tlc-rs` utiliza a **Licença MIT** — consulte [`LICENSE`](LICENSE) e [`NOTICE`](NOTICE):
 

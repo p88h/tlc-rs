@@ -8,15 +8,14 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::domain::doctor::is_pinned_sha;
+use crate::domain::doctor::matches_sha;
 use crate::domain::errors::{Result, XtaskError};
 use crate::domain::fetch_oracle::{
-    human_bytes, is_pinned_bench_commit, is_pinned_commit, FetchReport, FetchStep, StepState,
-    BENCH_CORPUS_DIR, BENCH_CORPUS_URL, CORPUS_DIR, CORPUS_SPARSE_PATH, CORPUS_TAG, CORPUS_URL,
-    JAR_FILE, JAR_URL, PINNED_BENCH_COMMIT, PINNED_CORPUS_COMMIT,
+    human_bytes, is_pinned_bench_commit, is_pinned_commit, FetchReport, FetchStep, JarPin,
+    StepState, BENCH_CORPUS_DIR, BENCH_CORPUS_URL, CORPUS_DIR, CORPUS_SPARSE_PATH, CORPUS_TAG,
+    CORPUS_URL, PINNED_BENCH_COMMIT, PINNED_CORPUS_COMMIT,
 };
 use crate::domain::ports::{ArtifactFetcher, FetchStore, FileHasher};
-use crate::domain::run::PINNED_JAR_SHA256;
 
 /// Onde gravar os artefatos: `into` leva o jar e o primeiro corpus, `bench_into` o segundo (a
 /// `bench-check` e o `doctor` procuram esse corpus no caminho padrão `benchmark/tlaplus-examples`).
@@ -34,15 +33,17 @@ pub struct FetchOracle<'a> {
 
 impl FetchOracle<'_> {
     /// Roda as etapas em ordem e para na primeira que falhar; o relatório leva o que já deu certo.
-    pub fn fetch(&self, request: &FetchRequest) -> FetchReport {
+    pub fn fetch(&self, request: &FetchRequest, jars: &[JarPin]) -> FetchReport {
         let into = &request.into;
         let mut report = FetchReport::default();
         if let Err(error) = self.store.create_dir_all(into) {
             return report.fail("destino", error);
         }
-        match self.jar(into) {
-            Ok(step) => report.push(step),
-            Err(error) => return report.fail("jar", error),
+        for pin in jars {
+            match self.jar(into, pin) {
+                Ok(step) => report.push(step),
+                Err(error) => return report.fail(pin.step, error),
+            }
         }
         match self.corpus(into) {
             Ok(step) => report.push(step),
@@ -57,20 +58,20 @@ impl FetchOracle<'_> {
 
     /// O jar: já no lugar com o SHA-256 pinado não desce de novo; senão desce para um temporário e
     /// só o rename o torna o jar — um download corrompido não toca no que existia.
-    fn jar(&self, into: &Path) -> Result<FetchStep> {
-        let jar = into.join(JAR_FILE);
+    fn jar(&self, into: &Path, pin: &JarPin) -> Result<FetchStep> {
+        let jar = into.join(pin.file);
         if self.store.exists(&jar) {
             let actual = self.hasher.sha256_hex(&jar)?;
-            if is_pinned_sha(&actual) {
+            if matches_sha(&actual, pin.sha256) {
                 return Ok(FetchStep::new(
-                    "jar",
+                    pin.step,
                     StepState::Ok,
                     format!("{} (sha256 {actual}, o pinado)", jar.display()),
                 ));
             }
         }
-        let temp = into.join(format!(".{JAR_FILE}.{}.tmp", std::process::id()));
-        let bytes = self.fetcher.download(JAR_URL, &temp)?;
+        let temp = into.join(format!(".{}.{}.tmp", pin.file, std::process::id()));
+        let bytes = self.fetcher.download(pin.url, &temp)?;
         let actual = match self.hasher.sha256_hex(&temp) {
             Ok(actual) => actual,
             Err(error) => {
@@ -78,11 +79,11 @@ impl FetchOracle<'_> {
                 return Err(error);
             }
         };
-        if !is_pinned_sha(&actual) {
+        if !matches_sha(&actual, pin.sha256) {
             let _ = self.store.remove_file(&temp);
             return Err(XtaskError::JarHashMismatch {
                 path: jar,
-                expected: PINNED_JAR_SHA256.to_string(),
+                expected: pin.sha256.to_string(),
                 actual: actual.trim().to_string(),
             });
         }
@@ -94,7 +95,7 @@ impl FetchOracle<'_> {
             StepState::Fetched
         };
         Ok(FetchStep::new(
-            "jar",
+            pin.step,
             state,
             format!(
                 "{} ({bytes} bytes, sha256 {})",
@@ -243,4 +244,8 @@ fn temp_sibling(dest: &Path, name: &str) -> Result<PathBuf> {
 }
 
 #[cfg(test)]
+mod fakes;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_tlc18;

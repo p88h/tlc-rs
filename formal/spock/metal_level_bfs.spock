@@ -1,0 +1,117 @@
+const MAX_DEPTH: Nat;
+
+type Phase = | Ready | Expanded | Filtered | Done | LimitStopped;
+
+struct State {
+    phase: Phase,
+    depth: Int,
+    curr_frontier: Int,
+    next_frontier: Int,
+    generated: Int,
+    distinct: Int,
+    trapped: Int,
+    in_model_ok: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: Ready,
+            depth: 0,
+            curr_frontier: 1,
+            next_frontier: 0,
+            generated: 1,
+            distinct: 1,
+            trapped: 0,
+            in_model_ok: true,
+        }
+    }
+
+    action dispatch_level(self, produced: Int) -> State {
+        require self.phase == Ready && self.depth < MAX_DEPTH && self.curr_frontier > 0;
+        Self {
+            ..self,
+            phase: Expanded,
+            next_frontier: produced,
+            generated: self.generated + produced,
+        }
+    }
+
+    action filter_level(self, unseen_in_model: Int) -> State {
+        require self.phase == Expanded;
+        require unseen_in_model <= self.next_frontier;
+        Self {
+            ..self,
+            phase: Filtered,
+            next_frontier: unseen_in_model,
+            distinct: self.distinct + unseen_in_model,
+        }
+    }
+
+    action swap_frontiers(self) -> State {
+        require self.phase == Filtered;
+        if self.next_frontier == 0 {
+            Self {
+                ..self,
+                phase: Done,
+                curr_frontier: 0,
+            }
+        } else {
+            Self {
+                ..self,
+                phase: Ready,
+                depth: self.depth + 1,
+                curr_frontier: self.next_frontier,
+                next_frontier: 0,
+            }
+        }
+    }
+
+    action level_timeout(self) -> State {
+        require self.phase == Ready || self.phase == Expanded;
+        Self {
+            ..self,
+            phase: LimitStopped,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any p in 0..=3 { self.dispatch_level(p) },
+            any u in 0..=3 { self.filter_level(u) },
+            self.swap_frontiers(),
+            self.level_timeout(),
+        }
+    }
+
+    fn phase_accounting_inductive(self) -> Bool {
+        (self.phase != Expanded || (self.next_frontier >= 0 && self.distinct + self.next_frontier <= self.generated))
+            && (self.phase != Filtered || (self.next_frontier >= 0 && (self.next_frontier == 0 || self.depth < MAX_DEPTH)))
+            && (self.phase != Expanded || self.depth < MAX_DEPTH)
+    }
+
+    fn distinct_le_generated(self) -> Bool {
+        self.distinct <= self.generated && self.distinct >= 1
+    }
+
+    fn zero_traps(self) -> Bool {
+        self.trapped == 0
+    }
+
+    fn done_has_empty_frontier(self) -> Bool {
+        self.phase != Done || (self.curr_frontier == 0 && self.next_frontier == 0)
+    }
+
+    fn depth_bounded(self) -> Bool {
+        0 <= self.depth && self.depth <= MAX_DEPTH
+    }
+}
+
+model metal_level_bfs {
+    const MAX_DEPTH = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::phase_accounting_inductive, State::distinct_le_generated, State::zero_traps, State::done_has_empty_frontier, State::depth_bounded];
+    deadlock = false;
+    expect = ok;
+}

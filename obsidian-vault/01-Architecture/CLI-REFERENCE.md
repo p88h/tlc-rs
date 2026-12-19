@@ -77,6 +77,18 @@ Command-line flags override matching environment variables (`tla-cli/src/limits.
 | `-workers` | `TLARS_WORKERS` / `TLARS_WORKERS_PERCENT` | `<N\|auto>` / `<0..100>` (`25` default) | Sets pool size (`max(1, round(cores * 0.25))` default; `-workers 1` forces `1`) |
 | `-workers-min` / `-workers-max` | `TLARS_WORKERS_MIN` / `TLARS_WORKERS_MAX` | Positive integer `N` | Clamps the resolved worker thread count (`tla-cli/src/workers.rs:43`) |
 
+The search runs `min(pool, thread cap)` threads (`tla-check/src/threads.rs`). The banner and `--tlcrs-llm` show the requested `-workers` value, as TLC does.
+
+| Machine | Thread cap |
+|---|---|
+| macOS with `hw.perflevelN` levels | Logical CPUs of the levels that are not named `Efficiency` (M2 Max: `8`; M5 Pro: `18`) |
+| Apple silicon without levels | `8` |
+| Other systems, and Intel macOS without levels | `std::thread::available_parallelism` (logical CPUs; obeys CPU affinity and the cgroup quota) |
+
+The cap is never more than `std::thread::available_parallelism`.
+
+`tla-cli/src/perfcores.rs` reads the macOS levels and sets `ProcessOptions::thread_cap`. A library caller that does not set it gets the `Apple silicon without levels` or `Other systems` row.
+
 ## 4. Integrity-Sealed Agent Help (`tla-seal`)
 
 - **Entry forms**: `-h`, `-help`, `--help`, `<topic> -h`, and `--help-llm <words>` print deterministic ASCII help (`tla-cli/src/help/agent-help.txt`).

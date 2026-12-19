@@ -1,0 +1,76 @@
+struct State {
+    last_case: Int,
+    checked: Int,
+    diverged: Bool,
+    mismatch_case: Int,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            last_case: -1,
+            checked: 0,
+            diverged: false,
+            mismatch_case: -1,
+        }
+    }
+
+    action check_case(self, case_id: Int) -> State {
+        any div: Bool {
+            State {
+                last_case: case_id,
+                checked: self.checked + 1,
+                diverged: self.diverged || div,
+                mismatch_case: if !self.diverged && div { case_id } else { self.mismatch_case },
+            }
+        }
+    }
+
+    action next(self) -> State {
+        any cid in 0..=9 {
+            self.check_case(cid)
+        }
+    }
+
+    fn no_divergence(self) -> Bool {
+        !self.diverged
+    }
+}
+
+model differential_parity {
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_divergence];
+    deadlock = false;
+    expect = invariant(State::no_divergence);
+}
+
+test adversarial_core_parity {
+    model = differential_parity;
+    mode = drive;
+    runtime = python;
+    entry = "formal/spock/drivers/tlc_diff_driver.py";
+    strategy = coverage;
+    seeds = 10;
+    steps = 7;
+    shrink = true;
+    expect = ok;
+}
+
+test adversarial_strict_parity {
+    ..adversarial_core_parity;
+    args = ["--include-strict-probe"];
+    seeds = 5;
+    steps = 6;
+    shrink = true;
+    expect = ok;
+}
+
+test randomized_ast_fuzzing {
+    ..adversarial_core_parity;
+    args = ["--random-ast"];
+    seeds = 20;
+    steps = 5;
+    shrink = true;
+    expect = ok;
+}

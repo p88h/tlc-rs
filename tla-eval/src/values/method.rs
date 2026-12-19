@@ -219,11 +219,11 @@ impl MethodValue {
             }
             // `\div` é a divisão que arredonda para baixo; zero cai na função nativa.
             FastOp::Div => {
-                if b == 0 {
+                if b == 0 || (a == i32::MIN && b == -1) {
                     return None;
                 }
                 let mut quotient = a.wrapping_div(b);
-                if quotient < 0 && quotient.wrapping_mul(b) != a {
+                if ((a < 0) != (b < 0)) && quotient.wrapping_mul(b) != a {
                     quotient -= 1;
                 }
                 Some(Value::Int(quotient))

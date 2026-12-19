@@ -1,0 +1,95 @@
+const OVERWRITE_BUG: Bool;
+const MAX_BATCH: Nat;
+
+struct State {
+    expansions: Int,
+    edge_count: Int,
+    gen_count: Int,
+    gen_max_pos: Int,
+    gen_min_pos: Int,
+    has_dup_edges: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            expansions: 0,
+            edge_count: 0,
+            gen_count: 0,
+            gen_max_pos: -1,
+            gen_min_pos: -1,
+            has_dup_edges: false,
+        }
+    }
+
+    action record_step(self, batch: Int) -> State {
+        require self.expansions < 2;
+        let old_len = self.edge_count;
+        let total = old_len + batch;
+        let dup = old_len > 0;
+        let next_gen_count = if OVERWRITE_BUG { batch } else { self.gen_count + batch };
+        let next_gen_max = if OVERWRITE_BUG {
+            batch - 1
+        } else {
+            total - 1
+        };
+        let next_gen_min = if old_len == 0 {
+            0
+        } else if OVERWRITE_BUG {
+            0
+        } else {
+            self.gen_min_pos
+        };
+        Self {
+            expansions: self.expansions + 1,
+            edge_count: total,
+            gen_count: next_gen_count,
+            gen_max_pos: next_gen_max,
+            gen_min_pos: next_gen_min,
+            has_dup_edges: self.has_dup_edges || dup,
+        }
+    }
+
+    action next(self) -> State {
+        any batch in 1..=MAX_BATCH {
+            self.record_step(batch)
+        }
+    }
+
+    fn generation_in_bounds(self) -> Bool {
+        self.edge_count == 0 || (self.gen_min_pos >= 0 && self.gen_max_pos < self.edge_count)
+    }
+
+    fn generation_covers_all_edges(self) -> Bool {
+        self.gen_count == self.edge_count
+            && (self.edge_count == 0 || (self.gen_min_pos == 0 && self.gen_max_pos == self.edge_count - 1))
+    }
+
+    fn edges_at_least_expansions(self) -> Bool {
+        self.edge_count >= self.expansions && self.expansions >= 0
+    }
+
+    fn dup_flag_tracks_reexpansion(self) -> Bool {
+        (self.expansions <= 1) || self.has_dup_edges
+    }
+}
+
+model bug_overwrite_gen_span {
+    const OVERWRITE_BUG = true;
+    const MAX_BATCH = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::generation_in_bounds, State::generation_covers_all_edges, State::dup_flag_tracks_reexpansion];
+    deadlock = false;
+    expect = invariant(State::generation_covers_all_edges);
+}
+
+model fixed_append_gen_span {
+    const OVERWRITE_BUG = false;
+    const MAX_BATCH = 3;
+    init = State::init;
+    next = State::next;
+    invariants = [State::edges_at_least_expansions, State::generation_in_bounds, State::generation_covers_all_edges, State::dup_flag_tracks_reexpansion];
+    deadlock = false;
+    expect = ok;
+}

@@ -1,0 +1,5 @@
+name = "tlcrs_formal"
+defaultTargets = ["TlcRs"]
+
+[[lean_lib]]
+name = "TlcRs"

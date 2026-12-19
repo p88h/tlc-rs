@@ -9,14 +9,21 @@ use super::fault::{self, Fault};
 use super::liveness::{EvalPlan, EvalScratch, Liveness, PreparedLiveStep};
 use super::parallel_expand::expand;
 use super::pool::{
-    flush_worker_lines, CachePadded, Shared, WorkerQueue, BATCH, MAX_USEFUL_THREADS,
-    WORKER_STACK_BYTES,
+    flush_worker_lines, CachePadded, Shared, WorkerQueue, BATCH, WORKER_STACK_BYTES,
 };
 use super::{Checker, Entry};
 
 impl Checker {
+    pub(super) fn live_threads(&self) -> usize {
+        if self.pool > 1 && (self.workers > 1 || self.pool_explicit) {
+            crate::threads::clamp_to(self.pool, self.thread_cap)
+        } else {
+            1
+        }
+    }
+
     pub(super) fn search_parallel(&mut self) {
-        let threads = self.pool.clamp(1, MAX_USEFUL_THREADS);
+        let threads = crate::threads::clamp_to(self.pool, self.thread_cap);
         let fps: Vec<AtomicFpShard> = (0..PARALLEL_FP_SHARDS)
             .map(|_| AtomicFpShard::new())
             .collect();

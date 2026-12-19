@@ -45,7 +45,7 @@ Benchmarks run `MCLamportMutex` (`724,274` distinct states, `-fp 0 -seed 1`) on 
 | Sub-hash memoization on `Fp64` | Parity violation | `Fp64` chains polynomial state from parent bytes; child hashes depend on prefix state |
 | Partial-order reduction (`POR`) | Parity violation | Alters reachable state counts against `tlc2.TLC` |
 | Multi-process state partitioning | Parity violation | Breaks shared reachability and duplicates `tla-intern` `Tok` tables |
-| `MAX_USEFUL_THREADS > 8` (`12` threads on M2 Max) | `5.75 s` vs `5.74 s` wall, `+27%` CPU | Scheduling workers onto `4` efficiency cores stalls batch coordination |
+| Search threads on efficiency cores (`12` threads on M2 Max) | `5.75 s` vs `5.74 s` wall, `+27%` CPU | Scheduling workers onto `4` efficiency cores stalls batch coordination. The thread cap (`tla-check/src/threads.rs`) excludes efficiency cores on macOS, so it stays `8` on the M2 Max. |
 | `SLAB_TARGET_BYTES = 128 KiB` (`HOT_DIRECT_CAP = 4,096`) | `3.94 s` to `7.35 s` (`1.86x` slower) | Coarse `4,000`-state RAM slabs starve `3` of `4` work-stealing workers (`16 KiB` optimal) |
 
 ## 3. Benchmark Protocol Rules

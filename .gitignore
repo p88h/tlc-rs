@@ -9,3 +9,7 @@ target
 
 # Benchmarks de terceiros (clones somente leitura, fora do histórico)
 benchmark
+
+# Artefatos locais de verificação formal (Lean 4 / Lake e drivers Python)
+formal/lean/.lake
+formal/spock/drivers/__pycache__
