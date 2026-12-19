@@ -269,81 +269,41 @@ pub(super) fn scan_infallible_prefix_u64(
                 }
                 OPCODE_EQ | OPCODE_NOTEQ | OPCODE_IN | OPCODE_NOTIN | OPCODE_EQUIV | OPCODE_FA
                 | OPCODE_CUP | OPCODE_CAP | OPCODE_SETDIFF => {
-                    if let Some(&first) = appl.operands.first() {
-                        let before = *mask;
-                        if scan_infallible_prefix_u64(tool, first, targets, eligible_mask, mask) {
-                            let added_first = *mask & !before;
-                            let max_first = if added_first == 0 {
-                                0
-                            } else {
-                                63 - added_first.leading_zeros()
-                            };
-                            if let Some(&second) = appl.operands.get(1) {
-                                let mut second_mask = 0u64;
-                                let _ = scan_infallible_prefix_u64(
-                                    tool,
-                                    second,
-                                    targets,
-                                    eligible_mask,
-                                    &mut second_mask,
-                                );
-                                let min_second = if second_mask == 0 {
-                                    64
-                                } else {
-                                    second_mask.trailing_zeros()
-                                };
-                                if added_first == 0 || min_second > max_first {
-                                    *mask |= second_mask;
-                                }
-                            }
-                        }
-                    }
+                    let _ = scan_ordered_seq(
+                        tool,
+                        appl.operands.iter().take(2).copied(),
+                        targets,
+                        eligible_mask,
+                        mask,
+                    );
                     false
                 }
-                OPCODE_TUP | OPCODE_SE => {
-                    for &elem in &appl.operands {
-                        if !scan_infallible_prefix_u64(tool, elem, targets, eligible_mask, mask) {
-                            return false;
-                        }
-                    }
-                    true
-                }
+                OPCODE_TUP | OPCODE_SE => scan_ordered_seq(
+                    tool,
+                    appl.operands.iter().copied(),
+                    targets,
+                    eligible_mask,
+                    mask,
+                ),
                 OPCODE_RC => {
-                    for &pair_node in &appl.operands {
-                        if tool.sema.kind(pair_node) != OP_APPL_KIND {
-                            return false;
-                        }
-                        let pair = &tool.sema.op_appl(pair_node).operands;
-                        if pair.len() != 2
-                            || !scan_infallible_prefix_u64(
-                                tool,
-                                pair[1],
-                                targets,
-                                eligible_mask,
-                                mask,
-                            )
-                        {
-                            return false;
-                        }
-                    }
-                    true
+                    let values: Vec<Nid> = appl
+                        .operands
+                        .iter()
+                        .map_while(|&pair_node| record_field_value(tool, pair_node))
+                        .collect();
+                    scan_ordered_seq(tool, values.iter().copied(), targets, eligible_mask, mask)
+                        && values.len() == appl.operands.len()
                 }
                 _ => {
-                    if opcode == 0 && appl.operands.len() <= 2 {
-                        if let Some(&first) = appl.operands.first() {
-                            if scan_infallible_prefix_u64(tool, first, targets, eligible_mask, mask)
-                                && appl.operands.len() == 2
-                                && tool.tool_object(appl.operator).is_some()
-                            {
-                                let _ = scan_infallible_prefix_u64(
-                                    tool,
-                                    appl.operands[1],
-                                    targets,
-                                    eligible_mask,
-                                    mask,
-                                );
-                            }
-                        }
+                    if opcode == 0 && appl.operands.len() <= 2 && is_method_op(tool, appl.operator)
+                    {
+                        let _ = scan_ordered_seq(
+                            tool,
+                            appl.operands.iter().copied(),
+                            targets,
+                            eligible_mask,
+                            mask,
+                        );
                     }
                     false
                 }
@@ -351,6 +311,47 @@ pub(super) fn scan_infallible_prefix_u64(
         }
         _ => false,
     }
+}
+
+fn scan_ordered_seq(
+    tool: &ToolInner,
+    elems: impl Iterator<Item = Nid>,
+    targets: &[Nid],
+    eligible_mask: u64,
+    mask: &mut u64,
+) -> bool {
+    let mut max_new: Option<u32> = None;
+    for elem in elems {
+        let mut elem_mask = 0u64;
+        let complete =
+            scan_infallible_prefix_u64(tool, elem, targets, eligible_mask, &mut elem_mask);
+        let new_bits = elem_mask & !*mask;
+        if new_bits != 0 {
+            if max_new.is_some_and(|max| new_bits.trailing_zeros() <= max) {
+                return false;
+            }
+            max_new = Some(63 - new_bits.leading_zeros());
+        }
+        *mask |= elem_mask;
+        if !complete {
+            return false;
+        }
+    }
+    true
+}
+
+fn record_field_value(tool: &ToolInner, pair_node: Nid) -> Option<Nid> {
+    if tool.sema.kind(pair_node) != OP_APPL_KIND {
+        return None;
+    }
+    match tool.sema.op_appl(pair_node).operands.as_slice() {
+        [_, value] => Some(*value),
+        _ => None,
+    }
+}
+
+fn is_method_op(tool: &ToolInner, op: Nid) -> bool {
+    matches!(tool.tool_object(op), Some(Obj::Value(val)) if MethodValue::of(&val).is_some())
 }
 
 pub(super) fn is_non_branching_guard(tool: &ToolInner, node: Nid) -> bool {

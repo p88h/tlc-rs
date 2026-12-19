@@ -331,7 +331,33 @@ impl ToolInner {
 
     /// Tenta obter o valor de `expr` por empréstimo direto do estado `s0`, do contexto `c` ou da
     /// tabela congelada, sem clonar funções intermediárias numa cadeia `f[p][q]`.
+    #[inline]
     pub(super) fn eval_borrowed<'a>(
+        &'a self,
+        expr: Nid,
+        c: &'a Context,
+        s0: &'a State,
+        s1: Option<&'a State>,
+        control: i32,
+    ) -> VResult<Option<&'a Value>> {
+        self.borrow_value::<false>(expr, c, s0, s1, control)
+    }
+
+    #[inline]
+    pub(super) fn try_borrow_arg<'a>(
+        &'a self,
+        expr: Nid,
+        c: &'a Context,
+        s0: &'a State,
+        s1: Option<&'a State>,
+        control: i32,
+    ) -> Option<&'a Value> {
+        self.borrow_value::<true>(expr, c, s0, s1, control)
+            .ok()
+            .flatten()
+    }
+
+    fn borrow_value<'a, const LENIENT: bool>(
         &'a self,
         expr: Nid,
         c: &'a Context,
@@ -402,12 +428,25 @@ impl ToolInner {
             return Ok(None);
         }
         if opcode == OPCODE_FA && args.len() == 2 {
-            match self.eval_borrowed(args[0], c, s0, s1, eval_control::set_keep_lazy(control))? {
+            match self.borrow_value::<LENIENT>(
+                args[0],
+                c,
+                s0,
+                s1,
+                eval_control::set_keep_lazy(control),
+            )? {
                 Some(Value::Fcn(fcn)) => {
-                    if let Some(arg_ref) = self.eval_borrowed(args[1], c, s0, s1, control)? {
-                        if let Some(selected) = fcn.select_ref(arg_ref)? {
+                    if let Some(arg_ref) =
+                        self.borrow_value::<LENIENT>(args[1], c, s0, s1, control)?
+                    {
+                        let selected = match fcn.select_ref(arg_ref) {
+                            Err(_) if LENIENT => return Ok(None),
+                            other => other?,
+                        };
+                        if let Some(selected) = selected {
                             return match selected {
                                 Some(val) if !matches!(val, Value::Null) => Ok(Some(val)),
+                                _ if LENIENT => Ok(None),
                                 _ => fail(format!(
                                     "Attempted to apply function:\n{}\nto argument {}, which is not in the domain of the function.",
                                     Value::Fcn(std::sync::Arc::clone(fcn)).ppr()?,
@@ -415,6 +454,9 @@ impl ToolInner {
                                 )),
                             };
                         }
+                    }
+                    if LENIENT {
+                        return Ok(None);
                     }
                     let arg_val = self.eval(args[1], c, s0, s1, control)?;
                     if let Some(selected) = fcn.select_ref(&arg_val)? {
@@ -430,7 +472,7 @@ impl ToolInner {
                 }
                 Some(Value::Tuple(tuple)) => {
                     if let Some(Value::Int(idx)) =
-                        self.eval_borrowed(args[1], c, s0, s1, control)?
+                        self.borrow_value::<LENIENT>(args[1], c, s0, s1, control)?
                     {
                         if *idx > 0 && (*idx as usize) <= tuple.elems.len() {
                             let elem = &tuple.elems[*idx as usize - 1];
@@ -442,7 +484,7 @@ impl ToolInner {
                 }
                 Some(Value::Record(record)) => {
                     if let Some(Value::Str(tok)) =
-                        self.eval_borrowed(args[1], c, s0, s1, control)?
+                        self.borrow_value::<LENIENT>(args[1], c, s0, s1, control)?
                     {
                         if let Some(selected) = record.select_ref(*tok) {
                             if !matches!(selected, Value::Null | Value::Ext(_)) {
@@ -455,7 +497,9 @@ impl ToolInner {
             }
         }
         if opcode == OPCODE_RS && args.len() == 2 {
-            if let Some(Value::Record(record)) = self.eval_borrowed(args[0], c, s0, s1, control)? {
+            if let Some(Value::Record(record)) =
+                self.borrow_value::<LENIENT>(args[0], c, s0, s1, control)?
+            {
                 if let Some(Obj::Value(Value::Str(tok))) =
                     self.info(args[1]).and_then(|info| info.tail.as_ref())
                 {
