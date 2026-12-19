@@ -52,8 +52,38 @@ fn division_rounds_toward_minus_infinity_and_rejects_zero() {
         "-4"
     );
     assert_eq!(
+        naturals::divide(&[int(-1), int(2)]).unwrap().to_text(),
+        "-1"
+    );
+    assert_eq!(
+        integers::divide(&[int(-1), int(2)]).unwrap().to_text(),
+        "-1"
+    );
+    assert_eq!(
+        naturals::divide(&[int(1), int(-2)]).unwrap().to_text(),
+        "-1"
+    );
+    assert_eq!(
+        integers::divide(&[int(1), int(-2)]).unwrap().to_text(),
+        "-1"
+    );
+    assert_eq!(
+        naturals::divide(&[int(-2), int(3)]).unwrap().to_text(),
+        "-1"
+    );
+    assert_eq!(
+        integers::divide(&[int(2), int(-3)]).unwrap().to_text(),
+        "-1"
+    );
+    assert_eq!(integers::divide(&[int(0), int(-2)]).unwrap().to_text(), "0");
+    assert_eq!(
         error_of(integers::divide(&[int(1), int(0)])).code,
         ec::TLC_MODULE_DIVISION_BY_ZERO
+    );
+    let nat_overflow = error_of(naturals::divide(&[int(i32::MIN), int(-1)]));
+    assert_eq!(
+        nat_overflow.message,
+        "Overflow when computing -2147483648 \\div -1"
     );
     let error = error_of(integers::divide(&[int(i32::MIN), int(-1)]));
     assert_eq!(

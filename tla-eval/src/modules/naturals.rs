@@ -143,8 +143,14 @@ pub fn divide(args: &[Value]) -> VResult<Value> {
     if n2 == 0 {
         return Err(eval_error(ec::TLC_MODULE_DIVISION_BY_ZERO, &[]));
     }
+    if n1 == i32::MIN && n2 == -1 {
+        return Err(eval_error(
+            ec::TLC_MODULE_OVERFLOW,
+            &["-2147483648 \\div -1"],
+        ));
+    }
     let mut q = n1.wrapping_div(n2);
-    if q < 0 && q.wrapping_mul(n2) != n1 {
+    if ((n1 < 0) != (n2 < 0)) && q.wrapping_mul(n2) != n1 {
         q -= 1;
     }
     Ok(Value::Int(q))

@@ -159,11 +159,11 @@ impl Ir {
             }
             Ir::Div(a, b) => {
                 let (x, y) = (int(a, env)?, int(b, env)?);
-                if y == 0 {
+                if y == 0 || (x == i32::MIN && y == -1) {
                     return None;
                 }
                 let mut quotient = x.wrapping_div(y);
-                if quotient < 0 && quotient.wrapping_mul(y) != x {
+                if ((x < 0) != (y < 0)) && quotient.wrapping_mul(y) != x {
                     quotient -= 1;
                 }
                 Some(Value::Int(quotient))
