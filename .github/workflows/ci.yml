@@ -79,6 +79,30 @@ jobs:
           run_ruler pcal-gen     corpus/pcal-test-model
           run_ruler pcal-crc     corpus/pcal-examples
 
+  supply-chain:
+    name: supply chain (cargo-deny, core has 0 external crates)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: cargo deny check (core workspace)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --workspace
+
+      - name: Core lockfile has no registry or git source
+        run: |
+          set -euo pipefail
+          if grep -n '^source = ' Cargo.lock; then
+            echo "::error::Cargo.lock lists an external source."
+            exit 1
+          fi
+
   canary:
     name: "canary: unpinned stable clippy (non-blocking)"
     runs-on: ubuntu-latest

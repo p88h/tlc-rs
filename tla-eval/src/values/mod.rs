@@ -2,6 +2,8 @@
 
 pub mod fcn_lambda;
 mod fcn_lambda_apply;
+#[cfg(test)]
+mod fcn_lambda_tests;
 pub mod fcn_params;
 pub mod lazy_value;
 pub mod method;

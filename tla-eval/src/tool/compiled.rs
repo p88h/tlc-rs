@@ -478,11 +478,17 @@ fn pure_argument(tool: &ToolInner, node: Nid, c: &Context) -> bool {
         Data::Numeral(_) => true,
         Data::OpAppl(appl) if appl.operands.is_empty() => {
             let okind = tool.sema.kind(appl.operator);
-            if matches!(
-                okind,
-                VARIABLE_DECL_KIND | CONSTANT_DECL_KIND | FORMAL_PARAM_KIND | BOUND_SYMBOL_KIND
-            ) {
+            if matches!(okind, VARIABLE_DECL_KIND | CONSTANT_DECL_KIND) {
                 return true;
+            }
+            if matches!(okind, FORMAL_PARAM_KIND | BOUND_SYMBOL_KIND) {
+                return match c.lookup_ref(appl.operator).and_then(|obj| match obj {
+                    Obj::Value(val) => LazyValue::of(val),
+                    _ => None,
+                }) {
+                    Some(lazy) => lazy.has_cached_value(),
+                    None => true,
+                };
             }
             if okind == USER_DEFINED_OP_KIND {
                 if let Some(Obj::Value(val)) = c
