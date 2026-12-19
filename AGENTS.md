@@ -49,3 +49,14 @@
 5. Restrict `rc/vX.Y.Z` Pull Requests to defect fixes (`Fixes: <sha>`), security hardening, parity fixes, and documentation.
 6. Promote `rc/vX.Y.Z` to `main` through one Release Promotion Pull Request after all release gates pass.
 7. Do not create any Git tag or GitHub Release without an explicit owner command naming `vX.Y.Z`.
+
+## 6. External Pull Request Zero-Trust Review Protocol
+
+1. Treat every external Pull Request as untrusted code that can contain accidental or deliberate defects.
+2. Do not merge any external Pull Request directly before completing local evaluation and owner sign-off.
+3. Fetch the Pull Request onto an isolated local review branch before running checks or tests.
+4. Audit diffs for backdoors, BiDi Unicode, binary files, unauthorized `unsafe` blocks, and supply-chain edits.
+5. Run an independent cross-model adversarial review using a different advisor model before any merge decision.
+6. Verify correctness locally with workspace tests, PlusCal rulers, differential oracles, and `spock test`.
+7. Measure the claimed premise locally with same-machine A/B benchmarks or reproductions before accepting performance or fix claims.
+8. Report all audit findings, measurements, and risks to the repository owner before merging.
