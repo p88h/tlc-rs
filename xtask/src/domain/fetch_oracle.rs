@@ -2,6 +2,7 @@
 //! cada um e como o `fetch-oracle` relata cada etapa. Sem E/S: a aplicação mede pelas portas.
 
 use super::errors::{Result, XtaskError};
+use super::run::{PINNED_JAR_SHA256, PINNED_TLC18_JAR_SHA256};
 
 /// O asset do jar na release oficial, o mesmo que o ASB usa.
 pub const JAR_URL: &str =
@@ -15,6 +16,13 @@ pub const PINNED_CORPUS_COMMIT: &str = "5a47802b5c391f59ecdd44117981f4ff8c0656ba
 pub const CORPUS_SPARSE_PATH: &str = "tlatools/org.lamport.tlatools";
 /// O nome do jar dentro do destino, o mesmo que o `doctor` procura.
 pub const JAR_FILE: &str = "tla2tools.jar";
+pub const TLC18_TAG: &str = "v1.8.0";
+pub const TLC18_JAR_URL: &str =
+    "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar";
+pub const TLC18_JAR_FILE: &str = "tla2tools-1.8.0.jar";
+pub const TLC18_JAR_BYTES: u64 = 4_515_105;
+pub const TLC18_GIT_REV: &str = "7c00e6c4f31e587b17fdd8a9a619ddd150d2bd6e";
+pub const TLC18_STEP: &str = "jar-1.8";
 /// A pasta do corpus dentro do destino, a mesma que `oracle-run` usa como padrão.
 pub const CORPUS_DIR: &str = "tlaplus-v1.7.4";
 /// O segundo corpus: as specs reais de `tlaplus/Examples`, que a `bench-check` mede.
@@ -23,6 +31,46 @@ pub const BENCH_CORPUS_URL: &str = "https://github.com/tlaplus/Examples.git";
 pub const PINNED_BENCH_COMMIT: &str = "334c3983a2f44ac78fce89d1d20aa79ceb3e6987";
 /// A pasta do segundo corpus, a mesma que `bench-check` e o `doctor` procuram.
 pub const BENCH_CORPUS_DIR: &str = "benchmark/tlaplus-examples";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JarPin {
+    pub step: &'static str,
+    pub url: &'static str,
+    pub file: &'static str,
+    pub sha256: &'static str,
+}
+
+pub const TLC174_JAR: JarPin = JarPin {
+    step: "jar",
+    url: JAR_URL,
+    file: JAR_FILE,
+    sha256: PINNED_JAR_SHA256,
+};
+
+pub const TLC18_JAR: JarPin = JarPin {
+    step: TLC18_STEP,
+    url: TLC18_JAR_URL,
+    file: TLC18_JAR_FILE,
+    sha256: PINNED_TLC18_JAR_SHA256,
+};
+
+const ONLY_TLC174: &[JarPin] = &[TLC174_JAR];
+const WITH_TLC18: &[JarPin] = &[TLC174_JAR, TLC18_JAR];
+
+pub fn jar_pins(with_tlc18: bool) -> &'static [JarPin] {
+    if with_tlc18 {
+        WITH_TLC18
+    } else {
+        ONLY_TLC174
+    }
+}
+
+pub fn tlc18_provenance() -> String {
+    format!(
+        "TLC {} rev {TLC18_GIT_REV}, {TLC18_JAR_BYTES} bytes",
+        TLC18_TAG.trim_start_matches('v')
+    )
+}
 
 /// O desfecho de uma etapa: já estava, veio agora, substituiu o que havia, ou falhou.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +200,36 @@ mod tests {
         assert!(JAR_URL.contains(CORPUS_TAG), "{JAR_URL}");
         assert!(CORPUS_SPARSE_PATH.starts_with("tlatools/"));
         assert_eq!(CORPUS_DIR, format!("tlaplus-{CORPUS_TAG}"));
+    }
+
+    #[test]
+    fn the_tlc18_pin_sits_beside_the_174_pin_and_does_not_collide_with_it() {
+        assert!(TLC18_JAR_URL.starts_with("https://"), "{TLC18_JAR_URL}");
+        assert!(TLC18_JAR_URL.contains(TLC18_TAG), "{TLC18_JAR_URL}");
+        assert!(TLC18_JAR_URL.ends_with(JAR_FILE), "{TLC18_JAR_URL}");
+        assert_ne!(TLC18_JAR_FILE, JAR_FILE);
+        assert_ne!(TLC18_JAR.sha256, TLC174_JAR.sha256);
+        assert_ne!(TLC18_JAR.step, TLC174_JAR.step);
+        assert_eq!(TLC18_JAR.sha256.len(), 64);
+        assert!(TLC18_JAR.sha256.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(TLC18_GIT_REV.len(), 40);
+        assert!(TLC18_GIT_REV.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(TLC18_JAR_BYTES, 4_515_105);
+        assert_eq!(TLC174_JAR.step, "jar");
+        assert_eq!(TLC174_JAR.url, JAR_URL);
+        assert_eq!(TLC174_JAR.file, JAR_FILE);
+        let provenance = tlc18_provenance();
+        assert!(
+            provenance.starts_with("TLC 1.8.0 rev 7c00e6c4"),
+            "{provenance}"
+        );
+        assert!(provenance.contains("4515105 bytes"), "{provenance}");
+    }
+
+    #[test]
+    fn without_the_switch_only_the_174_jar_is_selected() {
+        assert_eq!(jar_pins(false), &[TLC174_JAR]);
+        assert_eq!(jar_pins(true), &[TLC174_JAR, TLC18_JAR]);
     }
 
     #[test]

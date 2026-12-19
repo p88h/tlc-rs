@@ -112,13 +112,17 @@ impl DoctorReport {
 /// O SHA-256 medido é o pinado? Espaço em volta e caixa não contam: o `shasum` imprime minúsculo,
 /// outras ferramentas imprimem maiúsculo.
 pub fn is_pinned_sha(actual: &str) -> bool {
-    actual.trim().eq_ignore_ascii_case(PINNED_JAR_SHA256)
+    matches_sha(actual, PINNED_JAR_SHA256)
+}
+
+pub fn matches_sha(actual: &str, expected: &str) -> bool {
+    actual.trim().eq_ignore_ascii_case(expected)
 }
 
 /// A linha do jar: o caminho e o SHA-256 medido; quando difere do pinado, os dois hashes, para a
 /// diferença ser lida sem rodar outro comando.
 pub fn jar_detail(path: &Path, actual: &str, expected: &str) -> String {
-    if actual.trim().eq_ignore_ascii_case(expected) {
+    if matches_sha(actual, expected) {
         format!("{} (sha256 {actual}, o pinado)", path.display())
     } else {
         format!(
@@ -150,6 +154,16 @@ mod tests {
         assert!(!is_pinned_sha(OTHER));
         assert!(!is_pinned_sha(""));
         assert_eq!(PINNED_JAR_SHA256.len(), 64, "um SHA-256 tem 64 dígitos hex");
+    }
+
+    #[test]
+    fn an_explicit_hash_is_matched_whatever_the_case_and_the_padding() {
+        use crate::domain::run::PINNED_TLC18_JAR_SHA256;
+        let padded = format!(" {}\n", PINNED_TLC18_JAR_SHA256.to_uppercase());
+        assert!(matches_sha(&padded, PINNED_TLC18_JAR_SHA256));
+        assert!(!matches_sha(PINNED_JAR_SHA256, PINNED_TLC18_JAR_SHA256));
+        assert!(!matches_sha("", PINNED_TLC18_JAR_SHA256));
+        assert!(!is_pinned_sha(PINNED_TLC18_JAR_SHA256));
     }
 
     #[test]

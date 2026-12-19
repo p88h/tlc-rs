@@ -8,11 +8,15 @@ use crate::domain::run::PINNED_JAR_SHA256;
 
 /// Confere o SHA-256 do jar contra o pinado e devolve o hash.
 pub fn verify_pinned_jar(hasher: &dyn FileHasher, jar: &Path) -> Result<String> {
+    verify_jar(hasher, jar, PINNED_JAR_SHA256)
+}
+
+pub fn verify_jar(hasher: &dyn FileHasher, jar: &Path, expected: &str) -> Result<String> {
     let actual = hasher.sha256_hex(jar)?;
-    if actual != PINNED_JAR_SHA256 {
+    if actual != expected {
         return Err(XtaskError::JarHashMismatch {
             path: jar.to_path_buf(),
-            expected: PINNED_JAR_SHA256.to_string(),
+            expected: expected.to_string(),
             actual,
         });
     }
@@ -37,5 +41,32 @@ mod tests {
             message.contains("00ff") && message.contains(PINNED_JAR_SHA256),
             "{message}"
         );
+    }
+
+    #[test]
+    fn an_explicit_hash_is_the_one_checked_and_the_174_pin_is_not_implied() {
+        use crate::domain::run::PINNED_TLC18_JAR_SHA256;
+        let jar = Path::new("/jar/tla2tools-1.8.0.jar");
+        assert_eq!(
+            verify_jar(
+                &FixedHasher(PINNED_TLC18_JAR_SHA256),
+                jar,
+                PINNED_TLC18_JAR_SHA256
+            )
+            .expect("o hash dado passa"),
+            PINNED_TLC18_JAR_SHA256
+        );
+        let error = verify_jar(
+            &FixedHasher(PINNED_JAR_SHA256),
+            jar,
+            PINNED_TLC18_JAR_SHA256,
+        )
+        .expect_err("o pin 1.7.4 não serve para o 1.8");
+        let message = error.to_string();
+        assert!(
+            message.contains(PINNED_TLC18_JAR_SHA256) && message.contains(PINNED_JAR_SHA256),
+            "{message}"
+        );
+        assert!(verify_pinned_jar(&FixedHasher(PINNED_TLC18_JAR_SHA256), jar).is_err());
     }
 }

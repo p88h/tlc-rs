@@ -4,9 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::domain::doctor::{corpus_detail, is_pinned_sha, jar_detail, DoctorItem, DoctorReport};
+use crate::domain::doctor::{
+    corpus_detail, is_pinned_sha, jar_detail, matches_sha, DoctorItem, DoctorReport,
+};
+use crate::domain::fetch_oracle::tlc18_provenance;
 use crate::domain::ports::{CorpusSource, FileHasher, FileProbe, JavaProbe};
-use crate::domain::run::PINNED_JAR_SHA256;
+use crate::domain::run::{PINNED_JAR_SHA256, PINNED_TLC18_JAR_SHA256};
 
 /// O que conferir: o java, os candidatos a jar (na ordem), os dois corpus e o binário.
 #[derive(Debug, Clone)]
@@ -18,6 +21,7 @@ pub struct DoctorRequest {
     pub bench_corpus: PathBuf,
     /// Opcional: ausente, só avisa.
     pub binary: PathBuf,
+    pub tlc18_jar: PathBuf,
 }
 
 const REMEDY_JAVA: &str = "instale um JDK 17+ e ponha o java no PATH (brew install openjdk)";
@@ -29,6 +33,8 @@ const REMEDY_BENCH: &str =
     "rode `cargo xtask fetch-oracle`, que clona o segundo corpus no commit pinado, ou clone \
      https://github.com/tlaplus/Examples em benchmark/tlaplus-examples";
 const REMEDY_BINARY: &str = "cargo build --release";
+const REMEDY_TLC18: &str = "rode `cargo xtask fetch-oracle --with-tlc18`";
+const TLC18_ITEM: &str = "jar 1.8";
 
 pub struct Doctor<'a> {
     pub hasher: &'a dyn FileHasher,
@@ -46,6 +52,7 @@ impl Doctor<'_> {
                 self.corpus_item("corpus", &request.corpus, REMEDY_CORPUS),
                 self.corpus_item("corpus de benchmark", &request.bench_corpus, REMEDY_BENCH),
                 self.binary_item(&request.binary),
+                self.tlc18_item(&request.tlc18_jar),
             ],
         }
     }
@@ -112,6 +119,35 @@ impl Doctor<'_> {
             )
         }
     }
+
+    fn tlc18_item(&self, path: &Path) -> DoctorItem {
+        if !self.files.is_file(path) {
+            return DoctorItem::advisory(
+                TLC18_ITEM,
+                format!(
+                    "não existe: {} ({}; opcional)",
+                    path.display(),
+                    tlc18_provenance()
+                ),
+                REMEDY_TLC18,
+            );
+        }
+        match self.hasher.sha256_hex(path) {
+            Ok(actual) => {
+                let detail = jar_detail(path, &actual, PINNED_TLC18_JAR_SHA256);
+                if matches_sha(&actual, PINNED_TLC18_JAR_SHA256) {
+                    DoctorItem::ok(TLC18_ITEM, detail)
+                } else {
+                    DoctorItem::advisory(TLC18_ITEM, detail, REMEDY_TLC18)
+                }
+            }
+            Err(error) => DoctorItem::advisory(
+                TLC18_ITEM,
+                format!("{}: {error}", path.display()),
+                REMEDY_TLC18,
+            ),
+        }
+    }
 }
 
 /// Os caminhos procurados, para a falta dizer onde se procurou.
@@ -132,6 +168,7 @@ mod tests {
 
     use super::*;
     use crate::app::test_support::FixedHasher;
+    use crate::domain::doctor::ItemState;
     use crate::domain::errors::{Result, XtaskError};
     use crate::domain::spec_case::{Corpus, Pairing, SpecCase};
 
@@ -232,6 +269,7 @@ mod tests {
             corpus: PathBuf::from("/corpus"),
             bench_corpus: PathBuf::from("/bench"),
             binary: PathBuf::from("/bin/tlc-rs"),
+            tlc18_jar: PathBuf::from("/jar/tla2tools-1.8.0.jar"),
         }
     }
 
@@ -370,5 +408,131 @@ mod tests {
         let text = report.text();
         assert!(!report.ok(), "{text}");
         assert!(text.contains("está vazio: nenhum .tla"), "{text}");
+    }
+
+    struct ByPath(&'static [(&'static str, &'static str)]);
+
+    impl FileHasher for ByPath {
+        fn sha256_hex(&self, path: &Path) -> Result<String> {
+            self.0
+                .iter()
+                .find(|(known, _)| path == Path::new(known))
+                .map(|(_, sha)| sha.to_string())
+                .ok_or_else(|| XtaskError::Process(format!("{} sem hash", path.display())))
+        }
+    }
+
+    const BOTH: &[&str] = &[
+        "/jar/tla2tools.jar",
+        "/jar/tla2tools-1.8.0.jar",
+        "/bin/tlc-rs",
+    ];
+
+    fn tlc18_line(report: &DoctorReport) -> &DoctorItem {
+        report.items.last().expect("o item do 1.8 vem por último")
+    }
+
+    #[test]
+    fn a_pinned_tlc18_jar_is_an_ok_line_after_every_existing_line() {
+        let doctor = Doctor {
+            hasher: &ByPath(&[
+                ("/jar/tla2tools.jar", PINNED_JAR_SHA256),
+                ("/jar/tla2tools-1.8.0.jar", PINNED_TLC18_JAR_SHA256),
+            ]),
+            files: &FixedFiles(BOTH),
+            java: &FixedJava("openjdk 27"),
+            corpus: &Counting(1),
+        };
+        let report = doctor.diagnose(&request());
+        let text = report.text();
+        assert!(report.ok(), "{text}");
+        let names: Vec<&str> = report.items.iter().map(|item| item.name).collect();
+        assert_eq!(
+            names,
+            vec![
+                "java",
+                "jar",
+                "corpus",
+                "corpus de benchmark",
+                "binario",
+                "jar 1.8"
+            ]
+        );
+        let item = tlc18_line(&report);
+        assert_eq!(item.state, ItemState::Ok, "{text}");
+        assert!(item.detail.contains(PINNED_TLC18_JAR_SHA256), "{text}");
+        assert!(item.detail.contains("o pinado"), "{text}");
+    }
+
+    #[test]
+    fn an_absent_tlc18_jar_is_an_advisory_with_the_fetch_command_and_passes() {
+        let doctor = Doctor {
+            hasher: &FixedHasher(PINNED_JAR_SHA256),
+            files: &FixedFiles(&["/jar/tla2tools.jar", "/bin/tlc-rs"]),
+            java: &FixedJava("openjdk 27"),
+            corpus: &Counting(1),
+        };
+        let report = doctor.diagnose(&request());
+        let text = report.text();
+        assert!(report.ok(), "{text}");
+        let item = tlc18_line(&report);
+        assert_eq!(item.state, ItemState::Advisory, "{text}");
+        assert!(
+            item.detail.contains("não existe: /jar/tla2tools-1.8.0.jar"),
+            "{text}"
+        );
+        assert!(item.detail.contains("4515105 bytes"), "{text}");
+        assert_eq!(item.remedy.as_deref(), Some(REMEDY_TLC18));
+        assert!(text.contains("fetch-oracle --with-tlc18"), "{text}");
+    }
+
+    #[test]
+    fn a_tlc18_jar_with_another_hash_is_an_advisory_and_never_a_falta() {
+        let doctor = Doctor {
+            hasher: &FixedHasher(PINNED_JAR_SHA256),
+            files: &FixedFiles(BOTH),
+            java: &FixedJava("openjdk 27"),
+            corpus: &Counting(1),
+        };
+        let report = doctor.diagnose(&request());
+        let text = report.text();
+        assert!(report.ok(), "{text}");
+        assert!(report.missing().is_empty(), "{text}");
+        let item = tlc18_line(&report);
+        assert_eq!(item.state, ItemState::Advisory, "{text}");
+        assert!(item.detail.contains(PINNED_TLC18_JAR_SHA256), "{text}");
+        assert!(item.detail.contains(PINNED_JAR_SHA256), "{text}");
+        assert!(item.detail.contains("esperado"), "{text}");
+    }
+
+    #[test]
+    fn an_unreadable_tlc18_jar_is_an_advisory_and_never_a_falta() {
+        let doctor = Doctor {
+            hasher: &ByPath(&[("/jar/tla2tools.jar", PINNED_JAR_SHA256)]),
+            files: &FixedFiles(BOTH),
+            java: &FixedJava("openjdk 27"),
+            corpus: &Counting(1),
+        };
+        let report = doctor.diagnose(&request());
+        let text = report.text();
+        assert!(report.ok(), "{text}");
+        let item = tlc18_line(&report);
+        assert_eq!(item.state, ItemState::Advisory, "{text}");
+        assert!(item.detail.contains("sem hash"), "{text}");
+        assert_eq!(item.remedy.as_deref(), Some(REMEDY_TLC18));
+    }
+
+    #[test]
+    fn the_tlc18_item_does_not_change_the_verdict_of_a_failing_environment() {
+        let doctor = Doctor {
+            hasher: &ByPath(&[("/jar/tla2tools-1.8.0.jar", PINNED_TLC18_JAR_SHA256)]),
+            files: &FixedFiles(&["/jar/tla2tools-1.8.0.jar"]),
+            java: &NoJava,
+            corpus: &Absent,
+        };
+        let report = doctor.diagnose(&request());
+        let names: Vec<&str> = report.missing().iter().map(|item| item.name).collect();
+        assert_eq!(names, vec!["java", "jar", "corpus", "corpus de benchmark"]);
+        assert_eq!(tlc18_line(&report).state, ItemState::Ok);
     }
 }

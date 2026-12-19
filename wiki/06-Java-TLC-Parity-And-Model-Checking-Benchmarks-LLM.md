@@ -28,6 +28,17 @@ HOW_MUCH=tla_case_states=10800,tla_case_vars=37,tla_case_invariants=12,tla_case_
 | `xtask bench-check --jar .refs/tla2tools.jar --classes same` | `139` `tlaplus-examples` industrial specs | `139/139` identical |
 | `./examples/verify-oracle.sh` | `22` showcase TLA+ specs (`tlc-rs` vs `tla2tools.jar`) | `22/22` `BYTE-EXACT` |
 
+### Pinned Reference Jars
+
+| Jar | File in `.refs/` | SHA-256 | Size | Fetch command |
+|---|---|---|---|---|
+| TLC `v1.7.4` (rev `5a47802`) | `tla2tools.jar` | `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88` | `2,274,532 B` | `cargo xtask fetch-oracle` |
+| TLC `v1.8.0` (rev `7c00e6c`) | `tla2tools-1.8.0.jar` | `b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7` | `4,515,105 B` | `cargo xtask fetch-oracle --with-tlc18` |
+
+1. Run `cargo xtask fetch-oracle --with-tlc18` to fetch the `v1.8.0` jar. Without the flag, `fetch-oracle` fetches only the `v1.7.4` jar.
+2. Read the `doctor` line `jar 1.8`: `ok` (pinned), `aviso` (absent or wrong hash). It does not change the `doctor` exit status. `doctor` checks only `.refs/tla2tools-1.8.0.jar`.
+3. Do not pass `tla2tools-1.8.0.jar` to the parity rulers. The rulers use the `v1.7.4` jar.
+
 ## 3. Verified `.cfg` Directives (`ModelConfig v1.7.4`)
 
 | Directive | Syntax Pattern | Verified TLA+ Profile |

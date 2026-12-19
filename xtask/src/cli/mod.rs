@@ -121,11 +121,13 @@ Comandos:
                  primeiras specs com -workers 4, comparando veredito e totais
   doctor         diz o que falta para as réguas rodarem (java, jar pinado com o SHA-256, os dois
                  corpus e o binário), com o comando exato que resolve cada falta; só diagnostica,
-                 não baixa nada
+                 não baixa nada; o jar do TLC 1.8.0 é só um aviso e não muda o código de saída
   fetch-oracle   obtém o jar pinado da release oficial e os dois corpus nos commits fixados: o
                  do tlaplus no 5a47802 (clone raso, só tlatools/org.lamport.tlatools) em .refs e o
                  de tlaplus/Examples no 334c398 em benchmark/tlaplus-examples; confere o SHA-256 e
-                 o HEAD antes de renomear e não baixa de novo o que já está no lugar
+                 o HEAD antes de renomear e não baixa de novo o que já está no lugar; com
+                 --with-tlc18 obtém também o jar do TLC 1.8.0 (tla2tools-1.8.0.jar) com o mesmo
+                 rito
   help           mostra esta ajuda
 
 Opções de oracle-run:
@@ -248,10 +250,13 @@ Opções de doctor:
   --corpus <pasta>      corpus de specs (o mesmo padrão de oracle-run)
   --bench-corpus <pasta>   segundo corpus (padrão: benchmark/tlaplus-examples)
   --binary <caminho>    o binário novo (padrão: target/release/tlc-rs); ausente só avisa
+  o jar do TLC 1.8.0 é sempre conferido em .refs/tla2tools-1.8.0.jar (só aviso; --jar não o muda)
 
 Opções de fetch-oracle:
   --into <pasta>        onde gravar o jar e o primeiro corpus (padrão: .refs)
   --bench-into <pasta>  onde gravar o segundo corpus (padrão: benchmark/tlaplus-examples)
+  --with-tlc18          obtém também o jar pinado do TLC 1.8.0 em <into>/tla2tools-1.8.0.jar
+                        (sem valor; sem ela, só o jar 1.7.4)
 
 Opções de help-seal e help-check:
   --texts <arquivo>     os textos da ajuda (padrão: tla-cli/src/help/agent-help.txt)
@@ -414,9 +419,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             syntax::dump_check(DumpKind::Value, &Options::parse(args, syntax::CHECK_FLAGS)?)
         }
         Some("doctor") => doctor::doctor(&Options::parse(args, doctor::DOCTOR_FLAGS)?),
-        Some("fetch-oracle") => {
-            fetch_oracle::fetch_oracle(&Options::parse(args, fetch_oracle::FETCH_ORACLE_FLAGS)?)
-        }
+        Some("fetch-oracle") => fetch_oracle::fetch_oracle(args),
         Some("help" | "--help" | "-h") => {
             println!("{USAGE}");
             Ok(())
@@ -481,5 +484,12 @@ mod tests {
         ] {
             assert!(USAGE.contains(command), "{command}");
         }
+    }
+
+    #[test]
+    fn the_usage_text_documents_the_tlc18_switch_of_fetch_oracle() {
+        assert!(USAGE.contains(fetch_oracle::TLC18_SWITCH));
+        assert!(USAGE.contains("tla2tools-1.8.0.jar"));
+        assert!(USAGE.contains(".refs/tla2tools-1.8.0.jar (só aviso"));
     }
 }
