@@ -10,6 +10,7 @@ use crate::tool::fp_stats;
 
 pub(crate) struct Frame {
     parent: Arc<StateMut>,
+    parent_fp: Option<u64>,
     counted: Cell<u64>,
     reused: Cell<u64>,
 }
@@ -35,16 +36,19 @@ impl Drop for Pushed {
 }
 
 pub(crate) fn push(state: &State) -> Option<Pushed> {
-    if !fp_stats::enabled() {
-        return None;
-    }
     let State::Mut(parent) = state else {
         return None;
     };
-    let hook = crate::modules::worker_state_fingerprint(Arc::as_ptr(parent) as usize);
-    fp_stats::frame(hook.is_some());
+    let parent_fp = crate::modules::worker_state_fingerprint(Arc::as_ptr(parent) as usize);
+    let stats = fp_stats::enabled();
+    if stats {
+        fp_stats::frame(parent_fp.is_some());
+    } else if parent_fp.is_none() {
+        return None;
+    }
     let frame = Rc::new(Frame {
         parent: Arc::clone(parent),
+        parent_fp,
         counted: Cell::new(0),
         reused: Cell::new(0),
     });
@@ -53,6 +57,13 @@ pub(crate) fn push(state: &State) -> Option<Pushed> {
 
 pub(crate) fn top() -> Option<Rc<Frame>> {
     TOP.with(|top| top.borrow().clone())
+}
+
+pub(crate) fn quiet() -> bool {
+    !fp_stats::enabled()
+        && !crate::callstack::recording_threads()
+        && !crate::coverage::enabled()
+        && !tla_value::source::is_recording()
 }
 
 pub(crate) fn is_compound(value: &Value) -> bool {
@@ -85,6 +96,20 @@ fn shared(parent: &[Option<Value>], index: usize, slot: &Option<Value>) -> bool 
 }
 
 impl Frame {
+    pub(crate) fn identical_fp(&self, state: &StateMut) -> Option<u64> {
+        let fp = self.parent_fp?;
+        let same = self.parent.with_values(|parent| {
+            state.with_values(|slots| {
+                parent.len() == slots.len()
+                    && parent.iter().zip(slots).all(|pair| match pair {
+                        (Some(old), Some(new)) => !is_guarded(new) && old.same_object(new),
+                        _ => false,
+                    })
+            })
+        });
+        same.then_some(fp)
+    }
+
     pub(crate) fn count_shape(&self, state: &StateMut) {
         self.parent.with_values(|parent| {
             state.with_values(|slots| {

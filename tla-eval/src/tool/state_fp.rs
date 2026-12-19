@@ -39,6 +39,24 @@ impl ToolInner {
         perms: Option<&[MVPerm]>,
         view: Option<Nid>,
     ) -> VResult<u64> {
+        if view.is_none() && fp_reuse::quiet() {
+            if let Some(fp) = fp_reuse::top().and_then(|frame| frame.identical_fp(state)) {
+                debug_assert_eq!(
+                    self.state_fingerprint_folded(state, perms, view).ok(),
+                    Some(fp)
+                );
+                return Ok(fp);
+            }
+        }
+        self.state_fingerprint_folded(state, perms, view)
+    }
+
+    fn state_fingerprint_folded(
+        &self,
+        state: &Arc<StateMut>,
+        perms: Option<&[MVPerm]>,
+        view: Option<Nid>,
+    ) -> VResult<u64> {
         if fp_stats::enabled() {
             if let Some(frame) = fp_reuse::top() {
                 frame.count_shape(state);

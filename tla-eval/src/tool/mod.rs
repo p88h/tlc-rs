@@ -26,6 +26,8 @@ mod eval_logic;
 mod eval_sets;
 mod eval_sso;
 mod fp_reuse;
+#[cfg(test)]
+mod fp_reuse_tests;
 pub mod fp_stats;
 mod init;
 pub mod ir_stats;

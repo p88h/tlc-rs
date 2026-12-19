@@ -86,7 +86,7 @@ fn recording() -> bool {
 }
 
 #[inline]
-pub(crate) fn is_recording() -> bool {
+pub fn is_recording() -> bool {
     recording()
 }
 

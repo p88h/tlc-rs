@@ -1,0 +1,87 @@
+use std::sync::Arc;
+
+use tla_value::Value;
+
+use super::fp_reuse::{push, top};
+use crate::modules::{set_current_state, set_random_worker};
+use crate::state::{State, StateMut};
+
+fn sample() -> Arc<StateMut> {
+    Arc::new(StateMut::from_values(vec![
+        Value::Int(7),
+        Value::tuple(vec![Value::Int(1), Value::Int(2)]),
+        Value::set(vec![Value::Int(3), Value::Int(4)], true),
+    ]))
+}
+
+fn copy_of(state: &StateMut) -> StateMut {
+    StateMut::from_opt_values(state.with_values(|slots| slots.to_vec()))
+}
+
+fn hooked(state: &Arc<StateMut>, fp: u64) {
+    set_random_worker(true);
+    set_current_state(Some((Arc::as_ptr(state) as usize, fp, 0)));
+}
+
+fn unhook() {
+    set_current_state(None);
+    set_random_worker(false);
+}
+
+#[test]
+fn a_successor_made_of_the_parent_objects_has_the_parent_fingerprint() {
+    let parent = sample();
+    hooked(&parent, 0x1234);
+    let frame = push(&State::Mut(Arc::clone(&parent)));
+    let same = copy_of(&parent);
+    assert_eq!(top().and_then(|f| f.identical_fp(&same)), Some(0x1234));
+    assert_eq!(top().and_then(|f| f.identical_fp(&parent)), Some(0x1234));
+    drop(frame);
+    assert!(top().is_none());
+    unhook();
+}
+
+#[test]
+fn an_equal_but_new_slot_or_a_guarded_slot_needs_the_full_fold() {
+    let parent = sample();
+    hooked(&parent, 0x1234);
+    let _frame = push(&State::Mut(Arc::clone(&parent)));
+    let mut rebuilt = copy_of(&parent);
+    rebuilt.bind_at(1, Value::tuple(vec![Value::Int(1), Value::Int(2)]));
+    let mut undef = copy_of(&parent);
+    undef.bind_at(0, Value::Undef);
+    let short = StateMut::from_values(vec![Value::Int(7)]);
+    let frame = top().expect("a frame");
+    assert_eq!(frame.identical_fp(&rebuilt), None);
+    assert_eq!(frame.identical_fp(&undef), None);
+    assert_eq!(frame.identical_fp(&short), None);
+    unhook();
+}
+
+#[test]
+fn a_hook_for_another_state_or_the_main_thread_gives_no_parent_fingerprint() {
+    let parent = sample();
+    let other = sample();
+    hooked(&other, 0x1234);
+    assert!(push(&State::Mut(Arc::clone(&parent))).is_none());
+    set_random_worker(false);
+    set_current_state(Some((Arc::as_ptr(&parent) as usize, 0x1234, 0)));
+    assert!(push(&State::Mut(Arc::clone(&parent))).is_none());
+    assert!(top().is_none());
+    unhook();
+}
+
+#[test]
+fn a_nested_frame_restores_the_outer_frame() {
+    let outer = sample();
+    let inner = sample();
+    hooked(&outer, 1);
+    let _outer = push(&State::Mut(Arc::clone(&outer)));
+    hooked(&inner, 2);
+    {
+        let _inner = push(&State::Mut(Arc::clone(&inner)));
+        assert_eq!(top().and_then(|f| f.identical_fp(&inner)), Some(2));
+    }
+    assert_eq!(top().and_then(|f| f.identical_fp(&outer)), Some(1));
+    unhook();
+}
