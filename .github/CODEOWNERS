@@ -1,1 +1,8 @@
 * @samuraisatoshi
+/Cargo.lock @samuraisatoshi
+/deny.toml @samuraisatoshi
+/jit/ @samuraisatoshi
+/jit/deny.toml @samuraisatoshi
+/jit/Cargo.lock @samuraisatoshi
+/AGENTS.md @samuraisatoshi
+/.github/workflows/ @samuraisatoshi

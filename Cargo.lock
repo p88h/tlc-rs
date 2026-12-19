@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "tla-check"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "tla-eval",
  "tla-intern",
@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "tla-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "tla-check",
  "tla-eval",
@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "tla-eval"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "tla-intern",
  "tla-msg",
@@ -40,23 +40,23 @@ dependencies = [
 
 [[package]]
 name = "tla-intern"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "tla-msg"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "tla-pcal"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "tla-seal"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "tla-sema"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "tla-intern",
  "tla-msg",
@@ -66,14 +66,14 @@ dependencies = [
 
 [[package]]
 name = "tla-syntax"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "tla-intern",
 ]
 
 [[package]]
 name = "tla-value"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "tla-intern",
  "tla-msg",
@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "tla-check",
  "tla-eval",

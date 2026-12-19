@@ -234,7 +234,7 @@ impl ToolInner {
                         .expect("função recursiva tem nome")[0];
                     FcnLambdaValue::of(&fval)
                         .expect("acabou de criar")
-                        .make_recursive(&fval, fname);
+                        .make_recursive(fname);
                     is_fcn_rcd = false;
                 }
                 if is_fcn_rcd && !eval_control::is_keep_lazy(control) {
