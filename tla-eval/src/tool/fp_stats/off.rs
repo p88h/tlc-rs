@@ -10,7 +10,14 @@ pub(crate) fn single_uses(_count: u32) {}
 pub(crate) fn frame(_hook_match: bool) {}
 
 #[inline(always)]
-pub(crate) fn successor(_identical: bool, _slots: u64, _shared: u64, _guarded: u64) {}
+pub(crate) fn successor(
+    _reusable: bool,
+    _identical: bool,
+    _slots: u64,
+    _shared: u64,
+    _guarded: u64,
+) {
+}
 
 #[inline(always)]
 pub(crate) fn identity_fold() {}

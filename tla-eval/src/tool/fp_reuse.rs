@@ -38,6 +38,15 @@ impl SlotUses {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Shape {
+    pub(crate) reusable: bool,
+    pub(crate) identical: bool,
+    pub(crate) slots: u64,
+    pub(crate) shared: u64,
+    pub(crate) guarded: u64,
+}
+
 pub(crate) struct Frame {
     parent: Arc<StateMut>,
     parent_fp: Option<u64>,
@@ -138,22 +147,36 @@ impl Frame {
         same.then_some(fp)
     }
 
-    pub(crate) fn count_shape(&self, state: &StateMut) {
-        self.parent.with_values(|parent| {
+    pub(crate) fn shape(&self, state: &StateMut) -> Shape {
+        let mut shape = self.parent.with_values(|parent| {
             state.with_values(|slots| {
-                let mut same = 0u64;
-                let mut guarded = 0u64;
+                let mut shape = Shape {
+                    slots: slots.len() as u64,
+                    ..Shape::default()
+                };
                 for (index, slot) in slots.iter().enumerate() {
                     if shared(parent, index, slot) {
-                        same += 1;
-                        guarded += u64::from(slot.as_ref().is_some_and(is_guarded));
+                        shape.shared += 1;
+                        shape.guarded += u64::from(slot.as_ref().is_some_and(is_guarded));
                     }
                 }
-                let total = slots.len() as u64;
-                let identical = same == total && parent.len() == slots.len();
-                fp_stats::successor(identical, total, same, guarded);
+                shape.identical = shape.shared == shape.slots && parent.len() == slots.len();
+                shape
             })
         });
+        shape.reusable = self.identical_fp(state).is_some();
+        shape
+    }
+
+    pub(crate) fn count_shape(&self, state: &StateMut) {
+        let shape = self.shape(state);
+        fp_stats::successor(
+            shape.reusable,
+            shape.identical,
+            shape.slots,
+            shape.shared,
+            shape.guarded,
+        );
     }
 
     pub(crate) fn measured_fold(&self, fp64: &Fp64, slots: &[Option<Value>]) -> VResult<u64> {

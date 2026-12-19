@@ -5,22 +5,23 @@ use std::sync::OnceLock;
 const FRAMES: usize = 0;
 const HOOK_MATCHES: usize = 1;
 const SUCCESSORS: usize = 2;
-const IDENTICAL: usize = 3;
-const SLOTS: usize = 4;
-const SHARED: usize = 5;
-const GUARDED: usize = 6;
-const FOLDS: usize = 7;
-const FOLD_SLOTS: usize = 8;
-const FOLD_SHARED: usize = 9;
-const FOLD_COMPOUND: usize = 10;
-const FIRST_USES: usize = 11;
-const BYTES_ALL: usize = 12;
-const BYTES_SHARED: usize = 13;
-const BYTES_COMPOUND: usize = 14;
-const SINGLE_USES: usize = 15;
-const FOLD_LARGE: usize = 16;
-const BYTES_LARGE: usize = 17;
-const COUNTERS: usize = 18;
+const REUSABLE: usize = 3;
+const IDENTICAL: usize = 4;
+const SLOTS: usize = 5;
+const SHARED: usize = 6;
+const GUARDED: usize = 7;
+const FOLDS: usize = 8;
+const FOLD_SLOTS: usize = 9;
+const FOLD_SHARED: usize = 10;
+const FOLD_COMPOUND: usize = 11;
+const FIRST_USES: usize = 12;
+const BYTES_ALL: usize = 13;
+const BYTES_SHARED: usize = 14;
+const BYTES_COMPOUND: usize = 15;
+const SINGLE_USES: usize = 16;
+const FOLD_LARGE: usize = 17;
+const BYTES_LARGE: usize = 18;
+const COUNTERS: usize = 19;
 const LARGE_LEN: u64 = 64;
 
 static TOTALS: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
@@ -53,8 +54,9 @@ pub(crate) fn frame(hook_match: bool) {
     add(HOOK_MATCHES, u64::from(hook_match));
 }
 
-pub(crate) fn successor(identical: bool, slots: u64, shared: u64, guarded: u64) {
+pub(crate) fn successor(reusable: bool, identical: bool, slots: u64, shared: u64, guarded: u64) {
     add(SUCCESSORS, 1);
+    add(REUSABLE, u64::from(reusable));
     add(IDENTICAL, u64::from(identical));
     add(SLOTS, slots);
     add(SHARED, shared);
@@ -126,7 +128,12 @@ pub fn report() {
         }
     );
     eprintln!(
-        "  successors with every slot the parent object: {} ({:.2}%)",
+        "  successors with the parent fingerprint (parent fingerprint known, every slot the parent object, no Ext or lazy slot): {} ({:.2}%)",
+        read(REUSABLE),
+        share(read(REUSABLE), successors)
+    );
+    eprintln!(
+        "  successors with every slot the parent object, of any kind: {} ({:.2}%)",
         read(IDENTICAL),
         share(read(IDENTICAL), successors)
     );

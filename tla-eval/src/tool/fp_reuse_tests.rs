@@ -116,3 +116,26 @@ fn the_use_counters_track_every_slot_of_a_state_wider_than_64_slots() {
     assert_eq!(frame.single_uses(), 0);
     unhook();
 }
+
+#[test]
+fn the_shape_counts_a_successor_as_reusable_only_when_the_parent_fingerprint_applies() {
+    let parent = Arc::new(StateMut::from_values(vec![
+        Value::Undef,
+        Value::tuple(vec![Value::Int(1)]),
+    ]));
+    let _frame = push_counted(&parent);
+    let frame = top().expect("a frame");
+    let guarded = copy_of(&parent);
+    let shape = frame.shape(&guarded);
+    assert!(shape.identical);
+    assert_eq!(shape.guarded, 1);
+    assert_eq!(frame.identical_fp(&guarded), None);
+    assert!(!shape.reusable);
+    let plain = sample();
+    let _inner = push_counted(&plain);
+    let inner = top().expect("a frame");
+    let same = copy_of(&plain);
+    assert_eq!(inner.identical_fp(&same), Some(0x1234));
+    assert!(inner.shape(&same).reusable);
+    unhook();
+}
