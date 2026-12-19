@@ -18,3 +18,4 @@ tla-syntax = { path = "../tla-syntax" }
 # Os contadores do caminho compilado (CD-TLARS-089). Desligado, o `ir_stats` compila para nada.
 [features]
 ir-stats = []
+fp-stats = ["tla-value/fp-stats"]

@@ -84,6 +84,7 @@ impl<'a> NextActs<'a> {
 impl ToolInner {
     /// `getNextStates(functor, state)`: os sucessores de `state` por cada ação do `Next`.
     pub fn get_next_states(&self, functor: Next, state: &State) -> VResult<()> {
+        let _frame = crate::tool::fp_reuse::push(state);
         // Depois de `freeze` as ações ficam na tabela congelada e a expansão não toma a trava nem
         // clona o vetor a cada estado (CD-TLARS-091).
         if let Some(frozen) = self.frozen() {

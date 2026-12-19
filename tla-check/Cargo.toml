@@ -17,3 +17,4 @@ tla-layout = { path = "../tla-layout" }
 
 [features]
 ir-stats = ["tla-eval/ir-stats"]
+fp-stats = ["tla-eval/fp-stats"]

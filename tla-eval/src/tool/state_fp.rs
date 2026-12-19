@@ -16,7 +16,7 @@ use tla_value::{MVPerm, Value};
 use crate::context::Context;
 use crate::opcode::eval_control;
 use crate::state::{State, StateMut};
-use crate::tool::ToolInner;
+use crate::tool::{fp_reuse, fp_stats, ToolInner};
 use crate::vars;
 
 impl ToolInner {
@@ -39,10 +39,15 @@ impl ToolInner {
         perms: Option<&[MVPerm]>,
         view: Option<Nid>,
     ) -> VResult<u64> {
+        if fp_stats::enabled() {
+            if let Some(frame) = fp_reuse::top() {
+                frame.count_shape(state);
+            }
+        }
         // Sem simetria e sem `VIEW` — o caso comum — a impressão digital é a dos valores na ordem
         // das variáveis; montar o `Vec<Value>` intermediário só custava alocação e cópias.
         if perms.is_none() && view.is_none() {
-            return state.with_values(|slots| tla_value::state_fingerprint_opt(&self.fp64, slots));
+            return state.with_values(|slots| self.fold_identity(slots));
         }
         if let Some(perms) = perms {
             if !perms.is_empty() && perms.iter().all(MVPerm::is_bijection) {
@@ -93,15 +98,7 @@ impl ToolInner {
         match view {
             None => {
                 if min_is_original {
-                    state.with_values(|slots| -> VResult<()> {
-                        for slot in slots {
-                            fp = slot
-                                .as_ref()
-                                .unwrap_or(&Value::Null)
-                                .fingerprint(&self.fp64, fp)?;
-                        }
-                        Ok(())
-                    })?;
+                    fp = state.with_values(|slots| self.fold_identity(slots))?;
                 } else {
                     for value in &min_vals {
                         fp = value.fingerprint(&self.fp64, fp)?;
@@ -188,7 +185,7 @@ impl ToolInner {
                 return Ok(Some((best_idx, 0)));
             }
             let fp = match best_idx {
-                None => tla_value::state_fingerprint_opt(&self.fp64, slots)?,
+                None => self.fold_identity(slots)?,
                 Some(idx) => fingerprint_slots_under_perm(slots, &self.fp64, &perms[idx])?,
             };
             Ok(Some((best_idx, fp)))
@@ -224,6 +221,15 @@ impl ToolInner {
             )
         })?;
         Ok(Some(val.fingerprint(&self.fp64, self.fp64.new_fp())?))
+    }
+
+    fn fold_identity(&self, slots: &[Option<Value>]) -> VResult<u64> {
+        if fp_stats::enabled() {
+            if let Some(frame) = fp_reuse::top() {
+                return frame.measured_fold(&self.fp64, slots);
+            }
+        }
+        tla_value::state_fingerprint_opt(&self.fp64, slots)
     }
 
     /// `TLCStateMut.toString()`: `/\ nome = valor` por variável (ou `nome = valor` se é uma só).

@@ -125,6 +125,7 @@ pub fn process(request: &ProcessRequest) -> Outcome {
     let outcome = process_unlimited(request);
     tla_msg::telemetry::state().set_stage(tla_msg::telemetry::Stage::Done);
     tla_eval::tool::ir_stats::report();
+    tla_eval::tool::fp_stats::report();
     match (&outcome, tla_msg::limits::state().hit()) {
         (Outcome::Finished(_), Some(hit)) => {
             report::limit_reached(&hit);

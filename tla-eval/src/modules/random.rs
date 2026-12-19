@@ -186,6 +186,19 @@ pub fn set_current_state(state: Option<(usize, u64, u32)>) {
     });
 }
 
+pub fn worker_state_fingerprint(state_id: usize) -> Option<u64> {
+    RANDOM.with(|random| {
+        let random = random.borrow();
+        if !random.in_worker {
+            return None;
+        }
+        match random.worker.current {
+            Some((id, fingerprint, _)) if id == state_id => Some(fingerprint as u64),
+            _ => None,
+        }
+    })
+}
+
 /// O nível do estado corrente da thread (`IdThread.getCurrentState().getLevel()`), se há.
 pub fn current_level() -> Option<u32> {
     RANDOM.with(|random| {

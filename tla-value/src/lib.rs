@@ -15,6 +15,7 @@ pub mod fcn_cmp;
 pub mod fcn_rcd;
 mod fingerprint;
 pub mod fp64;
+pub mod fp_bytes;
 mod generated;
 mod hint;
 pub mod interval;

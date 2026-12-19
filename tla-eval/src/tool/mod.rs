@@ -25,6 +25,8 @@ mod eval_in;
 mod eval_logic;
 mod eval_sets;
 mod eval_sso;
+mod fp_reuse;
+pub mod fp_stats;
 mod init;
 pub mod ir_stats;
 mod layout_learn;

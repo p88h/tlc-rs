@@ -261,6 +261,7 @@ impl Fp64 {
 
     #[inline(always)]
     fn slice<const N: usize>(&self, fp: u64, x: u64) -> u64 {
+        crate::fp_bytes::add(N);
         self.slice_table::<N>(fp, x)
     }
 
