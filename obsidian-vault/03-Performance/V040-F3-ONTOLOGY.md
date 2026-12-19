@@ -56,6 +56,7 @@ Update this note in the same commit that changes the compiler.
 | Function argument of another type | Table with `ABSENT` | `Trap` when absent | `dijkstra-mutex`, corpus A | `M5` |
 | Any `FlatOp` in the JIT | One Cranelift instruction sequence | Same `Trap` as `Machine` | `random_programs_match_the_reference_machine`, `jit-check` | `M6` |
 | `DivFloorI32` of `i64::MIN` by `-1` | Checked negation when the divisor is `-1` | `Trap::Overflow` on `i64::MIN` | `tla-flat` test, JIT fuzzer | `M6` |
+| `\A` and `=>` in action position, before all variables are assigned | Count register per path. `Emit` repeats the count. | Same count as TLC: one successor per witness of an inner `\E` | `WitnessCount` fixture, `ElevatorSafetyMedium` generated count `120792180` | `F4` |
 
 ## 4. Rules for the map
 

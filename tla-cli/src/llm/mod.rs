@@ -1,5 +1,6 @@
 pub mod coach;
 pub mod collector;
+pub mod engine;
 pub mod html;
 pub mod json;
 pub mod mermaid;

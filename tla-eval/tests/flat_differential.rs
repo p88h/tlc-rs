@@ -470,3 +470,61 @@ fn formal_param_bound_to_action_is_not_routed_to_guard() {
         false,
     );
 }
+
+const OUT_OF_LAYOUT_RANGE: &str = r#"---- MODULE OutRange ----
+EXTENDS Integers
+VARIABLES s, x
+TypeOK == s \in SUBSET {0, 1} /\ x \in 0..2
+Init == s = {} /\ x = 0
+Step == IF x < 2
+        THEN /\ x' = x + 1
+             /\ UNCHANGED s
+        ELSE \E y \in (s \cup {x}) : /\ y = 0
+                                     /\ s' = s /\ x' = 1
+Next == Step
+Spec == Init /\ [][Next]_<<s, x>>
+====
+"#;
+
+#[test]
+fn out_of_layout_range_in_exists_traps_even_with_zero_emits() {
+    let cfg = "SPECIFICATION Spec\nINVARIANT TypeOK\n";
+    let LayoutProbe::Checked { flat, .. } = probe("OutRange", OUT_OF_LAYOUT_RANGE, cfg, 0) else {
+        panic!("probe did not check");
+    };
+    let report = flat.expect("flat report");
+    assert!(report.compiled, "{:?}", report.refusals);
+    assert!(
+        report.diffs.iter().any(|d| d.contains("trap:")),
+        "{report:?}"
+    );
+}
+
+const OUT_OF_LAYOUT_PRIMED_READ: &str = r#"---- MODULE OutPrimedRead ----
+EXTENDS Integers
+VARIABLES s, x
+TypeOK == s \in SUBSET {0, 1} /\ x \in 0..2
+Init == s = {} /\ x = 2
+Step == /\ x' = 1
+        /\ s' = {x}
+        /\ 0 \in s'
+Next == Step
+Spec == Init /\ [][Next]_<<s, x>>
+====
+"#;
+
+#[test]
+fn reading_primed_variable_after_out_of_layout_write_traps() {
+    let cfg = "SPECIFICATION Spec\nINVARIANT TypeOK\n";
+    let LayoutProbe::Checked { flat, .. } =
+        probe("OutPrimedRead", OUT_OF_LAYOUT_PRIMED_READ, cfg, 0)
+    else {
+        panic!("probe did not check");
+    };
+    let report = flat.expect("flat report");
+    assert!(report.compiled, "{:?}", report.refusals);
+    assert!(
+        report.diffs.iter().any(|d| d.contains("trap:")),
+        "{report:?}"
+    );
+}

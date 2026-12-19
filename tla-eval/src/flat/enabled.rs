@@ -17,10 +17,12 @@ impl Cx<'_> {
             self.assigned,
             std::mem::take(&mut self.flags),
             self.in_action,
+            self.mult,
         );
         self.sink = Some((found, base));
         self.assigned = 0;
         self.in_action = true;
+        self.mult = None;
         let work = vec![Pend {
             node: arg,
             env: env.clone(),
@@ -30,6 +32,7 @@ impl Cx<'_> {
         self.assigned = saved.0;
         self.flags = saved.1;
         self.in_action = saved.2;
+        self.mult = saved.3;
         let (ops, ()) = outcome?;
         self.b.push(Op::Branch { body: ops });
         Ok(found)

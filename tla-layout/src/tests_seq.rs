@@ -116,6 +116,10 @@ fn sequences_of_records_with_different_fields_learn_a_union_element() {
             layout.fingerprint(&fp64(), &slots).unwrap(),
             tla_value::state_fingerprint(&fp64(), std::slice::from_ref(sample)).unwrap()
         );
+        assert_eq!(
+            layout.fingerprint(&fp64(), &slots).unwrap(),
+            layout.fingerprint_reference(&fp64(), &slots).unwrap()
+        );
     }
 }
 

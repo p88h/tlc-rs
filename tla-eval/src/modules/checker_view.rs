@@ -72,6 +72,28 @@ pub fn checker_installed() -> bool {
     VIEW.with(|view| view.borrow().is_some())
 }
 
+struct ViewGuard(Option<View>);
+
+impl Drop for ViewGuard {
+    fn drop(&mut self) {
+        VIEW.with(|view| *view.borrow_mut() = self.0.take());
+    }
+}
+
+pub fn with_isolated_checker_view<R>(run: impl FnOnce() -> R) -> R {
+    let previous = VIEW.with(|view| {
+        view.borrow_mut().replace(View {
+            counts: Counts::default(),
+            counts_fn: None,
+            locals: Vec::new(),
+            stop: false,
+            stop_fn: None,
+        })
+    });
+    let _guard = ViewGuard(previous);
+    run()
+}
+
 /// Os totais da busca neste instante.
 pub fn publish_counts(counts: Counts) {
     VIEW.with(|view| {

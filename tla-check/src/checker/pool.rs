@@ -96,6 +96,7 @@ pub(super) struct Shared {
     pub(super) fault: Mutex<Option<Fault>>,
     pub(super) stop: AtomicBool,
     pub(super) warnings: bool,
+    pub(super) flat: Option<super::parallel_expand::FlatShared>,
 }
 
 impl Shared {

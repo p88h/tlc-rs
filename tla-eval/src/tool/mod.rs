@@ -27,6 +27,7 @@ mod eval_sets;
 mod eval_sso;
 mod init;
 pub mod ir_stats;
+mod layout_learn;
 mod lookup;
 mod next;
 mod next_appl;

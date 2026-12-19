@@ -14,11 +14,12 @@ use tla_value::ValueError;
 
 use crate::report;
 
+use super::entry_queue::Taken;
 use super::thrown;
 use super::{Checker, Entry};
 
 /// De onde veio a interrupção que o `addElement` deixou escapar.
-enum Cause {
+pub(super) enum Cause {
     /// O erro já foi impresso e guardado (violação, estado incompleto, falha de avaliação de
     /// invariante): a `InvariantViolatedException` do jar.
     Handled,
@@ -45,7 +46,7 @@ impl Checker {
 
     /// A busca em paralelo cobre a busca em largura sem liveness, sem escrita de estados e sem
     /// ponto de checagem: esses caminhos têm ordem própria no jar e continuam no laço de um thread.
-    fn parallelizable(&self) -> bool {
+    pub(super) fn parallelizable(&self) -> bool {
         // O pedido explícito é o que liga as threads: sem `-workers N` (N > 1) a saída tem de ser a
         // do jar com um worker, byte a byte, e os casos dirigidos da linha de comando contam com
         // isso. O conjunto resolvido (CD-TLARS-092) diz quantas threads esse pedido custa.
@@ -92,9 +93,35 @@ impl Checker {
                 );
             }
             self.maybe_checkpoint();
-            let Some(current) = self.queue.dequeue() else {
+            let taken = match self.flat.as_mut() {
+                Some(plan) => self.queue.dequeue_row(&mut plan.row),
+                None => self.queue.dequeue().map(Taken::State),
+            };
+            let Some(taken) = taken else {
                 self.done = true;
                 return;
+            };
+            let mut current = match taken {
+                Taken::State(entry) => {
+                    if let Some(plan) = self.flat.as_mut() {
+                        plan.row_live = false;
+                    }
+                    entry
+                }
+                Taken::Row {
+                    loc,
+                    fingerprint,
+                    level,
+                } => {
+                    let plan = self.flat.as_mut().expect("a flat row needs the plan");
+                    plan.row_live = true;
+                    Entry {
+                        state: Arc::clone(&plan.dummy),
+                        loc,
+                        fingerprint,
+                        level,
+                    }
+                }
             };
             let _ = prev_state.replace(Arc::clone(&current.state));
             let fingerprint = self.trace.record(current.loc).fingerprint;
@@ -106,17 +133,42 @@ impl Checker {
             )));
             self.publish();
             let before = self.generated;
-            let state = State::Mut(Arc::clone(&current.state));
-            let (outcome, cause, successors) = {
+            let mut handled = false;
+            let mut outcome: Result<(), Thrown> = Ok(());
+            let mut successors = Vec::new();
+            let mut cause = {
                 let mut adapter = NextAdapter {
                     checker: &mut *self,
                     current: current.clone(),
                     cause: None,
                     successors: Vec::new(),
                 };
-                let outcome = catch_throwable(|| tool.get_next_states(&mut adapter, &state));
-                (outcome, adapter.cause.take(), adapter.successors)
+                match catch_throwable(|| adapter.flat_step()) {
+                    Ok(true) => handled = true,
+                    Ok(false) => {}
+                    Err(error) => {
+                        handled = true;
+                        outcome = Err(error);
+                    }
+                }
+                adapter.cause.take()
             };
+            let deadlocked = self.check_deadlock && before == self.generated;
+            if !handled || outcome.is_err() || deadlocked {
+                self.materialize(&mut current);
+            }
+            let state = State::Mut(Arc::clone(&current.state));
+            if !handled {
+                let mut adapter = NextAdapter {
+                    checker: &mut *self,
+                    current: current.clone(),
+                    cause: None,
+                    successors: Vec::new(),
+                };
+                outcome = catch_throwable(|| tool.get_next_states(&mut adapter, &state));
+                cause = adapter.cause.take();
+                successors = adapter.successors;
+            }
             let sampled = match outcome {
                 Ok(()) => true,
                 Err(error) => self.worker_failed(&current, cause, error),
@@ -211,13 +263,13 @@ impl Checker {
 }
 
 /// `Worker` como quem recebe cada sucessor (`INextStateFunctor`).
-struct NextAdapter<'a> {
-    checker: &'a mut Checker,
-    current: Entry,
+pub(super) struct NextAdapter<'a> {
+    pub(super) checker: &'a mut Checker,
+    pub(super) current: Entry,
 
     /// Os sucessores no modelo, na ordem de geração, com a impressão digital de cada um.
-    successors: Vec<(Arc<StateMut>, u64)>,
-    cause: Option<Cause>,
+    pub(super) successors: Vec<(Arc<StateMut>, u64)>,
+    pub(super) cause: Option<Cause>,
 }
 
 impl NextStateFunctor for NextAdapter<'_> {
@@ -229,7 +281,13 @@ impl NextStateFunctor for NextAdapter<'_> {
         successor: Arc<StateMut>,
     ) -> VResult<()> {
         self.checker.generated += 1;
-        match catch_throwable(|| self.process(current, action, &successor)) {
+        self.guard(|this| this.process(current, action, &successor))
+    }
+}
+
+impl NextAdapter<'_> {
+    pub(super) fn guard(&mut self, run: impl FnOnce(&mut Self) -> VResult<()>) -> VResult<()> {
+        match catch_throwable(|| run(self)) {
             Ok(()) => Ok(()),
             Err(error) => {
                 self.cause = Some(if thrown::is_limit(&error) {
@@ -333,7 +391,7 @@ impl NextAdapter<'_> {
     }
 
     /// `doNextCheckInvariants`: `true` se alguma invariante falhou ou não pôde ser avaliada.
-    fn check_invariants(
+    pub(super) fn check_invariants(
         &mut self,
         current: &Entry,
         successor: &Arc<StateMut>,

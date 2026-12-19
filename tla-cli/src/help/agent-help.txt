@@ -26,7 +26,7 @@ HELP
   A help request is answered before anything else on the line is read, so it never fails because of the rest of the line.
 
 TOPICS
-  subjects:   verdict, exit-codes, output, trust, limits, eval-notice, history, refused-options, refused-models
+  subjects:   verdict, exit-codes, output, trust, limits, eval-notice, engine, history, refused-options, refused-models
   help by words:   --help-llm (it also takes loose words such as timeout or threads)
   executed:   -config, -deadlock, -fp, -seed, -workers, -maxSetSize, -nowarning, -continue, -terse, -view, -metadir, -cleanup, -depth
   executed, with their own line below:   -aril, -checkpoint, -coverage, -debug, -dfid, -difftrace, -dump, -generateSpecTE, -noGenerateSpecTE, -noTE, -lncheck, -recover, -simulate, -tool, -userFile
@@ -38,6 +38,7 @@ TOPICS
   static preflight and PlusCal (off by default):   --tlcrs-pcal, --tlcrs-sany, --tlcrs-translate and the variable TLCRS_TRANSLATE
   native MCP server (off by default):   --tlcrs-mcp, --tlcrs-mcp-config
   impact on the machine (off by default):   --tlcrs-priority and the variable TLCRS_PRIORITY
+  evaluation engine (interp by default in tlc-rs):   the variable TLCRS_ENGINE (topic engine)
 
 OPTIONS TLC 2.19 HAS AND THIS PROGRAM ALSO RUNS
   -aril <num>                 seed adjustment of the random simulation; only -simulate reads it
@@ -126,6 +127,12 @@ The program samples the evaluation. An evaluation that must check 1e9 candidates
 The first progress notice comes after 30 seconds. Each next notice waits twice as long as the one before. A notice never stops the run, never changes the output on standard output and never changes the exit code.
 TLCRS_EVAL_NOTICE=<seconds> sets the time before the first progress notice. TLCRS_EVAL_NOTICE=0 or TLCRS_EVAL_NOTICE=off turns the notices off. An empty variable counts as unset. Any other value is a usage error (exit code 1, no search).
 To stop such a run, use --tlcrs-max-time. The run then ends with exit code 4 and the line "Stopped inside: <place>.". With --tlcrs-llm, WHAT is LIMIT_STOPPED, WHY says "Limit reached inside a <place>." and HOW tells you to reduce the constants or the set.
+
+@topic engine
+Evaluation engine for the state search. The variable TLCRS_ENGINE picks it: interp, auto or flat. An empty variable counts as unset. Any other value is a usage error (exit code 1, no search).
+interp is the tree interpreter. It is the default in the tlc-rs binary. auto uses the flat engine when the model allows it and falls back to interp when it does not. flat requires the flat engine and stops with exit code 1 when the model does not allow it. The tlc-rs-jit binary defaults to auto and compiles the next-state relation to machine code.
+The flat engine runs on one worker or on several (-workers N). Symmetry, VIEW, action constraints, liveness, coverage, dump, checkpoint, recover and dfid make auto use interp. The engine never changes the verdict, the counts, the exit code or the trace. A state that the flat engine cannot handle runs on interp.
+A run that uses the flat engine writes one line on standard error that starts with "tlc-rs engine:". It names the engine, the number of flat and interpreted states and the refusals. With --tlcrs-llm, the WHO line adds engine, flat_states, interpreted_states and engine_refused. With --tlcrs-trace-json, the key engine holds the same facts.
 
 @topic history
 Optional history of runs, off by default. With --tlcrs-history (or TLCRS_HISTORY=1) each run is saved in a managed folder, tied to a hash of the job, so runs can be listed and cleaned by hash.

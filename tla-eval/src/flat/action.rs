@@ -16,6 +16,7 @@ impl Cx<'_> {
     pub fn compile_action(&mut self, action: &Action) -> Res<()> {
         self.con = action.con.clone();
         self.assigned = 0;
+        self.mult = None;
         self.in_action = true;
         self.label = tla_intern::text_of(action.name)
             .map(|text| text.to_string())
@@ -76,6 +77,8 @@ impl Cx<'_> {
                             let (pairs, body) = self.bound_pairs(node)?;
                             return self.exists(&pairs, 0, body, work, &env);
                         }
+                        OPCODE_BF if args.len() == 1 => self.ways_guard(node, &env)?,
+                        OPCODE_IMPLIES if args.len() == 2 => self.ways_guard(node, &env)?,
                         OPCODE_ITE if args.len() == 3 => return self.split(args, work, &env),
                         OPCODE_NOP if args.len() == 1 => work.push(Pend { node: args[0], env }),
                         OPCODE_EQ if args.len() == 2 => match self.target(args[0], &env) {
@@ -98,7 +101,7 @@ impl Cx<'_> {
                             }
                         }
                         0 if args.is_empty() => {
-                            if self.is_state_level(node, &env) {
+                            if self.is_state_level(node, &env) && !env.has(appl.operator) {
                                 self.guard(node, &env)?;
                             } else {
                                 match self.resolve(appl.operator, &env, false)? {
@@ -158,7 +161,19 @@ impl Cx<'_> {
                 .collect();
             return Err(format!("a path leaves {} unassigned", missing.join(", ")));
         }
-        self.b.push(Op::Emit);
+        match self.mult {
+            Some(count) => {
+                let var = self.b.reg();
+                let one = self.b.konst(1);
+                self.b.push(Op::ForRange {
+                    var,
+                    low: one,
+                    high: count,
+                    body: vec![Op::Emit],
+                });
+            }
+            None => self.b.push(Op::Emit),
+        }
         Ok(())
     }
 
@@ -233,8 +248,10 @@ impl Cx<'_> {
 
     fn disjoin(&mut self, branches: &[Nid], work: Vec<Pend>, env: &Env) -> Res<()> {
         let saved = self.assigned;
+        let kept = self.mult;
         for &branch in branches {
             self.assigned = saved;
+            self.mult = kept;
             let mut next = work.clone();
             next.push(Pend {
                 node: branch,
@@ -244,15 +261,18 @@ impl Cx<'_> {
             self.b.push(Op::Branch { body: ops });
         }
         self.assigned = saved;
+        self.mult = kept;
         Ok(())
     }
 
     fn split(&mut self, args: &[Nid], work: Vec<Pend>, env: &Env) -> Res<()> {
         let cond = self.capture_flag(|cx| cx.boolean(args[0], env))?;
         let saved = self.assigned;
+        let kept = self.mult;
         let mut arms = Vec::new();
         for &arm in &args[1..] {
             self.assigned = saved;
+            self.mult = kept;
             let mut next = work.clone();
             next.push(Pend {
                 node: arm,
@@ -262,6 +282,7 @@ impl Cx<'_> {
             arms.push(ops);
         }
         self.assigned = saved;
+        self.mult = kept;
         let els = arms.pop().unwrap_or_default();
         let then = arms.pop().unwrap_or_default();
         self.push_if(cond, then, els);
@@ -285,13 +306,16 @@ impl Cx<'_> {
             return self.run(next);
         }
         let (sym, range) = pairs[at];
-        let bound = self.bound_of(range, env)?;
+        let bound = self.capture_flag(|cx| cx.bound_of(range, env))?;
         let saved = self.assigned;
+        let kept = self.mult;
         self.looped(&bound, sym, env, |cx, inner, _| {
             cx.assigned = saved;
+            cx.mult = kept;
             cx.with_path_flag(|cx| cx.exists(pairs, at + 1, body, work.clone(), inner))
         })?;
         self.assigned = saved;
+        self.mult = kept;
         Ok(())
     }
 

@@ -21,144 +21,7 @@ use crate::report;
 /// Rust são maiores que os da JVM.
 const STACK_BYTES: usize = 512 * 1024 * 1024;
 
-/// O que verificar: a especificação e o `.cfg` dela.
-pub struct CheckRequest {
-    pub tla: PathBuf,
-    pub cfg: PathBuf,
-}
-
-/// `-lncheck`: quando a checagem de liveness roda. O jar só distingue `final`/`seqfinal`
-/// (desliga a periódica, `TLCGlobals.doLiveness`) de todo o resto; não há `none` nesta versão.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LnCheck {
-    /// Qualquer valor que não desligue a periódica: durante a busca e no fim. O port ainda só faz
-    /// a do fim, então um modelo com temporais é recusado em vez de verificar pela metade (L3.5).
-    Default,
-    /// `final`: só no fim da busca.
-    Final,
-}
-
-/// `-dump [dot,opções] arquivo`: o arquivo dos estados, como o jar o abre e escreve.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DumpOptions {
-    /// O nome final, já com o `.dot` ou o `.dump` que o jar acrescenta.
-    pub file: String,
-    /// `dot...`: o `DotStateWriter` em vez do `StateWriter`.
-    pub dot: bool,
-    pub colorize: bool,
-    pub action_labels: bool,
-    pub snapshot: bool,
-}
-
-/// O modo de execução: a busca em largura (o padrão) ou o simulador aleatório (`-simulate`).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Mode {
-    /// `-modelcheck` ou nenhuma opção de modo: a busca em largura.
-    #[default]
-    ModelCheck,
-    /// `-simulate num=N`: traças sorteadas.
-    Simulate {
-        /// `num=N`: o número de traças; sem ele, o jar gera traças para sempre.
-        trace_num: Option<i64>,
-        trace_file: Option<String>,
-    },
-}
-
-/// As opções da linha de comando que mudam o que a verificação faz.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProcessOptions {
-    /// O modo de execução (`-simulate` ou a busca padrão).
-    pub mode: Mode,
-    /// `-depth N`: o comprimento máximo de uma traça do simulador (`-1` é sem limite).
-    pub depth: Option<i32>,
-    /// `-dfid N`: a busca em profundidade com aprofundamento iterativo até o nível `N`
-    /// (`TLCGlobals.DFIDMax`); `None` é a busca em largura.
-    pub dfid: Option<i32>,
-    /// `-fp N`: o polinômio de `FP64` que calcula as impressões digitais.
-    pub fp_index: usize,
-    /// `-seed N`: a semente de `RandomEnumerableValues`.
-    pub seed: i64,
-    /// `false` com `-deadlock`: a opção desliga a checagem, sobrepondo-se ao `.cfg`.
-    pub check_deadlock: bool,
-    /// `-workers N`: o número que o resumo mostra, e o que o jar tem em voo quando um worker para
-    /// a busca (CD-TLARS-064). É também o número de threads quando o DFID recusa mais de um.
-    pub workers: usize,
-    /// O tamanho do conjunto de threads da busca (CD-TLARS-092): resolvido da opção, de
-    /// `TLARS_WORKERS` ou de uma fração dos núcleos, preso entre o piso e o teto.
-    pub pool: usize,
-    pub pool_explicit: bool,
-    pub thread_cap: Option<usize>,
-    /// `-maxSetSize N`: o máximo de elementos de um conjunto construído; sem a opção vale o do jar.
-    pub max_set_size: Option<usize>,
-    /// `false` com `-nowarning`: nenhum aviso sai.
-    pub warnings: bool,
-    /// `-lncheck`: quando a checagem de liveness roda.
-    pub lncheck: LnCheck,
-    /// `-terse`: `TLCGlobals.expand = false`, os conjuntos preguiçosos não se enumeram ao imprimir.
-    pub terse: bool,
-    /// `-continue`: a violação de invariante ou de propriedade de ação imprime o traço e a busca segue.
-    pub continuation: bool,
-    /// `-view`: `TLCGlobals.useView`, o estado impresso é o valor do `VIEW` do `.cfg`.
-    pub use_view: bool,
-    /// `-difftrace`: a traça de erro mostra só as variáveis que mudaram.
-    pub difftrace: bool,
-    /// `-coverage N`: o intervalo pedido (o BFS imprime a tabela no fim).
-    pub coverage: Option<i32>,
-    /// `-dump ... arquivo`: o arquivo dos estados, se pedido.
-    pub dump: Option<DumpOptions>,
-    pub mermaid_dump: Option<crate::mermaid_dump::MermaidCollector>,
-    /// `-tool`: o protocolo do Toolbox (`TLCGlobals.tool`).
-    pub tool: bool,
-    /// `-debug`: o rastro de cada chamada de `MP` e do model checker (`TLCGlobals.debug`).
-    pub debug: bool,
-    /// `-generateSpecTE`: o jar escreve a spec do traço quando o model checking acha um erro.
-    pub generate_spec_te: bool,
-    /// `-aril N`: só o `-simulate` usa; o model checking não lê.
-    pub aril: Option<i64>,
-    /// `-checkpoint N`: o diretório do ponto de checagem e o intervalo em minutos.
-    pub checkpoint: Option<crate::checkpoint::Settings>,
-    /// `-recover <dir>`: o diretório de onde retomar, como veio na linha.
-    pub recover: Option<String>,
-    /// O metadir da execução (`makeMetaDir`): criado antes da linha de início e apagado no fim da
-    /// busca, como o jar. `None` quando a linha de comando não o preparou.
-    pub metadir: Option<PathBuf>,
-}
-
-impl Default for ProcessOptions {
-    /// O que o `oracle-run` do card 001 fixa (`-fp 0 -seed 1`) e a checagem de deadlock ligada.
-    /// O `lncheck` vale `final` porque a checagem periódica do `default` ainda não existe (L3.5).
-    fn default() -> Self {
-        ProcessOptions {
-            mode: Mode::ModelCheck,
-            depth: None,
-            dfid: None,
-            fp_index: 0,
-            seed: 1,
-            check_deadlock: true,
-            workers: 1,
-            pool: 1,
-            pool_explicit: false,
-            thread_cap: None,
-            max_set_size: None,
-            warnings: true,
-            lncheck: LnCheck::Final,
-            terse: false,
-            continuation: false,
-            use_view: false,
-            difftrace: false,
-            coverage: None,
-            dump: None,
-            mermaid_dump: None,
-            tool: false,
-            debug: false,
-            generate_spec_te: false,
-            aril: None,
-            checkpoint: None,
-            recover: None,
-            metadir: None,
-        }
-    }
-}
+pub use crate::options::{CheckRequest, DumpOptions, LnCheck, Mode, ProcessOptions};
 
 /// Como `process` terminou.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -253,6 +116,7 @@ fn run(request: &CheckRequest) -> CheckRun {
 /// por ele, mesmo que a busca tenha terminado por outro caminho: a mensagem do limite sai e o
 /// resultado é `Stopped`.
 pub fn process(request: &ProcessRequest) -> Outcome {
+    crate::engine::clear_report();
     let alone = tla_intern::exclusive();
     if alone.is_outermost() {
         tla_intern::reset();
@@ -359,6 +223,11 @@ fn process_unlimited(request: &ProcessRequest) -> Outcome {
                 trace_file,
             } = &request.options.mode
             {
+                if request.options.engine.kind == crate::engine::EngineKind::Flat {
+                    return Outcome::Refused(
+                        "Error: the flat engine cannot check this model: -simulate.".to_string(),
+                    );
+                }
                 let liveness = match crate::checker::Liveness::new(&tool) {
                     Ok(liveness) => liveness,
                     Err(error) => return Outcome::Finished(report::escaped(&error)),
@@ -402,6 +271,9 @@ fn process_unlimited(request: &ProcessRequest) -> Outcome {
                 // Um erro de forma da fórmula temporal é erro do modelo, não defeito interno.
                 Err(error) => return Outcome::Finished(report::escaped(&error)),
             };
+            if let Some(message) = outcome.refused {
+                return Outcome::Refused(message);
+            }
             match outcome.limit {
                 Some(hit) => Outcome::Stopped(hit),
                 None if request.options.generate_spec_te

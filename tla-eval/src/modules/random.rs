@@ -78,6 +78,7 @@ impl JavaRandom {
 
 /// O gerador de uma thread do jar (`RandomEnumerableValues.RANDOMS`), mais o estado corrente da
 /// thread (`IdThread.currentState`).
+#[derive(Clone)]
 struct Slot {
     rng: Option<JavaRandom>,
     current: Option<(usize, i64, u32)>,
@@ -99,6 +100,7 @@ impl Slot {
 /// traço). No verificador de modelos o gerador do worker é o `TLCStateRandom`: a cada estado
 /// expandido ele recomeça da impressão digital do estado combinada com a semente; o da thread
 /// principal nunca tem estado corrente e segue a sequência da semente.
+#[derive(Clone)]
 struct RandomState {
     seed: i64,
     main: Slot,
@@ -152,6 +154,20 @@ pub fn set_random_worker(in_worker: bool) {
 
 pub fn random_worker() -> bool {
     RANDOM.with(|random| random.borrow().in_worker)
+}
+
+struct RandomGuard(RandomState);
+
+impl Drop for RandomGuard {
+    fn drop(&mut self) {
+        RANDOM.with(|random| *random.borrow_mut() = self.0.clone());
+    }
+}
+
+pub fn with_saved_random<R>(run: impl FnOnce() -> R) -> R {
+    let saved = RANDOM.with(|random| random.borrow().clone());
+    let _guard = RandomGuard(saved);
+    run()
 }
 
 /// `IdThread.setCurrentState(state)` e `resetCurrentState()`: o estado cujos sucessores a thread

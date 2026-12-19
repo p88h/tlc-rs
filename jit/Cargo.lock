@@ -427,6 +427,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da"
 
 [[package]]
+name = "tla-check"
+version = "0.4.0"
+dependencies = [
+ "tla-eval",
+ "tla-flat",
+ "tla-intern",
+ "tla-layout",
+ "tla-msg",
+ "tla-sema",
+ "tla-value",
+]
+
+[[package]]
+name = "tla-cli"
+version = "0.4.0"
+dependencies = [
+ "tla-check",
+ "tla-eval",
+ "tla-intern",
+ "tla-msg",
+ "tla-pcal",
+ "tla-seal",
+ "tla-sema",
+ "tla-value",
+]
+
+[[package]]
 name = "tla-eval"
 version = "0.4.0"
 dependencies = [
@@ -476,6 +503,10 @@ name = "tla-pcal"
 version = "0.4.0"
 
 [[package]]
+name = "tla-seal"
+version = "0.4.0"
+
+[[package]]
 name = "tla-sema"
 version = "0.4.0"
 dependencies = [
@@ -498,6 +529,15 @@ version = "0.4.0"
 dependencies = [
  "tla-intern",
  "tla-msg",
+]
+
+[[package]]
+name = "tlc-rs-jit"
+version = "0.4.0"
+dependencies = [
+ "tla-cli",
+ "tla-flat",
+ "tla-jit",
 ]
 
 [[package]]

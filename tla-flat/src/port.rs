@@ -9,6 +9,7 @@ pub trait Engine {
     fn holds(&mut self, predicate: usize, state: &[u64]) -> Result<bool, Trap>;
 }
 
+#[derive(Clone)]
 pub struct Compiled {
     pub next: Program,
     pub predicates: Vec<Program>,

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["tla-jit", "jit-check"]
+members = ["tla-jit", "jit-check", "tlc-rs-jit"]
 
 [profile.release]
 lto = "fat"

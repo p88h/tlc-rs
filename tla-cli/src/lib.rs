@@ -33,7 +33,9 @@ use tla_msg::limits::Settings;
 use tla_msg::sink;
 
 use options::{Parsed, RunOptions};
-use request::{request_of, spec_folder};
+use request::{engine_choice, request_of, spec_folder};
+
+pub use request::{install_engine, ENV_ENGINE};
 
 pub use refusal::{EXIT_DEFECT, EXIT_LIMIT, EXIT_REFUSED};
 
@@ -193,6 +195,10 @@ fn execute(
     if let Err(message) = tla_msg::slow::configure_from(&|name| std::env::var(name).ok()) {
         return usage_error(&options.notes, message);
     }
+    let engine = match engine_choice(std::env::var(ENV_ENGINE).ok().as_deref()) {
+        Ok(choice) => choice,
+        Err(message) => return usage_error(&options.notes, message),
+    };
     if let Some(file) = &options.user_file {
         if let Err(message) = sink::set_user_output(Path::new(file)) {
             return usage_error(&options.notes, message);
@@ -328,8 +334,12 @@ fn execute(
         banner::print_mode(options.workers, fp_index, seed);
     }
     let mermaid_dump = collector.as_ref().and_then(llm::Collector::mermaid);
-    let request = request_of(options, fp_index, seed, metadir, mermaid_dump);
+    let mut request = request_of(options, fp_index, seed, metadir, mermaid_dump);
+    request.options.engine = engine;
     let result = catch_unwind(AssertUnwindSafe(|| tla_check::process(&request)));
+    if let Some(report) = tla_check::last_report() {
+        sink::eprintln(&request::engine_line(&report));
+    }
     if let Some(watchdog) = watchdog {
         watchdog.finish();
     }

@@ -7,7 +7,9 @@ name = "tla-check"
 version = "0.4.0"
 dependencies = [
  "tla-eval",
+ "tla-flat",
  "tla-intern",
+ "tla-layout",
  "tla-msg",
  "tla-sema",
  "tla-value",

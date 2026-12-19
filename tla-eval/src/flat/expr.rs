@@ -244,6 +244,7 @@ impl Cx<'_> {
     }
 
     fn primed(&mut self, node: Nid) -> Res<Sv> {
+        self.check_flags();
         let Data::OpAppl(appl) = &self.tool.sema.node(node).data else {
             return Err("a prime on something that is not a variable".to_string());
         };

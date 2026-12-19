@@ -210,13 +210,34 @@ impl FlatCheck {
                         .iter()
                         .zip(&self.expected)
                         .position(|(a, b)| *a != b.as_slice());
+                    let show = |slots: &[u64]| {
+                        layout
+                            .decode(slots)
+                            .map(|values| {
+                                values
+                                    .iter()
+                                    .map(|v| v.ppr().unwrap_or_default().replace('\n', " "))
+                                    .collect::<Vec<_>>()
+                                    .join(" ; ")
+                            })
+                            .unwrap_or_default()
+                    };
+                    let first = at.map(|at| {
+                        format!(
+                            " flat [{}] interpreter [{}]",
+                            show(got[at]),
+                            show(&self.expected[at])
+                        )
+                    });
                     note(
                         &mut self.report,
                         format!(
-                            "successors differ: flat {} interpreter {} first difference at {:?}",
+                            "successors differ: flat {} interpreter {} first difference at {:?} from [{}]{}",
                             got.len(),
                             self.expected.len(),
-                            at
+                            at,
+                            show(&from),
+                            first.unwrap_or_default()
                         ),
                     );
                 }

@@ -47,6 +47,21 @@ pub fn render_trace_json(digest: &Digest) -> String {
     push_kv_str(&mut out, "span", &span, true);
     push_kv_str(&mut out, "cfg", &digest.where_cfg, true);
     push_kv_str(&mut out, "stage", digest.stage, true);
+    if let Some(engine) = &digest.engine {
+        let _ = writeln!(
+            out,
+            "  \"engine\": {{\"name\": \"{}\", \"flat_states\": {}, \"interpreted_states\": {}, \"refused\": [{}]}},",
+            json_escape(&engine.name),
+            engine.flat_states,
+            engine.interpreted_states,
+            engine
+                .refusals
+                .iter()
+                .map(|item| format!("\"{}\"", json_escape(item)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     if digest.run_id == "-" || digest.run_id.is_empty() {
         out.push_str("  \"run_id\": null,\n");
     } else {
@@ -269,6 +284,7 @@ mod tests {
                 },
             ],
             spec_data: vec!["debug \"injected\"".to_string()],
+            engine: None,
         };
         let js = render_trace_json(&digest);
         assert!(js.contains("\"schema\": \"tlcrs.trace.v1\""));

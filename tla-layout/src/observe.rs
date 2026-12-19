@@ -498,7 +498,7 @@ fn named(name: Tok, error: &LayoutError) -> LayoutError {
     unsupported(format!("variable {label}: {}", error.detail()))
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct StateShape {
     names: Vec<Tok>,
     shapes: Vec<Shape>,

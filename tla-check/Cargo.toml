@@ -12,6 +12,8 @@ tla-msg = { path = "../tla-msg" }
 tla-value = { path = "../tla-value" }
 tla-sema = { path = "../tla-sema" }
 tla-eval = { path = "../tla-eval" }
+tla-flat = { path = "../tla-flat" }
+tla-layout = { path = "../tla-layout" }
 
 [features]
 ir-stats = ["tla-eval/ir-stats"]
