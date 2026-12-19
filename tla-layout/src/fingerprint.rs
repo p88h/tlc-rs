@@ -61,6 +61,20 @@ impl FiniteType {
                 }
                 Ok(fp)
             }
+            Kind::Seq { elem, cap } => {
+                let len = slots[0] as usize;
+                if len > *cap {
+                    return Err(LayoutError::Outside(format!("sequence length {len}")));
+                }
+                let width = elem.slots();
+                let mut fp = fp64.extend_byte_int(fp, kind::FCNRCDVALUE, len as i32);
+                for position in 0..len {
+                    let from = 1 + position * width;
+                    fp = fp64.extend_byte_int(fp, kind::INTVALUE, position as i32 + 1);
+                    fp = elem.fingerprint(fp64, &slots[from..from + width], fp)?;
+                }
+                Ok(fp)
+            }
             Kind::Union(variants) => {
                 let variant = variants
                     .get(slots[0] as usize)

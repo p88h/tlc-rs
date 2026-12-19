@@ -49,6 +49,7 @@ fn the_usage_text_lists_every_command() {
         "value-oracle",
         "value-check",
         "layout-check",
+        "flat-check",
         "tlc18-oracle",
         "tlc18-check",
     ] {

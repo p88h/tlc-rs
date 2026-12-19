@@ -12,9 +12,11 @@ mod universe;
 mod tests;
 #[cfg(test)]
 mod tests_observe;
+#[cfg(test)]
+mod tests_seq;
 
 pub use error::LayoutError;
-pub use observe::StateShape;
+pub use observe::{enumerate, StateShape};
 pub use state::{StateLayout, VarLayout};
 pub use types::{Domain, Field, FiniteType, Kind, MAX_SLOTS, MAX_SUBSET_BITS, MAX_UNION_VARIANTS};
 pub use universe::Universe;

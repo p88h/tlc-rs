@@ -69,6 +69,10 @@ pub enum Kind {
         members: Arc<Vec<Value>>,
     },
     Union(Vec<FiniteType>),
+    Seq {
+        elem: Box<FiniteType>,
+        cap: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -179,6 +183,20 @@ impl FiniteType {
         })
     }
 
+    pub fn seq(elem: FiniteType, cap: usize) -> Result<FiniteType, LayoutError> {
+        let slots = check_slots(
+            cap.checked_mul(elem.slots)
+                .and_then(|body| body.checked_add(1)),
+        )?;
+        Ok(FiniteType {
+            kind: Kind::Seq {
+                elem: Box::new(elem),
+                cap,
+            },
+            slots,
+        })
+    }
+
     pub fn kind(&self) -> &Kind {
         &self.kind
     }
@@ -193,6 +211,84 @@ impl FiniteType {
             _ => None,
         }
     }
+
+    pub fn same_as(&self, other: &FiniteType) -> bool {
+        if self.slots != other.slots {
+            return false;
+        }
+        match (&self.kind, &other.kind) {
+            (Kind::Bool, Kind::Bool) => true,
+            (Kind::Int { low: a, high: b }, Kind::Int { low: c, high: d }) => a == c && b == d,
+            (Kind::Enum(a), Kind::Enum(b)) => {
+                Arc::ptr_eq(a, b)
+                    || (a.len() == b.len()
+                        && a.elems()
+                            .iter()
+                            .enumerate()
+                            .all(|(i, v)| b.index_of(v) == Some(i)))
+            }
+            (
+                Kind::Fcn {
+                    domain: da,
+                    range: ra,
+                },
+                Kind::Fcn {
+                    domain: db,
+                    range: rb,
+                },
+            ) => same_domain(da, db) && ra.same_as(rb),
+            (Kind::Record(a), Kind::Record(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(b)
+                        .all(|(x, y)| x.name == y.name && x.ty.same_as(&y.ty))
+            }
+            (Kind::Tuple(a), Kind::Tuple(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_as(y))
+            }
+            (
+                Kind::Subset {
+                    elem: ea,
+                    members: ma,
+                },
+                Kind::Subset {
+                    elem: eb,
+                    members: mb,
+                },
+            ) => {
+                ea.same_as(eb)
+                    && ma.len() == mb.len()
+                    && ma
+                        .iter()
+                        .zip(mb.iter())
+                        .all(|(x, y)| x.equals(y).unwrap_or(false))
+            }
+            (Kind::Union(a), Kind::Union(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_as(y))
+            }
+            (Kind::Seq { elem: ea, cap: ca }, Kind::Seq { elem: eb, cap: cb }) => {
+                ca == cb && ea.same_as(eb)
+            }
+            _ => false,
+        }
+    }
+}
+
+fn same_domain(a: &Domain, b: &Domain) -> bool {
+    match (a, b) {
+        (Domain::Interval { low: a, high: b }, Domain::Interval { low: c, high: d }) => {
+            a == c && b == d
+        }
+        (Domain::Keys(a), Domain::Keys(b)) => {
+            Arc::ptr_eq(a, b)
+                || (a.len() == b.len()
+                    && a.elems()
+                        .iter()
+                        .enumerate()
+                        .all(|(i, v)| b.index_of(v) == Some(i)))
+        }
+        _ => false,
+    }
 }
 
 pub(crate) fn member_index(members: &[Value], value: &Value) -> Result<Option<usize>, LayoutError> {
@@ -206,4 +302,46 @@ pub(crate) fn member_index(members: &[Value], value: &Value) -> Result<Option<us
         }
     }
     Ok(None)
+}
+
+impl std::fmt::Display for FiniteType {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.kind {
+            Kind::Bool => write!(out, "BOOLEAN"),
+            Kind::Int { low, high } => write!(out, "{low}..{high}"),
+            Kind::Enum(universe) => write!(out, "enum{}", universe.len()),
+            Kind::Fcn { domain, range } => match domain {
+                Domain::Interval { low, high } => write!(out, "[{low}..{high} -> {range}]"),
+                Domain::Keys(universe) => write!(out, "[enum{} -> {range}]", universe.len()),
+            },
+            Kind::Record(fields) => {
+                write!(out, "[")?;
+                for (at, field) in fields.iter().enumerate() {
+                    let name = tla_intern::text_of(field.name).unwrap_or_default();
+                    write!(
+                        out,
+                        "{}{name}: {}",
+                        if at > 0 { ", " } else { "" },
+                        field.ty
+                    )?;
+                }
+                write!(out, "]")
+            }
+            Kind::Tuple(elems) => {
+                write!(out, "<<")?;
+                for (at, elem) in elems.iter().enumerate() {
+                    write!(out, "{}{elem}", if at > 0 { ", " } else { "" })?;
+                }
+                write!(out, ">>")
+            }
+            Kind::Subset { elem, members } => write!(out, "SUBSET({} of {elem})", members.len()),
+            Kind::Union(variants) => {
+                for (at, variant) in variants.iter().enumerate() {
+                    write!(out, "{}{variant}", if at > 0 { " | " } else { "" })?;
+                }
+                Ok(())
+            }
+            Kind::Seq { elem, cap } => write!(out, "Seq({elem})<={cap}"),
+        }
+    }
 }
