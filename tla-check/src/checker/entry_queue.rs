@@ -113,6 +113,126 @@ impl EntryQueue {
         rows.slots.extend(row.iter().copied());
     }
 
+    #[inline]
+    pub(crate) fn push_front_slots(
+        &mut self,
+        loc: usize,
+        fingerprint: u64,
+        level: u32,
+        row: &[u64],
+    ) {
+        let rows = self.rows.as_mut().expect("the flat rows are adopted");
+        debug_assert_eq!(row.len(), rows.width);
+        rows.meta.push_front(RowMeta {
+            loc,
+            fingerprint,
+            level,
+            slots: true,
+        });
+        for &word in row.iter().rev() {
+            rows.slots.push_front(word);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn push_front_state(&mut self, entry: Entry) {
+        let rows = self.rows.as_mut().expect("the flat rows are adopted");
+        rows.meta.push_front(RowMeta {
+            loc: entry.loc,
+            fingerprint: entry.fingerprint,
+            level: entry.level,
+            slots: false,
+        });
+        rows.states.push_front(entry.state);
+    }
+
+    pub(crate) fn enqueue_slots_batch(
+        &mut self,
+        base_loc: usize,
+        level: u32,
+        fps: &[u64],
+        flat_rows: &[u64],
+    ) {
+        let rows = self.rows.as_mut().expect("the flat rows are adopted");
+        debug_assert_eq!(flat_rows.len(), fps.len() * rows.width);
+        rows.meta.reserve(fps.len());
+        for (offset, &fingerprint) in fps.iter().enumerate() {
+            rows.meta.push_back(RowMeta {
+                loc: base_loc + offset,
+                fingerprint,
+                level,
+                slots: true,
+            });
+        }
+        rows.slots.extend(flat_rows.iter().copied());
+    }
+
+    pub(crate) fn take_level_batch(
+        &mut self,
+        max: usize,
+        frontier: &mut Vec<u64>,
+        parents: &mut Vec<(usize, u64, u32)>,
+        encode: impl FnMut(&Entry, &mut Vec<u64>) -> bool,
+    ) -> usize {
+        frontier.clear();
+        parents.clear();
+        let Some(level) = self.front_level() else {
+            return 0;
+        };
+        if let Some(rows) = self.rows.as_mut() {
+            let mut bulk = 0usize;
+            for meta in rows.meta.iter() {
+                if bulk >= max || !meta.slots || meta.level != level {
+                    break;
+                }
+                parents.push((meta.loc, meta.fingerprint, meta.level));
+                bulk += 1;
+            }
+            if bulk > 0 {
+                let words = bulk * rows.width;
+                frontier.reserve(words);
+                let (head, tail) = rows.slots.as_slices();
+                let from_head = words.min(head.len());
+                frontier.extend_from_slice(&head[..from_head]);
+                if words > from_head {
+                    frontier.extend_from_slice(&tail[..words - from_head]);
+                }
+                rows.meta.drain(..bulk);
+                rows.slots.drain(..words);
+                if parents.len() >= max || self.front_level() != Some(level) {
+                    return parents.len();
+                }
+            }
+        }
+        let mut row = Vec::new();
+        let mut encode = encode;
+        while parents.len() < max && self.front_level() == Some(level) {
+            let Some(taken) = self.dequeue_row(&mut row) else {
+                break;
+            };
+            match taken {
+                Taken::Row {
+                    loc,
+                    fingerprint,
+                    level,
+                } => {
+                    frontier.extend_from_slice(&row);
+                    parents.push((loc, fingerprint, level));
+                }
+                Taken::State(entry) => {
+                    let start = frontier.len();
+                    if !encode(&entry, frontier) {
+                        frontier.truncate(start);
+                        self.push_front_state(entry);
+                        break;
+                    }
+                    parents.push((entry.loc, entry.fingerprint, entry.level));
+                }
+            }
+        }
+        parents.len()
+    }
+
     pub(crate) fn dequeue_row(&mut self, row: &mut Vec<u64>) -> Option<Taken> {
         let Some(rows) = self.rows.as_mut() else {
             return self.dequeue().map(Taken::State);

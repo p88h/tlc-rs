@@ -7,16 +7,21 @@ use tla_check::{EngineChoice, EngineFactory, EngineKind, ProcessOptions, Process
 use crate::options::RunOptions;
 
 pub const ENV_ENGINE: &str = "TLCRS_ENGINE";
+pub const ENV_METAL_TRACE: &str = "TLCRS_METAL_TRACE";
 
 static FACTORY: OnceLock<EngineFactory> = OnceLock::new();
+static METAL_FACTORY: OnceLock<EngineFactory> = OnceLock::new();
 
 pub fn install_engine(factory: EngineFactory) {
     let _ = FACTORY.set(factory);
 }
 
+pub fn install_metal_engine(factory: EngineFactory) {
+    let _ = METAL_FACTORY.set(factory);
+}
+
 pub(crate) fn engine_choice(value: Option<&str>) -> Result<EngineChoice, String> {
-    let factory = FACTORY.get().copied();
-    let default = if factory.is_some() {
+    let default = if FACTORY.get().is_some() {
         EngineKind::Auto
     } else {
         EngineKind::Interp
@@ -24,8 +29,13 @@ pub(crate) fn engine_choice(value: Option<&str>) -> Result<EngineChoice, String>
     let kind = match value.filter(|text| !text.is_empty()) {
         None => default,
         Some(text) => EngineKind::parse(text).ok_or_else(|| {
-            format!("{ENV_ENGINE} requires 'interp', 'auto' or 'flat', not '{text}'.")
+            format!("{ENV_ENGINE} requires 'interp', 'auto', 'flat' or 'metal', not '{text}'.")
         })?,
+    };
+    let factory = if kind == EngineKind::Metal {
+        METAL_FACTORY.get().copied()
+    } else {
+        FACTORY.get().copied()
     };
     Ok(EngineChoice { kind, factory })
 }
@@ -109,6 +119,9 @@ pub(crate) fn request_of(
                 .as_deref()
                 .map(tla_check::checkpoint::from_chkpt),
             metadir,
+            metal_trace: std::env::var_os(ENV_METAL_TRACE)
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from),
             fp_index,
             seed,
             check_deadlock: options.check_deadlock,

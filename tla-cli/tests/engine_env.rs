@@ -60,7 +60,7 @@ fn a_bad_engine_value_is_a_usage_error() {
     let (out, err) = text(&output);
     assert!(
         format!("{out}{err}")
-            .contains("TLCRS_ENGINE requires 'interp', 'auto' or 'flat', not 'turbo'."),
+            .contains("TLCRS_ENGINE requires 'interp', 'auto', 'flat' or 'metal', not 'turbo'."),
         "{out}{err}"
     );
 }

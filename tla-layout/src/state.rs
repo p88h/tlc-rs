@@ -100,6 +100,24 @@ impl StateLayout {
         })
     }
 
+    pub fn fingerprint_bytes(&self, slots: &[u64], out: &mut Vec<u8>) -> Result<(), LayoutError> {
+        let Some(plan) = &self.plan else {
+            return Err(LayoutError::Outside(
+                "fingerprint bytes need a finite layout plan".into(),
+            ));
+        };
+        let start = out.len();
+        out.resize(start + plan.capacity(), 0);
+        let end = plan.run(slots, 0, &mut out[start..], 0)?;
+        out.truncate(start + end);
+        Ok(())
+    }
+
+    pub fn gpu_fp_program(&self) -> Option<(Vec<u32>, Vec<u8>, u32)> {
+        let program = self.plan.as_ref()?.to_gpu()?;
+        Some((program.ops, program.blob, program.max_bytes))
+    }
+
     pub fn fingerprint_reference(&self, fp64: &Fp64, slots: &[u64]) -> Result<u64, LayoutError> {
         let mut fp = fp64.new_fp();
         for var in &self.vars {

@@ -353,3 +353,149 @@ fn simulate_mode_refuses_flat_and_clears_stale_engine_report() {
     assert!(matches!(sim.outcome, Outcome::Refused(ref msg) if msg.contains("-simulate")));
     assert!(last_report().is_none());
 }
+
+#[test]
+fn metal_needs_the_jit_binary_or_is_not_ready() {
+    let flat = run("Diamond", EngineKind::Metal);
+    match flat.outcome {
+        Outcome::Refused(message) => {
+            assert!(
+                message.contains("Metal needs tlc-rs-jit") || message.contains("not ready"),
+                "{message}"
+            );
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+mod level_mock {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+
+    use tla_flat::{Compiled, Engine, FilteredLevel, Reference, Trap};
+
+    static LOG: OnceLock<Mutex<Vec<u64>>> = OnceLock::new();
+    static LEVEL_CALLS: OnceLock<Mutex<usize>> = OnceLock::new();
+
+    pub fn reset() {
+        LOG.get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap()
+            .clear();
+        *LEVEL_CALLS.get_or_init(|| Mutex::new(0)).lock().unwrap() = 0;
+    }
+
+    pub fn seeded() -> Vec<u64> {
+        LOG.get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap()
+            .clone()
+    }
+
+    pub fn level_calls() -> usize {
+        *LEVEL_CALLS.get_or_init(|| Mutex::new(0)).lock().unwrap()
+    }
+
+    pub struct LevelMock {
+        inner: Reference,
+        visited: HashSet<u64>,
+        fail_first_filter: bool,
+    }
+
+    pub fn factory(compiled: Compiled) -> Result<Box<dyn Engine>, String> {
+        Ok(Box::new(LevelMock {
+            inner: Reference::new(compiled),
+            visited: HashSet::new(),
+            fail_first_filter: true,
+        }))
+    }
+
+    impl Engine for LevelMock {
+        fn name(&self) -> &str {
+            "level-mock"
+        }
+
+        fn slots(&self) -> usize {
+            self.inner.slots()
+        }
+
+        fn prefers_level(&self) -> bool {
+            true
+        }
+
+        fn owns_visited(&self) -> bool {
+            true
+        }
+
+        fn seed_visited(&mut self, fps: &[u64]) -> Result<(), Trap> {
+            LOG.get_or_init(|| Mutex::new(Vec::new()))
+                .lock()
+                .unwrap()
+                .extend_from_slice(fps);
+            for &fp in fps {
+                self.visited.insert(fp);
+            }
+            Ok(())
+        }
+
+        fn filter_new(&mut self, fps: &[u64], is_new: &mut Vec<bool>) -> Result<(), Trap> {
+            is_new.clear();
+            for &fp in fps {
+                is_new.push(self.visited.insert(fp));
+            }
+            Ok(())
+        }
+
+        fn expand_filter_level(
+            &mut self,
+            _states: &[u64],
+            _out: &mut Vec<u64>,
+            _parents: &mut Vec<u32>,
+            _fingerprints: &mut Vec<u64>,
+            _parent_counts: &mut Vec<u32>,
+        ) -> Result<Option<FilteredLevel>, Trap> {
+            let mut calls = LEVEL_CALLS.get_or_init(|| Mutex::new(0)).lock().unwrap();
+            *calls += 1;
+            if self.fail_first_filter {
+                self.fail_first_filter = false;
+                return Err(Trap::Overflow);
+            }
+            Ok(None)
+        }
+
+        fn successors(&mut self, state: &[u64], out: &mut Vec<u64>) -> Result<usize, Trap> {
+            self.inner.successors(state, out)
+        }
+
+        fn holds(&mut self, predicate: usize, state: &[u64]) -> Result<bool, Trap> {
+            self.inner.holds(predicate, state)
+        }
+    }
+}
+
+#[test]
+fn level_engine_runs_single_threaded_and_reseeds_after_fallback() {
+    level_mock::reset();
+    let spec = r#"---- MODULE Reseed ----
+EXTENDS Integers
+VARIABLE x
+Init == x = 0
+Next == x < 3 /\ x' = x + 1
+====
+"#;
+    let cfg = "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\n";
+    let opts = ProcessOptions {
+        engine: EngineChoice {
+            kind: EngineKind::Flat,
+            factory: Some(level_mock::factory),
+        },
+        pool: 4,
+        workers: 4,
+        pool_explicit: true,
+        ..ProcessOptions::default()
+    };
+    let result = run_inline("Reseed", spec, cfg, opts);
+    assert_eq!(result.outcome, Outcome::Finished(0));
+    assert!(level_mock::level_calls() >= 2);
+    assert!(level_mock::seeded().len() >= 2);
+}

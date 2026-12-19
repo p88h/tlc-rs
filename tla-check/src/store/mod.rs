@@ -16,7 +16,7 @@ mod state_decode;
 mod trace;
 mod wire;
 
-pub use fingerprints::{FingerprintSet, PARALLEL_FP_SHARDS};
+pub use fingerprints::{FingerprintSet, PARALLEL_FP_SHARDS, PARALLEL_FP_SHIFT};
 pub use fp_shard::AtomicFpShard;
 pub use outdegree::OutDegree;
 pub use queue::StateQueue;

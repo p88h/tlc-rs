@@ -54,7 +54,7 @@ Command-line flags override matching environment variables (`tla-cli/src/limits.
 | `--tlcrs-max-memory` | `TLCRS_MAX_MEMORY` | Byte size up to `1 TiB` | Tracks live heap bytes in `Counting` allocator (`tla-cli/src/main.rs:6`); exits `4` |
 | `--tlcrs-max-disk` | `TLCRS_MAX_DISK` | Byte size or `1%..100%` | Caps disk writes by fixed bytes or initial free user disk space; exits `4` |
 | — | `TLCRS_EVAL_NOTICE` | Seconds, `0`, or `off` (`30` default) | Prints a `tlc-rs notice:` line on `stderr` for a long set filter, set map, or quantifier. Names the place, progress, speed, and estimate. Does not stop the run |
-| — | `TLCRS_ENGINE` | `interp`, `auto`, or `flat` (`interp` default; `auto` in `tlc-rs-jit`) | Picks the flat engine for breadth-first searches. `auto` falls back to `interp` when the model needs symmetry, `VIEW`, action constraints, or liveness. Writes one `tlc-rs engine:` line on `stderr`. Does not change verdict, counts, or traces |
+| — | `TLCRS_ENGINE` | `interp`, `auto`, `flat`, or `metal` (`interp` default; `auto` in `tlc-rs-jit`) | Picks the flat engine for breadth-first searches. `auto` falls back to `interp` when the model needs symmetry, `VIEW`, action constraints, or liveness. `metal` is opt-in in `tlc-rs-jit` on macOS aarch64. Writes one `tlc-rs engine:` line on `stderr`. Does not change verdict, counts, or traces |
 | `--tlcrs-priority` | `TLCRS_PRIORITY` | `normal`, `low`, `background` | Sets QoS (`taskpolicy -c utility` / background on macOS; `nice 10` / `19` on Linux) |
 | `--tlcrs-history` | `TLCRS_HISTORY` | `on`, `off`, `1`, `0` (flag alone = `on`) | Records runs under `<home>/runs/<sha256>/<run-id>/` |
 | `--tlcrs-home` | `TLCRS_HOME` | Directory path | Overrides the managed run-history root directory |

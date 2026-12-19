@@ -59,6 +59,7 @@ pub struct ProcessOptions {
     pub checkpoint: Option<crate::checkpoint::Settings>,
     pub recover: Option<String>,
     pub metadir: Option<PathBuf>,
+    pub metal_trace: Option<PathBuf>,
     pub engine: crate::engine::EngineChoice,
 }
 
@@ -92,6 +93,7 @@ impl Default for ProcessOptions {
             checkpoint: None,
             recover: None,
             metadir: None,
+            metal_trace: None,
             engine: crate::engine::EngineChoice::default(),
         }
     }

@@ -87,6 +87,11 @@ impl Fp64 {
     }
 
     #[inline(always)]
+    pub fn byte_tables(&self) -> &[[u64; 256]; 8] {
+        &self.tables
+    }
+
+    #[inline(always)]
     fn step(&self, fp: u64, byte: u8) -> u64 {
         self.slice::<1>(fp, u64::from(byte))
     }

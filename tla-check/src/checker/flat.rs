@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use tla_eval::state::{State, StateMut};
+use tla_msg::sink;
 use tla_value::error::VResult;
 use tla_value::ValueError;
 
@@ -18,7 +19,21 @@ impl NextAdapter<'_> {
         result
     }
 
+    pub(super) fn metal_hang(&self, limit_ms: u64) -> VResult<bool> {
+        sink::eprintln(&format!(
+            "Error: tlc-rs stopped: a Metal expand level did not finish within {limit_ms} ms."
+        ));
+        tla_msg::limits::state().trip(
+            tla_msg::limits::Kind::Time,
+            limit_ms.div_ceil(1000).max(1),
+            limit_ms.div_ceil(1000).max(1),
+        );
+        Err(ValueError::limit())
+    }
+
     fn flat_run(&mut self, plan: &mut FlatPlan) -> VResult<bool> {
+        plan.successor_fp.clear();
+        plan.successor_new.clear();
         let slots = plan.layout.slots();
         let Some(count) = self.flat_successors(plan, slots) else {
             plan.report.interpreted_states += 1;
@@ -67,7 +82,12 @@ impl NextAdapter<'_> {
         }
     }
 
-    fn flat_in_model(&mut self, plan: &mut FlatPlan, count: usize, slots: usize) -> bool {
+    pub(super) fn flat_in_model(
+        &mut self,
+        plan: &mut FlatPlan,
+        count: usize,
+        slots: usize,
+    ) -> bool {
         plan.model.clear();
         let base = self.checker.invariants.len();
         for index in 0..count {
@@ -88,11 +108,16 @@ impl NextAdapter<'_> {
         true
     }
 
-    fn flat_successor(&mut self, plan: &mut FlatPlan, index: usize, slots: usize) -> VResult<()> {
+    pub(super) fn flat_successor(
+        &mut self,
+        plan: &mut FlatPlan,
+        index: usize,
+        slots: usize,
+    ) -> VResult<()> {
         plan.scratch.clear();
         plan.scratch
             .extend_from_slice(&plan.out[index * slots..(index + 1) * slots]);
-        if !plan.model[index] {
+        if plan.constraints > 0 && !plan.model[index] {
             self.checker.publish();
             return if self.flat_invariants_fail(plan)? {
                 Err(ValueError::stop())
@@ -100,10 +125,19 @@ impl NextAdapter<'_> {
                 Ok(())
             };
         }
-        let fingerprint = plan
-            .layout
-            .fingerprint(&self.checker.tool.fp64, &plan.scratch)
-            .unwrap_or_else(|error| panic!("the flat engine produced a bad state: {error}"));
+        let fingerprint = if index < plan.successor_fp.len() {
+            plan.successor_fp[index]
+        } else {
+            plan.layout
+                .fingerprint(&self.checker.tool.fp64, &plan.scratch)
+                .unwrap_or_else(|error| panic!("the flat engine produced a bad state: {error}"))
+        };
+        if plan.engine.owns_visited()
+            && index < plan.successor_new.len()
+            && !plan.successor_new[index]
+        {
+            return Ok(());
+        }
         if self.checker.fps.put(fingerprint) {
             return Ok(());
         }
@@ -158,7 +192,7 @@ impl NextAdapter<'_> {
         Ok(found)
     }
 
-    fn real_entry(&self, plan: &FlatPlan) -> Entry {
+    pub(super) fn real_entry(&self, plan: &FlatPlan) -> Entry {
         let mut entry = self.current.clone();
         if plan.row_live {
             let values = plan

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tla_value::{kind, Value};
 
 use crate::error::LayoutError;
+use crate::fp_value::value_bytes;
 use crate::state::VarLayout;
 use crate::types::{Domain, FiniteType, Kind};
 
@@ -155,7 +156,7 @@ impl<'a> Builder<'a> {
         let mut rows: Vec<Chunk> = Vec::new();
         for value in values {
             let mut bytes = Vec::new();
-            scalar_bytes(&value?, &mut bytes)?;
+            value_bytes(&value?, &mut bytes)?;
             self.budget.bytes += bytes.len();
             if self.budget.bytes > MAX_BYTES {
                 return None;
@@ -197,7 +198,7 @@ impl<'a> Builder<'a> {
                         }
                         Domain::Keys(universe) => {
                             let mut bytes = Vec::new();
-                            scalar_bytes(universe.value_at(position)?, &mut bytes)?;
+                            value_bytes(universe.value_at(position)?, &mut bytes)?;
                             self.put(&bytes)?;
                         }
                     }
@@ -210,7 +211,7 @@ impl<'a> Builder<'a> {
                 let mut offset = at;
                 for field in fields {
                     let mut bytes = Vec::new();
-                    scalar_bytes(&Value::Str(field.name), &mut bytes)?;
+                    value_bytes(&Value::Str(field.name), &mut bytes)?;
                     self.put(&bytes)?;
                     self.emit(&field.ty, offset)?;
                     offset += field.ty.slots();
@@ -256,32 +257,6 @@ impl<'a> Builder<'a> {
     }
 }
 
-fn scalar_bytes(value: &Value, out: &mut Vec<u8>) -> Option<()> {
-    match value {
-        Value::Bool(flag) => {
-            out.push(kind::BOOLVALUE);
-            out.push(if *flag { b't' } else { b'f' });
-        }
-        Value::Int(number) => {
-            out.push(kind::INTVALUE);
-            out.extend_from_slice(&number.to_le_bytes());
-        }
-        Value::Str(tok) => {
-            tla_intern::with_text(*tok, |text| {
-                out.push(kind::STRINGVALUE);
-                out.extend_from_slice(&(text.encode_utf16().count() as i32).to_le_bytes());
-                out.extend(text.encode_utf16().map(|unit| unit as u8));
-            })?;
-        }
-        Value::Model(model) => {
-            out.push(kind::MODELVALUE);
-            out.extend_from_slice(&(model.val.get() as i32).to_le_bytes());
-        }
-        _ => return None,
-    }
-    Some(())
-}
-
 impl Op {
     fn max(&self) -> usize {
         match self {
@@ -296,9 +271,146 @@ impl Op {
     }
 }
 
+pub(crate) const GPU_OP_END: u32 = 0;
+pub(crate) const GPU_OP_BYTES: u32 = 1;
+pub(crate) const GPU_OP_INT: u32 = 2;
+pub(crate) const GPU_OP_BOOL: u32 = 3;
+pub(crate) const GPU_OP_ENUM: u32 = 4;
+pub(crate) const GPU_OP_SUBSET: u32 = 5;
+pub(crate) const GPU_OP_UNION: u32 = 6;
+pub(crate) const GPU_OP_SEQ: u32 = 7;
+const GPU_MAX_DEPTH: usize = 8;
+
+pub(crate) struct GpuProgram {
+    pub ops: Vec<u32>,
+    pub blob: Vec<u8>,
+    pub max_bytes: u32,
+}
+
 impl Plan {
     pub(crate) fn capacity(&self) -> usize {
         self.max + LANE
+    }
+
+    pub(crate) fn to_gpu(&self) -> Option<GpuProgram> {
+        let mut ops = Vec::new();
+        let mut blob = Vec::new();
+        let mut tables = HashMap::new();
+        self.encode_gpu(&mut ops, &mut blob, &mut tables, 0)?;
+        ops.push(GPU_OP_END);
+        Some(GpuProgram {
+            ops,
+            blob,
+            max_bytes: u32::try_from(self.max).ok()?,
+        })
+    }
+
+    fn emit_table_gpu(
+        table: &Table,
+        blob: &mut Vec<u8>,
+        seen: &mut HashMap<usize, (u32, u32)>,
+    ) -> Option<(u32, u32)> {
+        let key = Arc::as_ptr(table) as *const () as usize;
+        if let Some(&offsets) = seen.get(&key) {
+            return Some(offsets);
+        }
+        let mut ends = Vec::with_capacity(table.len());
+        let base = u32::try_from(blob.len()).ok()?;
+        for row in table.iter() {
+            blob.extend_from_slice(&row.data[..row.len]);
+            ends.push(u32::try_from(blob.len()).ok()?);
+        }
+        while !blob.len().is_multiple_of(4) {
+            blob.push(0);
+        }
+        let index_off = u32::try_from(blob.len()).ok()?;
+        for end in &ends {
+            blob.extend_from_slice(&end.to_le_bytes());
+        }
+        seen.insert(key, (base, index_off));
+        Some((base, index_off))
+    }
+
+    fn encode_gpu(
+        &self,
+        ops: &mut Vec<u32>,
+        blob: &mut Vec<u8>,
+        seen: &mut HashMap<usize, (u32, u32)>,
+        depth: usize,
+    ) -> Option<()> {
+        for op in &self.ops {
+            match op {
+                Op::Bytes(chunk) => {
+                    let off = u32::try_from(blob.len()).ok()?;
+                    blob.extend_from_slice(&chunk.data[..chunk.len]);
+                    let len = u32::try_from(chunk.len).ok()?;
+                    ops.extend_from_slice(&[GPU_OP_BYTES, off, len]);
+                }
+                Op::Int(at) => ops.extend_from_slice(&[GPU_OP_INT, u32::try_from(*at).ok()?]),
+                Op::Bool(at) => ops.extend_from_slice(&[GPU_OP_BOOL, u32::try_from(*at).ok()?]),
+                Op::Enum(at, table) => {
+                    let (base, index_off) = Self::emit_table_gpu(table, blob, seen)?;
+                    ops.extend_from_slice(&[
+                        GPU_OP_ENUM,
+                        u32::try_from(*at).ok()?,
+                        base,
+                        u32::try_from(table.len()).ok()?,
+                        index_off,
+                    ]);
+                }
+                Op::Subset { at, members } => {
+                    let (base, index_off) = Self::emit_table_gpu(members, blob, seen)?;
+                    ops.extend_from_slice(&[
+                        GPU_OP_SUBSET,
+                        u32::try_from(*at).ok()?,
+                        u32::try_from(members.len()).ok()?,
+                        base,
+                        index_off,
+                    ]);
+                }
+                Op::Seq {
+                    at,
+                    cap,
+                    width,
+                    elem,
+                } => {
+                    if depth >= GPU_MAX_DEPTH {
+                        return None;
+                    }
+                    ops.extend_from_slice(&[
+                        GPU_OP_SEQ,
+                        u32::try_from(*at).ok()?,
+                        u32::try_from(*cap).ok()?,
+                        u32::try_from(*width).ok()?,
+                    ]);
+                    let slot = ops.len();
+                    ops.extend_from_slice(&[0, 0]);
+                    ops[slot] = u32::try_from(ops.len()).ok()?;
+                    elem.encode_gpu(ops, blob, seen, depth + 1)?;
+                    ops.push(GPU_OP_END);
+                    ops[slot + 1] = u32::try_from(ops.len()).ok()?;
+                }
+                Op::Union { at, variants } => {
+                    if depth >= GPU_MAX_DEPTH {
+                        return None;
+                    }
+                    ops.extend_from_slice(&[
+                        GPU_OP_UNION,
+                        u32::try_from(*at).ok()?,
+                        u32::try_from(variants.len()).ok()?,
+                    ]);
+                    let table = ops.len();
+                    ops.resize(table + variants.len() + 1, 0);
+                    for (index, variant) in variants.iter().enumerate() {
+                        ops[table + index] = u32::try_from(ops.len()).ok()?;
+                        variant.encode_gpu(ops, blob, seen, depth + 1)?;
+                        ops.push(GPU_OP_END);
+                    }
+                    ops[table + variants.len()] = u32::try_from(ops.len()).ok()?;
+                }
+            }
+        }
+        Some(())
     }
 
     pub(crate) fn run(

@@ -10,7 +10,9 @@ mod entry_queue;
 mod errors;
 mod fault;
 mod flat;
+mod flat_level;
 mod flat_plan;
+mod flat_trace;
 mod init;
 mod liveness;
 mod parallel;
@@ -153,6 +155,7 @@ pub struct Checker {
     pub(crate) flat_request: crate::engine::EngineKind,
     pub(crate) flat_refusals: Vec<String>,
     pub(crate) flat_refused: Option<String>,
+    pub(crate) metal_trace_path: Option<std::path::PathBuf>,
 }
 
 impl Checker {
@@ -224,6 +227,7 @@ impl Checker {
             flat_request: options.engine.kind,
             flat_refusals: Vec::new(),
             flat_refused: None,
+            metal_trace_path: options.metal_trace,
         };
         checker.publish();
         Ok(checker)
@@ -389,6 +393,7 @@ impl Checker {
             }
             self.adopt_flat_rows();
             self.search();
+            self.sync_flat_visited();
         }
         if self.stopped_by_limit {
             return self.stopped_by_limit_now();

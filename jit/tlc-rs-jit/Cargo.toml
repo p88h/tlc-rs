@@ -13,3 +13,6 @@ path = "src/main.rs"
 tla-cli = { path = "../../tla-cli" }
 tla-flat = { path = "../../tla-flat" }
 tla-jit = { path = "../tla-jit" }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+tla-metal = { path = "../tla-metal" }

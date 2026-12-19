@@ -9,6 +9,7 @@ pub enum Trap {
     BadShift(i64),
     Program { code: u32, message: String },
     Budget,
+    Hang { limit_ms: u64 },
 }
 
 impl fmt::Display for Trap {
@@ -23,6 +24,10 @@ impl fmt::Display for Trap {
             Trap::BadShift(amount) => write!(f, "shift amount {amount} is outside 0..63"),
             Trap::Program { code, message } => write!(f, "trap {code}: {message}"),
             Trap::Budget => write!(f, "the step budget of the program ran out"),
+            Trap::Hang { limit_ms } => write!(
+                f,
+                "a Metal expand level did not finish within {limit_ms} ms"
+            ),
         }
     }
 }

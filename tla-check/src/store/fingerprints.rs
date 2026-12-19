@@ -153,6 +153,50 @@ impl FingerprintSet {
         }
     }
 
+    pub fn from_unsorted_shards(mut shards: Vec<Vec<u64>>, len: usize) -> FingerprintSet {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, 16);
+        let chunk = shards.len().div_ceil(workers).max(1);
+        let mut per_chunk_min = vec![i64::MAX; shards.len().div_ceil(chunk)];
+        std::thread::scope(|scope| {
+            for (group, min_out) in shards.chunks_mut(chunk).zip(per_chunk_min.iter_mut()) {
+                scope.spawn(move || {
+                    let mut best = i64::MAX;
+                    for shard in group.iter_mut() {
+                        if shard.len() < 2 {
+                            continue;
+                        }
+                        shard.sort_unstable();
+                        for pair in shard.windows(2) {
+                            best = best.min((pair[1] - pair[0]) as i64);
+                        }
+                    }
+                    *min_out = best;
+                });
+            }
+        });
+        let mut min_distance = per_chunk_min.into_iter().min().unwrap_or(i64::MAX);
+        let mut prev_high: Option<(u64, u64)> = None;
+        for shard in &shards {
+            if let (Some(&first), Some(&last)) = (shard.first(), shard.last()) {
+                let half = first >> 63;
+                if let Some((prev_half, prev_last)) = prev_high {
+                    if prev_half == half {
+                        min_distance = min_distance.min((first - prev_last) as i64);
+                    }
+                }
+                prev_high = Some((half, last));
+            }
+        }
+        FingerprintSet::from_sorted_shards(shards, min_distance, len)
+    }
+
+    pub fn record_external(&mut self, count: usize) {
+        self.len += count;
+    }
+
     fn materialize_shards(&mut self) {
         let Some(shards) = self.sorted_shards.take() else {
             return;

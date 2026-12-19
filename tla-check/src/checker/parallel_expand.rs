@@ -126,8 +126,10 @@ pub(super) fn expand(
         Err(error) => {
             if !failed {
                 match stage {
-                    EvalStage::Invariant(idx) => {
-                        drop_last_pending = true;
+                    EvalStage::Invariant(idx, drop_on_err) => {
+                        if drop_on_err {
+                            drop_last_pending = true;
+                        }
                         record_check_error(
                             shared,
                             &entry,
@@ -188,7 +190,7 @@ fn record_check_error(
 #[derive(Clone, Copy)]
 enum EvalStage {
     Next,
-    Invariant(usize),
+    Invariant(usize, bool),
     Implied(usize, bool),
 }
 
@@ -302,7 +304,7 @@ impl Adapter<'_> {
     fn check_invariants(&mut self, pushed: bool) -> VResult<bool> {
         let tool = self.tool;
         for (idx, (action, name)) in self.invariants.iter().enumerate() {
-            self.stage = EvalStage::Invariant(idx);
+            self.stage = EvalStage::Invariant(idx, pushed);
             let succ_state = self.last_succ.as_ref().expect("installed");
             match tool.is_valid_in(action, succ_state) {
                 Ok(true) => {}

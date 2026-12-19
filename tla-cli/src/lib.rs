@@ -35,7 +35,7 @@ use tla_msg::sink;
 use options::{Parsed, RunOptions};
 use request::{engine_choice, request_of, spec_folder};
 
-pub use request::{install_engine, ENV_ENGINE};
+pub use request::{install_engine, install_metal_engine, ENV_ENGINE, ENV_METAL_TRACE};
 
 pub use refusal::{EXIT_DEFECT, EXIT_LIMIT, EXIT_REFUSED};
 

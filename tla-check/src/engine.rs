@@ -11,6 +11,7 @@ pub enum EngineKind {
     Interp,
     Auto,
     Flat,
+    Metal,
 }
 
 impl EngineKind {
@@ -19,6 +20,7 @@ impl EngineKind {
             "interp" => Some(EngineKind::Interp),
             "auto" => Some(EngineKind::Auto),
             "flat" => Some(EngineKind::Flat),
+            "metal" => Some(EngineKind::Metal),
             _ => None,
         }
     }

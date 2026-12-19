@@ -27,10 +27,12 @@ impl Cx<'_> {
                 let inner = self.bind_lets(&let_in.op_defs, env)?;
                 self.val(let_in.body, &inner, want)
             }
-            Data::At { .. } => env
-                .find(AT)
-                .cloned()
-                .ok_or_else(|| "the @ of an EXCEPT outside of one".to_string()),
+            Data::At { .. } => {
+                self.check_flags();
+                env.find(AT)
+                    .cloned()
+                    .ok_or_else(|| "the @ of an EXCEPT outside of one".to_string())
+            }
             Data::OpAppl(appl) => self.val_appl(node, appl.operator, &appl.operands, env, want),
             _ => Err("a node the flat compiler does not know".to_string()),
         }
