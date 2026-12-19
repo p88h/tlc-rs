@@ -216,7 +216,7 @@ mod tests {
         let mut behavior = cycle(&[&[true], &[false]]);
         assert_eq!(worker.check_partial(&behavior, false), None);
         for node in 0..behavior.nodes().len() {
-            behavior.node_mut(node).set_done();
+            behavior.set_done(node);
         }
         assert!(worker.check_partial(&behavior, false).is_some());
     }

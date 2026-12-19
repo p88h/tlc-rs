@@ -213,7 +213,7 @@ impl<'a> CompactProductBuilder<'a> {
             self.next_for_state[tail] = idx_u32;
             self.state_tail[state] = idx_u32;
         }
-        let is_private = !init && state_u32 <= epoch;
+        let is_private = !init && self.behavior.expand_rank(state) <= epoch as u64;
         self.private.push(is_private);
         self.epoch.push(epoch);
         if init {
@@ -375,7 +375,7 @@ impl<'a> CompactProductBuilder<'a> {
                     ) else {
                         continue;
                     };
-                    if next_state < state && link_targets[start..].contains(&target) {
+                    if link_targets[start..].contains(&target) {
                         continue;
                     }
                     link_targets.push(target);
@@ -410,8 +410,9 @@ pub(crate) fn build_compact_product(
             }
         }
     }
-    for state in 0..behavior.node_count() {
-        builder.expand(state, state as u32);
+    for state in behavior.expansion_order() {
+        let epoch = u32::try_from(behavior.expand_rank(state as usize)).unwrap_or(u32::MAX);
+        builder.expand(state as usize, epoch);
     }
     builder.finish()
 }
@@ -430,10 +431,13 @@ pub(crate) fn build_compact_from_behavior(
     for state in 0..state_count {
         let (edge_start, edge_len) = behavior.edge_range(state);
         let start = link_targets.len();
+        let rank = behavior.expand_rank(state);
         for pos in 0..edge_len {
             let edge_idx = edge_start + pos;
             let target = behavior.edge_target(edge_idx) as u32;
-            if (target as usize) < state && link_targets[start..].contains(&target) {
+            if behavior.expand_rank(target as usize) < rank
+                && link_targets[start..].contains(&target)
+            {
                 continue;
             }
             link_targets.push(target);

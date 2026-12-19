@@ -114,6 +114,8 @@ pub struct CompactBehaviorGraph {
     any_tableau: bool,
     per_edge_tableau: bool,
     has_dup_edges: bool,
+    expand_seq: Vec<u32>,
+    expanded: u32,
     gen_spans: Vec<u64>,
     gen_u8: Vec<u8>,
     gen_u32: Vec<u32>,
@@ -144,6 +146,8 @@ impl CompactBehaviorGraph {
             any_tableau,
             per_edge_tableau,
             has_dup_edges: false,
+            expand_seq: Vec::new(),
+            expanded: 0,
             gen_spans: Vec::new(),
             gen_u8: Vec::new(),
             gen_u32: Vec::new(),
@@ -158,6 +162,8 @@ impl CompactBehaviorGraph {
         self.init_nodes.clear();
         self.edge_targets.clear();
         self.has_dup_edges = false;
+        self.expand_seq.clear();
+        self.expanded = 0;
         self.gen_spans.clear();
         self.gen_u8.clear();
         self.gen_u32.clear();
@@ -202,6 +208,28 @@ impl CompactBehaviorGraph {
     #[inline]
     pub fn is_done(&self, node: usize) -> bool {
         (self.node_spans[node] & NODE_DONE_BIT) != 0
+    }
+
+    #[inline]
+    pub(crate) fn expand_rank(&self, node: usize) -> u64 {
+        match self.expand_seq[node] {
+            EMPTY_SLOT => (1u64 << 32) | node as u64,
+            seq => seq as u64,
+        }
+    }
+
+    pub(crate) fn expansion_order(&self) -> Vec<u32> {
+        let mut order = vec![0u32; self.expanded as usize];
+        let mut rest = Vec::new();
+        for (node, &seq) in self.expand_seq.iter().enumerate() {
+            if seq == EMPTY_SLOT {
+                rest.push(node as u32);
+            } else {
+                order[seq as usize] = node as u32;
+            }
+        }
+        order.extend(rest);
+        order
     }
 
     #[inline]
@@ -314,6 +342,7 @@ impl CompactBehaviorGraph {
         assert!(idx < EMPTY_SLOT as usize, "liveness node count overflow");
         self.fps.push(fp);
         self.node_spans.push(0);
+        self.expand_seq.push(EMPTY_SLOT);
         if self.any_tableau {
             self.gen_spans.push(0);
         }
@@ -341,6 +370,10 @@ impl CompactBehaviorGraph {
         let mut target_ids: Vec<u32> = Vec::with_capacity(step.target_fps.len());
         for &fp in step.target_fps {
             target_ids.push(self.find_or_add(fp) as u32);
+        }
+        if self.expand_seq[from] == EMPTY_SLOT {
+            self.expand_seq[from] = self.expanded;
+            self.expanded += 1;
         }
         for (sol_idx, branch) in self.branches.iter_mut().enumerate() {
             branch
