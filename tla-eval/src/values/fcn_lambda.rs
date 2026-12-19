@@ -5,7 +5,7 @@
 
 use crate::lock::lock;
 use std::any::Any;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::Arc;
 use tla_value::spin::Spin;
 
@@ -28,11 +28,12 @@ pub struct FcnLambdaValue {
     pub body: Nid,
     pub(super) excepts: Option<Vec<ValueExcept>>,
     pub(super) tool: Tool,
-    pub(super) con: Spin<Context>,
+    pub(super) con: Context,
     pub(super) state: State,
     pub(super) pstate: Option<State>,
     pub(super) control: AtomicI32,
     pub(super) fcn_rcd: Spin<Option<Value>>,
+    rec_name: AtomicU32,
 }
 
 impl FcnLambdaValue {
@@ -51,26 +52,32 @@ impl FcnLambdaValue {
             body,
             excepts: None,
             tool: tool.clone(),
-            con: Spin::new(con),
+            con,
             state: s0.copy(),
             pstate: s1.map(State::copy),
             control: AtomicI32::new(control),
             fcn_rcd: Spin::new(None),
+            rec_name: AtomicU32::new(Nid::NULL.0),
         })
     }
 
     /// `new FcnLambdaValue(fcn)`: a cópia, que compartilha os estados e a função enumerada.
     fn copy_with(&self, excepts: Option<Vec<ValueExcept>>) -> Value {
+        self.copy_of(excepts, self.cached_rcd())
+    }
+
+    fn copy_of(&self, excepts: Option<Vec<ValueExcept>>, fcn_rcd: Option<Value>) -> Value {
         Value::ext(FcnLambdaValue {
             params: Arc::clone(&self.params),
             body: self.body,
             excepts,
             tool: self.tool.clone(),
-            con: Spin::new(self.con().clone()),
+            con: self.con.clone(),
             state: self.state.clone(),
             pstate: self.pstate.clone(),
             control: AtomicI32::new(self.control()),
-            fcn_rcd: Spin::new(self.cached_rcd()),
+            fcn_rcd: Spin::new(fcn_rcd),
+            rec_name: AtomicU32::new(self.rec_name.load(Ordering::Relaxed)),
         })
     }
 
@@ -83,9 +90,8 @@ impl FcnLambdaValue {
     }
 
     /// `makeRecursive(fname)`: a função enxerga a si mesma e fica preguiçosa.
-    pub fn make_recursive(&self, me: &Value, fname: Nid) {
-        let con = self.con().cons(fname, Obj::Value(me.clone()));
-        *lock(&self.con) = con;
+    pub fn make_recursive(&self, fname: Nid) {
+        self.rec_name.store(fname.0, Ordering::Relaxed);
         self.control.store(
             eval_control::set_keep_lazy(self.control()),
             Ordering::Relaxed,
@@ -97,8 +103,16 @@ impl FcnLambdaValue {
         lock(&self.fcn_rcd).clone()
     }
 
-    pub fn con(&self) -> Context {
-        lock(&self.con).clone()
+    pub fn body_con(&self, me: Option<&Value>) -> Context {
+        let name = Nid(self.rec_name.load(Ordering::Relaxed));
+        if name.is_null() {
+            return self.con.clone();
+        }
+        let original = match me {
+            Some(me) if self.excepts.is_none() => me.clone(),
+            _ => self.copy_of(None, None),
+        };
+        self.con.cons(name, Obj::Value(original))
     }
 
     /// O valor de `control`, que a avaliação lê a cada aplicação.
@@ -261,12 +275,13 @@ impl ExtValue for FcnLambdaValue {
         Ok(())
     }
 
-    fn to_tuple(&self, _me: &Value) -> VResult<Option<Value>> {
+    fn to_tuple(&self, me: &Value) -> VResult<Option<Value>> {
         if self.params.length() != 1 {
             return Ok(None);
         }
         let dom = self.params.domains[0].clone();
         let var = self.params.formals[0][0];
+        let base = self.body_con(Some(me));
         let eval = |c1: Context| -> VResult<Value> {
             self.tool.eval(
                 self.body,
@@ -282,7 +297,7 @@ impl ExtValue for FcnLambdaValue {
             }
             let mut elems = Vec::with_capacity(intv.high.max(0) as usize);
             for i in 1..=intv.high {
-                let c1 = self.con().cons(var, Obj::Value(Value::Int(i)));
+                let c1 = base.cons(var, Obj::Value(Value::Int(i)));
                 elems.push(eval(c1)?);
             }
             return Ok(Some(Value::tuple(elems)));
@@ -301,7 +316,7 @@ impl ExtValue for FcnLambdaValue {
                 Value::Int(n) if *n == i as i32 + 1 => {}
                 _ => return Ok(None),
             }
-            let c1 = self.con().cons(var, Obj::Value(arg));
+            let c1 = base.cons(var, Obj::Value(arg));
             elems.push(eval(c1)?);
         }
         Ok(Some(Value::tuple(elems)))

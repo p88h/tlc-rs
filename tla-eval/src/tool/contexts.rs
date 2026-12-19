@@ -172,7 +172,7 @@ impl ToolInner {
         s1: Option<&State>,
         control: i32,
     ) -> VResult<Context> {
-        let mut fcon = fcn.con();
+        let mut fcon = fcn.body_con(Some(fcn_value));
         let params = &fcn.params;
         let plen = params.length();
         let arg_val = self.eval(args[1], c, s0, s1, control)?;
