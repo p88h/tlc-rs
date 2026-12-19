@@ -51,7 +51,7 @@ WHAT=TLC18_FIXTURE_RULER
 REPORT=equal|known|changed|new|stale
 PASS=changed=0,new=0,stale=0,no_signal,no_timeout
 LEDGER=xtask/tlc18-fixtures/known.tsv(id,reason,sha256_of_masked_tlcrs_text)
-STATE=equal=0,known=20 (tlc-rs accepts -noTE; each known.tsv row names the remaining differences)
+STATE=equal=0,known=20 (tlc-rs accepts -noTE; unknown-option and workers-zero test the usage error on purpose; each known.tsv row names the remaining differences)
 MASKS_1_8_ONLY=banner,stdlib_folder_and_jar_path,usage_program_name,te_spec_epoch
 DEFAULT_ARGS=-workers 1 -fp 0 -seed 1 -noTE
 ```

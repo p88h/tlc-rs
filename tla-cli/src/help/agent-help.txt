@@ -29,8 +29,8 @@ TOPICS
   subjects:   verdict, exit-codes, output, trust, limits, eval-notice, history, refused-options, refused-models
   help by words:   --help-llm (it also takes loose words such as timeout or threads)
   executed:   -config, -deadlock, -fp, -seed, -workers, -maxSetSize, -nowarning, -continue, -terse, -view, -metadir, -cleanup, -depth
-  executed, with their own line below:   -aril, -checkpoint, -coverage, -debug, -dfid, -difftrace, -dump, -generateSpecTE, -noGenerateSpecTE, -lncheck, -recover, -simulate, -tool, -userFile
-  accepted, no effect:   -modelcheck, -gzip, -fpbits, -fpmem, -noGenerateSpecTEBin
+  executed, with their own line below:   -aril, -checkpoint, -coverage, -debug, -dfid, -difftrace, -dump, -generateSpecTE, -noGenerateSpecTE, -noTE, -lncheck, -recover, -simulate, -tool, -userFile
+  accepted, no effect:   -modelcheck, -gzip, -fpbits, -fpmem, -noGenerateSpecTEBin, -noTEBin
   refused (exit 2):   none of the options (only some forms and combinations; topic refused-options)
   limits (off by default):   --tlcrs-max-time, --tlcrs-max-output, --tlcrs-max-memory, --tlcrs-max-disk and the variables TLCRS_MAX_TIME, TLCRS_MAX_OUTPUT, TLCRS_MAX_MEMORY, TLCRS_MAX_DISK
   history of runs (off by default):   --tlcrs-history, --tlcrs-home, --tlcrs-history-keep, --tlcrs-history-max-size, the variables TLCRS_HISTORY, TLCRS_HOME, TLCRS_HISTORY_KEEP, TLCRS_HISTORY_MAX_SIZE, and the command --tlcrs-runs with list, show, clean, query, summary, stop, pause and watch

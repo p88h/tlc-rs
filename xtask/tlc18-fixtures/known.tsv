@@ -14,8 +14,8 @@ postcondition-false	1.8 adds the jar URL to standard-module parse lines; 1.8 pri
 postcondition-evaluation-error	1.8 adds the jar URL to standard-module parse lines; 1.8 prints Linting of module lines; 1.8 prints the depth line after an error	06019ccaf6370ec2998477a64ad30bf5d1e298a0cf0257f58d68ed2b0b4d0df1
 postcondition-stats	1.8 adds the jar URL to standard-module parse lines; 1.8 prints Linting of module lines	ed301114b99f0386aebcfdc2532a198d5ba5605039dc2adf9f9cd56839b89cd4
 postcondition-after-violation	1.8 adds the jar URL to standard-module parse lines; 1.8 prints Linting of module lines; 1.8 prints no outdegree line after an error	c80d68d455c5eeba2d6b37c21135f199c1643358d6bf8b3844fa97049ce27ffa
-no-generate-spec-te	1.8 adds a jar URL to standard module lines and prints Linting of module; 1.8 prints no outdegree line after an error	4586b6c5f6685e3578334cd34188dedbf8e92b2c3e900c252a50f06e7494978e
-generate-then-no-generate-spec-te	1.8 adds a jar URL to standard module lines and prints Linting of module; 1.8 still writes a trace-exploration spec and parses TLCExt and _TLCTrace; 1.8 prints no outdegree line after an error	4586b6c5f6685e3578334cd34188dedbf8e92b2c3e900c252a50f06e7494978e
+no-generate-spec-te	1.8 adds the jar URL to standard-module parse lines; 1.8 prints Linting of module lines; 1.8 prints no outdegree line after an error	4586b6c5f6685e3578334cd34188dedbf8e92b2c3e900c252a50f06e7494978e
+generate-then-no-generate-spec-te	1.8 adds the jar URL to standard-module parse lines; 1.8 prints Linting of module lines; 1.8 still writes a trace-exploration spec and parses TLCExt and _TLCTrace; 1.8 prints no outdegree line after an error	4586b6c5f6685e3578334cd34188dedbf8e92b2c3e900c252a50f06e7494978e
 unknown-option	1.8 adds [-help] to the usage line	9d85bea7baabc8a0f4a66c18eb356c08bfe97d345ecd8abe26de8f626de7b7dd
 workers-zero	1.8 adds [-help] to the usage line	828b1adac814b9373fed3e3c626c4e9f2a1a1d8b082e0992e7070d92fbab91fc
 spec-missing	1.8 reports a missing module as a parse error, not as an abort; 1.8 keeps ./ in the missing path and lists other search directories	833eda1c5ee5c12638c4a3ce4f595bfa8415dab3d50ac4c34645d1093fbcd94b

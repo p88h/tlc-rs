@@ -119,6 +119,6 @@ The `1.8` masks apply on this path only:
 
 A signal or a timeout of `tlc-rs` fails the check, also for a case in `known.tsv`.
 
-`tlc-rs` accepts `-noTE`, `-noGenerateSpecTEBin`, and `-noTEBin` as TLC `1.8` reads them. Each case now measures model checking or startup, not a `tlc-rs` usage error. No case is `equal` yet. Each `known.tsv` row names the remaining differences of its case.
+`tlc-rs` accepts `-noTE`, `-noGenerateSpecTEBin`, and `-noTEBin` as TLC `1.8` reads them. No case stops at a refused `-noTE` now. 18 cases measure startup or model checking. The `unknown-option` and `workers-zero` cases measure the usage error on purpose. No case is `equal` yet. Each `known.tsv` row names the remaining differences of its case.
 
 Regenerate `expected/` only by hand with `tlc18-oracle --jar .refs/tla2tools-1.8.0.jar [--java <java>]`. It checks the `1.8` SHA-256 pin, runs each case two times, and refuses an unstable case.

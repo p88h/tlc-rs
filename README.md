@@ -261,7 +261,7 @@ cargo run --release -q -p xtask -- tlc18-check --binary target/release/tlc-rs --
 | `new` | Different text, not in `known.tsv` | Fail |
 | `stale` | Same text, in `known.tsv` | Fail. Remove the row. |
 
-`tlc-rs` accepts `-noTE`, `-noGenerateSpecTEBin`, and `-noTEBin` as TLC `1.8` reads them. Each case now measures model checking or startup, not a `tlc-rs` usage error. No case is `equal` yet. Each `known.tsv` row names the remaining differences of its case.
+`tlc-rs` accepts `-noTE`, `-noGenerateSpecTEBin`, and `-noTEBin` as TLC `1.8` reads them. No case stops at a refused `-noTE` now. 18 cases measure startup or model checking. The `unknown-option` and `workers-zero` cases measure the usage error on purpose. No case is `equal` yet. Each `known.tsv` row names the remaining differences of its case.
 
 The `1.8` masks apply only on this path. The `v1.7.4` normalizer does not change.
 
