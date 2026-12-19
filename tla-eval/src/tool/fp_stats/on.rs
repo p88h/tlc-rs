@@ -18,7 +18,10 @@ const BYTES_ALL: usize = 12;
 const BYTES_SHARED: usize = 13;
 const BYTES_COMPOUND: usize = 14;
 const SINGLE_USES: usize = 15;
-const COUNTERS: usize = 16;
+const FOLD_LARGE: usize = 16;
+const BYTES_LARGE: usize = 17;
+const COUNTERS: usize = 18;
+const LARGE_LEN: u64 = crate::tool::fp_reuse::MIN_TERM_LEN;
 
 static TOTALS: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
 static REPORTED: AtomicBool = AtomicBool::new(false);
@@ -73,6 +76,10 @@ pub(crate) fn slot(shared: bool, compound: bool, first_use: bool, bytes: u64) {
         add(FOLD_COMPOUND, 1);
         add(BYTES_COMPOUND, bytes);
         add(FIRST_USES, u64::from(first_use));
+        if bytes >= LARGE_LEN {
+            add(FOLD_LARGE, 1);
+            add(BYTES_LARGE, bytes);
+        }
     }
 }
 
@@ -149,6 +156,12 @@ pub fn report() {
         compound - first,
         if first == 0 { 0.0 } else { (compound - first) as f64 / first as f64 },
         read(SINGLE_USES)
+    );
+    eprintln!(
+        "  shared compound slots of {LARGE_LEN} bytes or more: {}, bytes: {} ({:.2}% of bytes folded)",
+        read(FOLD_LARGE),
+        read(BYTES_LARGE),
+        share(read(BYTES_LARGE), read(BYTES_ALL))
     );
     eprintln!(
         "  mean bytes: per folded slot {:.1}, per shared compound slot {:.1}",

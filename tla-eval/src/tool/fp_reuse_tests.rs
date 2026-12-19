@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use tla_value::Value;
+use tla_value::{state_fingerprint_opt, Fp64, Value};
 
 use super::fp_reuse::{push, top};
 use crate::modules::{set_current_state, set_random_worker};
@@ -63,10 +63,16 @@ fn a_hook_for_another_state_or_the_main_thread_gives_no_parent_fingerprint() {
     let parent = sample();
     let other = sample();
     hooked(&other, 0x1234);
-    assert!(push(&State::Mut(Arc::clone(&parent))).is_none());
+    {
+        let _frame = push(&State::Mut(Arc::clone(&parent)));
+        assert_eq!(top().and_then(|f| f.identical_fp(&parent)), None);
+    }
     set_random_worker(false);
     set_current_state(Some((Arc::as_ptr(&parent) as usize, 0x1234, 0)));
-    assert!(push(&State::Mut(Arc::clone(&parent))).is_none());
+    {
+        let _frame = push(&State::Mut(Arc::clone(&parent)));
+        assert_eq!(top().and_then(|f| f.identical_fp(&parent)), None);
+    }
     assert!(top().is_none());
     unhook();
 }
@@ -84,4 +90,77 @@ fn a_nested_frame_restores_the_outer_frame() {
     }
     assert_eq!(top().and_then(|f| f.identical_fp(&outer)), Some(1));
     unhook();
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+const WORDS: [&str; 5] = ["a", "bc", "idle", "é", "waiting"];
+
+fn random_value(rng: &mut Rng, depth: u32) -> Value {
+    if depth == 0 || rng.below(3) == 0 {
+        return match rng.below(4) {
+            0 => Value::Bool(rng.below(2) == 0),
+            1 => Value::string(WORDS[rng.below(5) as usize]),
+            _ => Value::Int(rng.below(9) as i32 - 3),
+        };
+    }
+    let len = rng.below(4) as usize;
+    let children: Vec<Value> = (0..len).map(|_| random_value(rng, depth - 1)).collect();
+    match rng.below(4) {
+        0 => Value::set(
+            (0..len).map(|_| Value::Int(rng.below(20) as i32)).collect(),
+            false,
+        ),
+        1 => Value::tuple(children),
+        2 => {
+            let names = ["f", "g", "h"][..len].iter().map(|n| tla_intern::intern(n));
+            Value::record(names.collect(), children, false)
+        }
+        _ => Value::fcn_interval(1, len as i32, children),
+    }
+}
+
+fn random_slots(rng: &mut Rng, count: usize) -> Vec<Option<Value>> {
+    (0..count).map(|_| Some(random_value(rng, 3))).collect()
+}
+
+#[test]
+fn a_frame_fold_is_the_plain_fold_for_random_successor_shapes() {
+    let _gate = tla_intern::exclusive();
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    for index in [0usize, 1, 17, 64, 130] {
+        let fp64 = Fp64::from_index(index).expect("a polynomial");
+        for _ in 0..40 {
+            let count = 1 + rng.below(22) as usize;
+            let parent = Arc::new(StateMut::from_opt_values(random_slots(&mut rng, count)));
+            let _frame = push(&State::Mut(Arc::clone(&parent)));
+            let frame = top().expect("a frame");
+            for _ in 0..8 {
+                let mut slots = parent.with_values(|slots| slots.to_vec());
+                for slot in slots.iter_mut() {
+                    match rng.below(4) {
+                        0 => *slot = Some(random_value(&mut rng, 3)),
+                        1 => *slot = slot.as_ref().map(|v| v.deep_copy().expect("a copy")),
+                        _ => {}
+                    }
+                }
+                let expected = state_fingerprint_opt(&fp64, &slots).expect("a plain fold");
+                assert_eq!(frame.fold(&fp64, &slots).expect("a frame fold"), expected);
+                assert_eq!(frame.fold(&fp64, &slots).expect("a frame fold"), expected);
+            }
+        }
+    }
 }

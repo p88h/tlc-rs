@@ -1,5 +1,6 @@
 use std::sync::OnceLock;
 
+use crate::fp64_term::Shifts;
 use crate::generated::fp64_polys::POLYS;
 
 const ONE: u64 = 0x8000_0000_0000_0000;
@@ -15,6 +16,7 @@ pub struct Fp64 {
     irred_poly: u64,
     tables: [[u64; 256]; 8],
     str_cache: OnceLock<Box<[StrFpEntry]>>,
+    shifts: OnceLock<Shifts>,
 }
 
 impl Fp64 {
@@ -51,6 +53,7 @@ impl Fp64 {
             irred_poly: poly,
             tables,
             str_cache: OnceLock::new(),
+            shifts: OnceLock::new(),
         }
     }
 
@@ -241,7 +244,23 @@ impl Fp64 {
     }
 
     #[inline]
-    fn extend_zeros(&self, mut fp: u64, mut len: u32) -> u64 {
+    pub fn shift(&self, fp: u64, len: u64) -> u64 {
+        self.shifts
+            .get_or_init(|| Shifts::new(self))
+            .shift(self, fp, len)
+    }
+
+    pub(crate) fn str_tok_len(&self, tok: tla_intern::Tok) -> u64 {
+        if let Some(entries) = self.str_cache.get() {
+            if let Some(entry) = entries.get(tok.get().wrapping_sub(1) as usize) {
+                return u64::from(entry.byte_len);
+            }
+        }
+        tla_intern::with_text(tok, |text| 5 + text.encode_utf16().count() as u64).unwrap_or(5)
+    }
+
+    #[inline]
+    pub(crate) fn extend_zeros(&self, mut fp: u64, mut len: u32) -> u64 {
         while len >= 8 {
             fp = self.slice::<8>(fp, 0);
             len -= 8;
