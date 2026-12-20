@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use tla_eval::state::StateMut;
 use tla_flat::{Compiled, Engine, Reference};
-use tla_layout::StateLayout;
+use tla_layout::{LayoutError, StateLayout, SymmetryPlan};
+use tla_value::Fp64;
 
 use super::flat_trace::MetalTrace;
 use super::Checker;
@@ -13,6 +14,7 @@ const LAYOUT_SAMPLE: usize = 4096;
 
 pub(crate) struct FlatPlan {
     pub layout: StateLayout,
+    pub symmetry: Option<Arc<SymmetryPlan>>,
     pub engine: Box<dyn Engine>,
     pub row: Vec<u64>,
     pub row_live: bool,
@@ -39,6 +41,13 @@ pub(crate) struct FlatPlan {
 }
 
 impl FlatPlan {
+    pub(crate) fn fingerprint(&self, fp64: &Fp64, row: &[u64]) -> Result<u64, LayoutError> {
+        match &self.symmetry {
+            Some(symmetry) => symmetry.fingerprint(&self.layout, fp64, row),
+            None => self.layout.fingerprint(fp64, row),
+        }
+    }
+
     pub(crate) fn sync_visited(
         &mut self,
         fps: &mut FingerprintSet,
@@ -78,7 +87,18 @@ impl Checker {
         if !blockers.is_empty() {
             return Err(blockers);
         }
+        let perms = self.tool.flat_symmetry_perms();
+        let has_perms = perms.as_deref().is_some_and(|list| !list.is_empty());
+        if choice.kind == EngineKind::Metal && has_perms {
+            return Err(vec!["symmetry on Metal GPU is not supported yet".into()]);
+        }
         let layout = self.tool.flat_layout(LAYOUT_SAMPLE)?;
+        let symmetry = match perms.as_deref() {
+            Some(list) if !list.is_empty() => SymmetryPlan::build(&layout, list)
+                .map_err(|error| vec![error.to_string()])?
+                .map(Arc::new),
+            _ => None,
+        };
         let compiled = self
             .tool
             .compile_flat(&layout)
@@ -87,6 +107,11 @@ impl Checker {
             Some(factory) => factory(compiled.clone()).map_err(|reason| vec![reason])?,
             None => Box::new(Reference::new(compiled.clone())) as Box<dyn Engine>,
         };
+        if has_perms && (engine.owns_visited() || engine.prefers_level()) {
+            return Err(vec![
+                "symmetry on level-batch GPU engines is not supported yet".into(),
+            ]);
+        }
         let slots = layout.slots();
         let report = EngineReport {
             requested: choice.kind,
@@ -95,6 +120,7 @@ impl Checker {
         };
         Ok(FlatPlan {
             layout,
+            symmetry,
             engine,
             row: vec![0; slots],
             row_live: false,

@@ -232,6 +232,84 @@ Inv == x \\in {0, 2}
 """,
         "cfg": "INIT Init\nNEXT Next\nINVARIANT Inv\nCHECK_DEADLOCK FALSE\n",
     },
+    9: {
+        "name": "flat_symmetry_3cycle_kvs",
+        "engine": "flat",
+        "spec": """---- MODULE FlatSpec ----
+EXTENDS TLC
+CONSTANTS Key, Val, TxId, NoVal
+VARIABLES store, tx, snapshotStore, written, missed
+Sym == Permutations(TxId)
+Store == [Key -> Val \\cup {NoVal}]
+Init ==
+    /\\ store = [k \\in Key |-> NoVal]
+    /\\ tx = {}
+    /\\ snapshotStore = [t \\in TxId |-> [k \\in Key |-> NoVal]]
+    /\\ written = [t \\in TxId |-> {}]
+    /\\ missed = [t \\in TxId |-> {}]
+TypeOK ==
+    /\\ store \\in Store
+    /\\ tx \\subseteq TxId
+    /\\ snapshotStore \\in [TxId -> Store]
+    /\\ written \\in [TxId -> SUBSET Key]
+    /\\ missed \\in [TxId -> SUBSET Key]
+OpenTx(t) ==
+    /\\ t \\notin tx
+    /\\ tx' = tx \\cup {t}
+    /\\ snapshotStore' = [snapshotStore EXCEPT ![t] = store]
+    /\\ UNCHANGED <<written, missed, store>>
+Add(t, k, v) ==
+    /\\ t \\in tx
+    /\\ snapshotStore[t][k] = NoVal
+    /\\ snapshotStore' = [snapshotStore EXCEPT ![t][k] = v]
+    /\\ written' = [written EXCEPT ![t] = @ \\cup {k}]
+    /\\ UNCHANGED <<tx, missed, store>>
+CloseTx(t) ==
+    /\\ t \\in tx
+    /\\ missed[t] \\cap written[t] = {}
+    /\\ store' = [k \\in Key |-> IF k \\in written[t] THEN snapshotStore[t][k] ELSE store[k]]
+    /\\ tx' = tx \\ {t}
+    /\\ missed' = [o \\in TxId |-> IF o \\in tx' THEN missed[o] \\cup written[t] ELSE {}]
+    /\\ snapshotStore' = [snapshotStore EXCEPT ![t] = [k \\in Key |-> NoVal]]
+    /\\ written' = [written EXCEPT ![t] = {}]
+Next == \\E t \\in TxId : OpenTx(t) \\/ CloseTx(t) \\/ (\\E k \\in Key, v \\in Val : Add(t, k, v))
+====
+""",
+        "cfg": """CONSTANTS
+    Key = {k1}
+    Val = {v1}
+    TxId = {t1, t2, t3}
+    NoVal = NoVal
+SYMMETRY Sym
+INIT Init
+NEXT Next
+INVARIANT TypeOK
+CHECK_DEADLOCK FALSE
+""",
+    },
+    10: {
+        "name": "flat_symmetry_interval_violation",
+        "engine": "flat",
+        "spec": """---- MODULE FlatSpec ----
+EXTENDS Naturals, TLC
+CONSTANT Nodes
+VARIABLE f
+Sym == Permutations(Nodes)
+TypeOK == f \\in [1..2 -> Nodes]
+Init == f = [i \\in 1..2 |-> CHOOSE n \\in Nodes : TRUE]
+Next == \\E i \\in 1..2, n \\in Nodes : f' = [f EXCEPT ![i] = n]
+Inv == f[1] = f[2]
+====
+""",
+        "cfg": """CONSTANT Nodes = {n1, n2}
+SYMMETRY Sym
+INIT Init
+NEXT Next
+INVARIANT TypeOK
+INVARIANT Inv
+CHECK_DEADLOCK FALSE
+""",
+    },
 }
 
 

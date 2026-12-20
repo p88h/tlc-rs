@@ -1,0 +1,405 @@
+const BUG_FORWARD_FCN_DOMAIN: Bool;
+const BUG_SUBSET_MISSING_CARD: Bool;
+const BUG_SUBSET_BIT_ORDER: Bool;
+const BUG_FIXED_SKIP_DISTINCT_SLICES: Bool;
+const BUG_NON_CLOSED_ACCEPT: Bool;
+const BUG_METAL_ACCEPTS_SYMMETRY: Bool;
+
+fn s3_fwd(p: Int, i: Int) -> Int {
+    if p == 0 {
+        i
+    } else if p == 1 {
+        if i == 0 { 1 } else if i == 1 { 0 } else { 2 }
+    } else if p == 2 {
+        if i == 0 { 0 } else if i == 1 { 2 } else { 1 }
+    } else if p == 3 {
+        if i == 0 { 2 } else if i == 1 { 1 } else { 0 }
+    } else if p == 4 {
+        if i == 0 { 1 } else if i == 1 { 2 } else { 0 }
+    } else {
+        if i == 0 { 2 } else if i == 1 { 0 } else { 1 }
+    }
+}
+
+fn s3_inv(p: Int, i: Int) -> Int {
+    if p == 4 {
+        s3_fwd(5, i)
+    } else if p == 5 {
+        s3_fwd(4, i)
+    } else {
+        s3_fwd(p, i)
+    }
+}
+
+fn fcn_at(f0: Int, f1: Int, f2: Int, idx: Int) -> Int {
+    if idx == 0 { f0 } else if idx == 1 { f1 } else { f2 }
+}
+
+fn apply_fcn_slot(f0: Int, f1: Int, f2: Int, p: Int, dst: Int, use_fwd_bug: Bool) -> Int {
+    let src = if use_fwd_bug { s3_fwd(p, dst) } else { s3_inv(p, dst) };
+    s3_fwd(p, fcn_at(f0, f1, f2, src))
+}
+
+fn fcn_key(f0: Int, f1: Int, f2: Int) -> Int {
+    f0 * 9 + f1 * 3 + f2
+}
+
+fn fcn_key_under(f0: Int, f1: Int, f2: Int, p: Int, use_fwd_bug: Bool) -> Int {
+    let y0 = apply_fcn_slot(f0, f1, f2, p, 0, use_fwd_bug);
+    let y1 = apply_fcn_slot(f0, f1, f2, p, 1, use_fwd_bug);
+    let y2 = apply_fcn_slot(f0, f1, f2, p, 2, use_fwd_bug);
+    fcn_key(y0, y1, y2)
+}
+
+fn min2(a: Int, b: Int) -> Int {
+    if a <= b { a } else { b }
+}
+
+fn canon_fcn(f0: Int, f1: Int, f2: Int, use_fwd_bug: Bool) -> Int {
+    let k0 = fcn_key_under(f0, f1, f2, 0, use_fwd_bug);
+    let k1 = fcn_key_under(f0, f1, f2, 1, use_fwd_bug);
+    let k2 = fcn_key_under(f0, f1, f2, 2, use_fwd_bug);
+    let k3 = fcn_key_under(f0, f1, f2, 3, use_fwd_bug);
+    let k4 = fcn_key_under(f0, f1, f2, 4, use_fwd_bug);
+    let k5 = fcn_key_under(f0, f1, f2, 5, use_fwd_bug);
+    min2(min2(min2(k0, k1), min2(k2, k3)), min2(k4, k5))
+}
+
+fn subset_card(b0: Bool, b1: Bool, b2: Bool) -> Int {
+    (if b0 { 1 } else { 0 }) + (if b1 { 1 } else { 0 }) + (if b2 { 1 } else { 0 })
+}
+
+fn set_elem(b0: Bool, b1: Bool, b2: Bool, pos: Int) -> Int {
+    if pos == 0 {
+        if b0 { 0 } else if b1 { 1 } else if b2 { 2 } else { 3 }
+    } else if pos == 1 {
+        if b0 && b1 { 1 } else if (b0 || b1) && b2 { 2 } else { 3 }
+    } else {
+        if b0 && b1 && b2 { 2 } else { 3 }
+    }
+}
+
+fn tlc_set_cmp(a0: Bool, a1: Bool, a2: Bool, b0: Bool, b1: Bool, b2: Bool) -> Int {
+    let ca = subset_card(a0, a1, a2);
+    let cb = subset_card(b0, b1, b2);
+    if ca < cb {
+        -1
+    } else if ca > cb {
+        1
+    } else {
+        let ae0 = set_elem(a0, a1, a2, 0);
+        let be0 = set_elem(b0, b1, b2, 0);
+        if ae0 < be0 {
+            -1
+        } else if ae0 > be0 {
+            1
+        } else {
+            let ae1 = set_elem(a0, a1, a2, 1);
+            let be1 = set_elem(b0, b1, b2, 1);
+            if ae1 < be1 {
+                -1
+            } else if ae1 > be1 {
+                1
+            } else {
+                let ae2 = set_elem(a0, a1, a2, 2);
+                let be2 = set_elem(b0, b1, b2, 2);
+                if ae2 < be2 { -1 } else if ae2 > be2 { 1 } else { 0 }
+            }
+        }
+    }
+}
+
+fn subset_cmp_impl(
+    a0: Bool, a1: Bool, a2: Bool,
+    b0: Bool, b1: Bool, b2: Bool,
+    use_card: Bool,
+    one_is_less: Bool,
+) -> Int {
+    let ca = subset_card(a0, a1, a2);
+    let cb = subset_card(b0, b1, b2);
+    if use_card && ca < cb {
+        -1
+    } else if use_card && ca > cb {
+        1
+    } else if a0 != b0 {
+        if a0 == one_is_less { -1 } else { 1 }
+    } else if a1 != b1 {
+        if a1 == one_is_less { -1 } else { 1 }
+    } else if a2 != b2 {
+        if a2 == one_is_less { -1 } else { 1 }
+    } else {
+        0
+    }
+}
+
+fn int_cmp(a: Int, b: Int) -> Int {
+    if a < b { -1 } else if a > b { 1 } else { 0 }
+}
+
+struct State {
+    inspected: Bool,
+    orbit_ok: Bool,
+    subset_ok: Bool,
+    fixed_ok: Bool,
+    policy_ok: Bool,
+    metal_ok: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            inspected: false,
+            orbit_ok: true,
+            subset_ok: true,
+            fixed_ok: true,
+            policy_ok: true,
+            metal_ok: true,
+        }
+    }
+
+    action check_fcn_orbit(self, f0: Int, f1: Int, f2: Int, g: Int) -> State {
+        require !self.inspected;
+        let gf0 = apply_fcn_slot(f0, f1, f2, g, 0, false);
+        let gf1 = apply_fcn_slot(f0, f1, f2, g, 1, false);
+        let gf2 = apply_fcn_slot(f0, f1, f2, g, 2, false);
+        let c1 = canon_fcn(f0, f1, f2, BUG_FORWARD_FCN_DOMAIN);
+        let c2 = canon_fcn(gf0, gf1, gf2, BUG_FORWARD_FCN_DOMAIN);
+        State {
+            inspected: true,
+            orbit_ok: c1 == c2,
+            subset_ok: true,
+            fixed_ok: true,
+            policy_ok: true,
+            metal_ok: true,
+        }
+    }
+
+    action check_subset_cmp(
+        self,
+        a0: Bool, a1: Bool, a2: Bool,
+        b0: Bool, b1: Bool, b2: Bool,
+    ) -> State {
+        require !self.inspected;
+        let got = subset_cmp_impl(a0, a1, a2, b0, b1, b2, !BUG_SUBSET_MISSING_CARD, !BUG_SUBSET_BIT_ORDER);
+        let oracle = tlc_set_cmp(a0, a1, a2, b0, b1, b2);
+        State {
+            inspected: true,
+            orbit_ok: true,
+            subset_ok: got == oracle,
+            fixed_ok: true,
+            policy_ok: true,
+            metal_ok: true,
+        }
+    }
+
+    action check_fixed_guard(self, same_ptr: Bool, av: Int, bv: Int) -> State {
+        require !self.inspected && (!same_ptr || av == bv);
+        let got = if BUG_FIXED_SKIP_DISTINCT_SLICES {
+            0
+        } else if same_ptr {
+            0
+        } else {
+            int_cmp(av, bv)
+        };
+        State {
+            inspected: true,
+            orbit_ok: true,
+            subset_ok: true,
+            fixed_ok: got == int_cmp(av, bv),
+            policy_ok: true,
+            metal_ok: true,
+        }
+    }
+
+    action check_policy(self, closed: Bool, bijective: Bool, has_perms: Bool, is_level_gpu: Bool) -> State {
+        require !self.inspected;
+        let invalid_perm = has_perms && (!closed || !bijective);
+        let build_ok = if !invalid_perm { true } else { BUG_NON_CLOSED_ACCEPT };
+        let gpu_block = has_perms && is_level_gpu;
+        let dispatch_gpu = gpu_block && BUG_METAL_ACCEPTS_SYMMETRY;
+        State {
+            inspected: true,
+            orbit_ok: true,
+            subset_ok: true,
+            fixed_ok: true,
+            policy_ok: !invalid_perm || !build_ok,
+            metal_ok: !dispatch_gpu,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any f0 in 0..=2 {
+                any f1 in 0..=2 {
+                    any f2 in 0..=2 {
+                        any g in 0..=5 {
+                            self.check_fcn_orbit(f0, f1, f2, g)
+                        }
+                    }
+                }
+            },
+            any a0: Bool {
+                any a1: Bool {
+                    any a2: Bool {
+                        any b0: Bool {
+                            any b1: Bool {
+                                any b2: Bool {
+                                    self.check_subset_cmp(a0, a1, a2, b0, b1, b2)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            any same_ptr: Bool {
+                any av in 0..=2 {
+                    any bv in 0..=2 {
+                        self.check_fixed_guard(same_ptr, av, bv)
+                    }
+                }
+            },
+            any closed: Bool {
+                any bijective: Bool {
+                    any has_perms: Bool {
+                        any is_level_gpu: Bool {
+                            self.check_policy(closed, bijective, has_perms, is_level_gpu)
+                        }
+                    }
+                }
+            },
+        }
+    }
+
+    fn all_inductive(self) -> Bool {
+        self.orbit_ok
+            && self.subset_ok
+            && self.fixed_ok
+            && self.policy_ok
+            && self.metal_ok
+    }
+
+    fn orbit_invariant(self) -> Bool {
+        self.orbit_ok
+    }
+
+    fn subset_order_matches_tlc(self) -> Bool {
+        self.subset_ok
+    }
+
+    fn fixed_guard_sound(self) -> Bool {
+        self.fixed_ok
+    }
+
+    fn fail_closed_on_invalid_perm(self) -> Bool {
+        self.policy_ok
+    }
+
+    fn metal_refuses_symmetry(self) -> Bool {
+        self.metal_ok
+    }
+}
+
+model bug_forward_fcn_domain {
+    const BUG_FORWARD_FCN_DOMAIN = true;
+    const BUG_SUBSET_MISSING_CARD = false;
+    const BUG_SUBSET_BIT_ORDER = false;
+    const BUG_FIXED_SKIP_DISTINCT_SLICES = false;
+    const BUG_NON_CLOSED_ACCEPT = false;
+    const BUG_METAL_ACCEPTS_SYMMETRY = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::orbit_invariant];
+    deadlock = false;
+    expect = invariant(State::orbit_invariant);
+}
+
+model bug_subset_missing_card {
+    const BUG_FORWARD_FCN_DOMAIN = false;
+    const BUG_SUBSET_MISSING_CARD = true;
+    const BUG_SUBSET_BIT_ORDER = false;
+    const BUG_FIXED_SKIP_DISTINCT_SLICES = false;
+    const BUG_NON_CLOSED_ACCEPT = false;
+    const BUG_METAL_ACCEPTS_SYMMETRY = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::subset_order_matches_tlc];
+    deadlock = false;
+    expect = invariant(State::subset_order_matches_tlc);
+}
+
+model bug_subset_bit_order {
+    const BUG_FORWARD_FCN_DOMAIN = false;
+    const BUG_SUBSET_MISSING_CARD = false;
+    const BUG_SUBSET_BIT_ORDER = true;
+    const BUG_FIXED_SKIP_DISTINCT_SLICES = false;
+    const BUG_NON_CLOSED_ACCEPT = false;
+    const BUG_METAL_ACCEPTS_SYMMETRY = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::subset_order_matches_tlc];
+    deadlock = false;
+    expect = invariant(State::subset_order_matches_tlc);
+}
+
+model bug_fixed_skip_distinct_slices {
+    const BUG_FORWARD_FCN_DOMAIN = false;
+    const BUG_SUBSET_MISSING_CARD = false;
+    const BUG_SUBSET_BIT_ORDER = false;
+    const BUG_FIXED_SKIP_DISTINCT_SLICES = true;
+    const BUG_NON_CLOSED_ACCEPT = false;
+    const BUG_METAL_ACCEPTS_SYMMETRY = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::fixed_guard_sound];
+    deadlock = false;
+    expect = invariant(State::fixed_guard_sound);
+}
+
+model bug_non_closed_accept {
+    const BUG_FORWARD_FCN_DOMAIN = false;
+    const BUG_SUBSET_MISSING_CARD = false;
+    const BUG_SUBSET_BIT_ORDER = false;
+    const BUG_FIXED_SKIP_DISTINCT_SLICES = false;
+    const BUG_NON_CLOSED_ACCEPT = true;
+    const BUG_METAL_ACCEPTS_SYMMETRY = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::fail_closed_on_invalid_perm];
+    deadlock = false;
+    expect = invariant(State::fail_closed_on_invalid_perm);
+}
+
+model bug_metal_accepts_symmetry {
+    const BUG_FORWARD_FCN_DOMAIN = false;
+    const BUG_SUBSET_MISSING_CARD = false;
+    const BUG_SUBSET_BIT_ORDER = false;
+    const BUG_FIXED_SKIP_DISTINCT_SLICES = false;
+    const BUG_NON_CLOSED_ACCEPT = false;
+    const BUG_METAL_ACCEPTS_SYMMETRY = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::metal_refuses_symmetry];
+    deadlock = false;
+    expect = invariant(State::metal_refuses_symmetry);
+}
+
+model fixed_flat_symmetry_fp {
+    const BUG_FORWARD_FCN_DOMAIN = false;
+    const BUG_SUBSET_MISSING_CARD = false;
+    const BUG_SUBSET_BIT_ORDER = false;
+    const BUG_FIXED_SKIP_DISTINCT_SLICES = false;
+    const BUG_NON_CLOSED_ACCEPT = false;
+    const BUG_METAL_ACCEPTS_SYMMETRY = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::all_inductive,
+        State::orbit_invariant,
+        State::subset_order_matches_tlc,
+        State::fixed_guard_sound,
+        State::fail_closed_on_invalid_perm,
+        State::metal_refuses_symmetry,
+    ];
+    deadlock = false;
+    expect = ok;
+}

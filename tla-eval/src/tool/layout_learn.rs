@@ -78,12 +78,12 @@ impl ToolInner {
         };
         note(!spec.implied_actions.is_empty(), "action properties");
         note(!spec.action_constraints.is_empty(), "action constraints");
-        note(
-            spec.perms.as_ref().is_some_and(|p| !p.is_empty()),
-            "symmetry",
-        );
         note(spec.view.is_some(), "VIEW");
         found
+    }
+
+    pub fn flat_symmetry_perms(&self) -> Option<Vec<tla_value::MVPerm>> {
+        crate::lock::lock(&self.spec).perms.clone()
     }
 
     pub fn flat_constraint_count(&self) -> usize {

@@ -27,7 +27,7 @@ impl State {
     }
 
     action next(self) -> State {
-        any cid in 0..=9 {
+        any cid in 0..=10 {
             self.check_case(cid)
         }
     }
@@ -79,7 +79,7 @@ test adversarial_flat_compiled_parity {
     ..adversarial_core_parity;
     args = ["--compiled-flat"];
     seeds = 12;
-    steps = 9;
+    steps = 11;
     shrink = true;
     expect = ok;
 }

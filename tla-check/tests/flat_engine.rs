@@ -150,7 +150,7 @@ fn learning_the_layout_does_not_repeat_the_output_of_the_specification() {
 
 #[test]
 fn the_flat_request_refuses_a_model_the_engine_cannot_check() {
-    for name in ["Symmetry", "ActionConstraint", "View", "TlcGetCounts"] {
+    for name in ["ActionConstraint", "View", "TlcGetCounts"] {
         let flat = run(name, EngineKind::Flat);
         assert!(
             matches!(flat.outcome, Outcome::Refused(ref message) if message.contains("flat engine")),
@@ -162,7 +162,7 @@ fn the_flat_request_refuses_a_model_the_engine_cannot_check() {
 
 #[test]
 fn the_auto_request_falls_back_and_names_the_reason() {
-    for name in ["Symmetry", "ActionConstraint", "View", "TlcGetCounts"] {
+    for name in ["ActionConstraint", "View", "TlcGetCounts"] {
         let reference = run(name, EngineKind::Interp);
         let auto = run(name, EngineKind::Auto);
         assert_eq!(reference.outcome, auto.outcome, "{name}");

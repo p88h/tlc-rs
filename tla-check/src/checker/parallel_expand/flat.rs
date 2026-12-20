@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use tla_eval::state::{State, StateMut};
 use tla_flat::{Compiled, Engine, Reference};
-use tla_layout::StateLayout;
+use tla_layout::{LayoutError, StateLayout, SymmetryPlan};
 use tla_value::error::VResult;
-use tla_value::ValueError;
+use tla_value::{Fp64, ValueError};
 
 use super::{Adapter, EvalStage};
 use crate::checker::flat_plan::FlatPlan;
@@ -22,6 +22,7 @@ pub(in crate::checker) struct FlatCounters {
 
 pub(in crate::checker) struct FlatShared {
     layout: StateLayout,
+    symmetry: Option<Arc<SymmetryPlan>>,
     compiled: Compiled,
     factory: Option<EngineFactory>,
     constraints: usize,
@@ -32,6 +33,7 @@ impl FlatShared {
     pub(in crate::checker) fn new(plan: &FlatPlan, counters: Arc<FlatCounters>) -> FlatShared {
         FlatShared {
             layout: plan.layout.clone(),
+            symmetry: plan.symmetry.clone(),
             compiled: plan.compiled.clone(),
             factory: plan.factory,
             constraints: plan.constraints,
@@ -42,6 +44,7 @@ impl FlatShared {
 
 pub(in crate::checker) struct FlatWorker {
     layout: StateLayout,
+    symmetry: Option<Arc<SymmetryPlan>>,
     engine: Box<dyn Engine>,
     counters: Arc<FlatCounters>,
     constraints: usize,
@@ -66,6 +69,7 @@ impl FlatWorker {
         let slots = shared.layout.slots();
         FlatWorker {
             layout: shared.layout.clone(),
+            symmetry: shared.symmetry.clone(),
             engine,
             counters: Arc::clone(&shared.counters),
             constraints: shared.constraints,
@@ -155,6 +159,13 @@ impl FlatWorker {
         Arc::new(StateMut::from_values(values))
     }
 
+    fn fingerprint(&self, fp64: &Fp64, row: &[u64]) -> Result<u64, LayoutError> {
+        match &self.symmetry {
+            Some(symmetry) => symmetry.fingerprint(&self.layout, fp64, row),
+            None => self.layout.fingerprint(fp64, row),
+        }
+    }
+
     fn invariants_fail(&mut self) -> (bool, bool) {
         for index in 0..self.invariants {
             match self.engine.holds(index, &self.scratch) {
@@ -197,10 +208,11 @@ fn successor(worker: &mut FlatWorker, adapter: &mut Adapter<'_>, inside: bool) -
     let mut unseen = true;
     let mut decoded: Option<Arc<StateMut>> = None;
     if inside {
-        let fingerprint = worker
-            .layout
-            .fingerprint(&adapter.tool.fp64, &worker.scratch)
-            .unwrap_or_else(|error| panic!("the flat engine produced a bad state: {error}"));
+        let fingerprint = match worker.fingerprint(&adapter.tool.fp64, &worker.scratch) {
+            Ok(fp) => fp,
+            Err(LayoutError::Value(msg)) => return Err(ValueError::fail(msg)),
+            Err(error) => panic!("the flat engine produced a bad state: {error}"),
+        };
         let seen = adapter.shared.put(fingerprint);
         if !seen {
             let next_level = adapter.current.level.saturating_add(1);

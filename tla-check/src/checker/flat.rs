@@ -128,9 +128,11 @@ impl NextAdapter<'_> {
         let fingerprint = if index < plan.successor_fp.len() {
             plan.successor_fp[index]
         } else {
-            plan.layout
-                .fingerprint(&self.checker.tool.fp64, &plan.scratch)
-                .unwrap_or_else(|error| panic!("the flat engine produced a bad state: {error}"))
+            match plan.fingerprint(&self.checker.tool.fp64, &plan.scratch) {
+                Ok(fp) => fp,
+                Err(tla_layout::LayoutError::Value(msg)) => return Err(ValueError::fail(msg)),
+                Err(error) => panic!("the flat engine produced a bad state: {error}"),
+            }
         };
         if plan.engine.owns_visited()
             && index < plan.successor_new.len()

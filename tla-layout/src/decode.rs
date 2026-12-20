@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+use tla_value::fcn_rcd::FcnRcd;
 use tla_value::Value;
 
 use crate::error::LayoutError;
@@ -20,7 +23,13 @@ impl FiniteType {
                     values.push(range.decode(&slots[position * width..(position + 1) * width])?);
                 }
                 match domain {
-                    Domain::Interval { low, high } => Ok(Value::fcn_interval(*low, *high, values)),
+                    Domain::Interval { low, high } => {
+                        Ok(Value::Fcn(Arc::new(FcnRcd::with_shared_domain(
+                            FcnRcd::interval_domain_list(*low, *high),
+                            values,
+                            true,
+                        ))))
+                    }
                     Domain::Keys(universe) => {
                         Ok(Value::fcn(universe.elems().to_vec(), values, true))
                     }
