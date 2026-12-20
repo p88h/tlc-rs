@@ -14,6 +14,7 @@ struct Slot {
     state: Arc<StateMut>,
     fp: u64,
     holders: u32,
+    owners: u32,
     expansion: Option<Expansion>,
 }
 
@@ -33,6 +34,7 @@ impl LateSlots {
                 state,
                 fp,
                 holders,
+                owners: 0,
                 expansion: None,
             },
         );
@@ -54,6 +56,14 @@ impl LateSlots {
     }
 
     pub(super) fn set_expansion(&mut self, handle: u64, expansion: Expansion) {
+        if !self.slots.contains_key(&handle) {
+            return;
+        }
+        for successor in &expansion.successors {
+            if let Some(slot) = self.slots.get_mut(successor) {
+                slot.owners += 1;
+            }
+        }
         if let Some(slot) = self.slots.get_mut(&handle) {
             slot.expansion = Some(expansion);
         }
@@ -70,15 +80,27 @@ impl LateSlots {
             return;
         };
         slot.holders = slot.holders.saturating_sub(1);
-        if slot.holders > 0 {
-            return;
-        }
-        let Some(slot) = self.slots.remove(&handle) else {
-            return;
-        };
-        for successor in slot.expansion.map(|e| e.successors).unwrap_or_default() {
-            if self.slots.get(&successor).is_some_and(|s| s.holders == 0) {
-                self.slots.remove(&successor);
+        self.collect(handle);
+    }
+
+    fn collect(&mut self, handle: u64) {
+        let mut unused = vec![handle];
+        while let Some(handle) = unused.pop() {
+            let free = self
+                .slots
+                .get(&handle)
+                .is_some_and(|slot| slot.holders == 0 && slot.owners == 0);
+            if !free {
+                continue;
+            }
+            let Some(slot) = self.slots.remove(&handle) else {
+                continue;
+            };
+            for successor in slot.expansion.map(|e| e.successors).unwrap_or_default() {
+                if let Some(child) = self.slots.get_mut(&successor) {
+                    child.owners = child.owners.saturating_sub(1);
+                    unused.push(successor);
+                }
             }
         }
     }
@@ -133,6 +155,28 @@ mod tests {
         assert_eq!(slots.fp(kept), Some(2));
         assert_eq!(slots.fp(dropped), None);
         slots.release(kept);
+        assert_eq!(slots.live(), 0);
+    }
+
+    #[test]
+    fn a_successor_stays_while_the_expansion_that_lists_it_is_alive() {
+        let mut slots = LateSlots::default();
+        let parent = slots.insert(state(), 1, 1);
+        let child = slots.insert(state(), 2, 0);
+        slots.set_expansion(
+            parent,
+            Expansion {
+                step: step(),
+                successors: vec![child],
+            },
+        );
+        slots.hold(child);
+        slots.hold(parent);
+        slots.release(child);
+        assert_eq!(slots.fp(child), Some(2));
+        slots.release(parent);
+        assert_eq!(slots.fp(child), Some(2));
+        slots.release(parent);
         assert_eq!(slots.live(), 0);
     }
 
