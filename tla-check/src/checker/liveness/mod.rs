@@ -3,6 +3,7 @@ mod late;
 mod late_slots;
 mod order;
 mod plan;
+mod representatives;
 mod scratch;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,7 +18,6 @@ use tla_value::error::VResult;
 
 use crate::liveness::ast_to_live;
 use crate::liveness::compact_graph::{CompactBehaviorGraph, CompactStep};
-use crate::liveness::late_states::LateStates;
 use crate::liveness::solution::process_liveness;
 use crate::liveness::{Counterexample, LiveExpr, LiveWorker};
 use crate::report;
@@ -144,11 +144,11 @@ impl Liveness {
         &self,
         tool: Option<&ToolInner>,
         threads: usize,
-    ) -> Option<Counterexample> {
+    ) -> VResult<Option<Counterexample>> {
         if std::env::var_os("TLARS_LOCK_STATS").is_some() {
             eprintln!("tlc-rs lock stats: liveness_threads={threads}");
         }
-        self.check_all_solutions(tool, threads, true)
+        self.check_all_solutions(tool, threads, true, true)
     }
 
     pub(crate) fn check_trace(
@@ -194,25 +194,44 @@ impl Liveness {
             &mut self.scratch,
         )?;
         self.record_prepared_step(step);
-        Ok(self.verdict(None, 1))
-    }
-
-    fn check_solution(
-        &self,
-        tool: Option<&ToolInner>,
-        index: usize,
-        final_check: bool,
-    ) -> Option<Counterexample> {
-        let mut late = tool
-            .filter(|_| self.needs_concrete_states())
-            .map(|tool| ConcreteLateStates::new(tool, self.plan.unshared_copy()));
-        let late = late.as_mut().map(|late| late as &mut dyn LateStates);
-        self.worker
-            .check_compact_solution_with(index, &self.graph, final_check, late)
+        self.check_all_solutions(None, 1, true, false)
     }
 
     fn needs_concrete_states(&self) -> bool {
         self.graph.per_edge_tableau() && self.graph.any_tableau()
+    }
+
+    fn check_concrete(
+        &self,
+        tool: &ToolInner,
+        final_check: bool,
+        announce: bool,
+    ) -> VResult<Option<Counterexample>> {
+        let mut found = None;
+        let mut unknown = 0;
+        let mut late = ConcreteLateStates::new(tool, self.plan.unshared_copy());
+        for index in 0..self.worker.solutions().len() {
+            let graph = &self.graph;
+            if found.is_none() {
+                found = self.worker.check_compact_solution_with(
+                    index,
+                    graph,
+                    final_check,
+                    Some(&mut late),
+                );
+            } else {
+                self.worker.walk_compact_product(index, graph, &mut late);
+            }
+            if let Some(error) = late.take_failure() {
+                return Err(error);
+            }
+            unknown += late.take_unknown_successors();
+        }
+        if announce {
+            let nodes = self.node_count() + unknown;
+            report::checking_temporal_props(final_check, nodes, self.solutions_len());
+        }
+        Ok(found)
     }
 
     fn check_all_solutions(
@@ -220,11 +239,21 @@ impl Liveness {
         tool: Option<&ToolInner>,
         threads: usize,
         final_check: bool,
-    ) -> Option<Counterexample> {
+        announce: bool,
+    ) -> VResult<Option<Counterexample>> {
+        if let Some(tool) = tool.filter(|_| self.needs_concrete_states()) {
+            return self.check_concrete(tool, final_check, announce);
+        }
+        if announce {
+            report::checking_temporal_props(final_check, self.node_count(), self.solutions_len());
+        }
         let count = self.worker.solutions().len();
         let par = threads.min(count);
-        if par <= 1 || (tool.is_some() && self.needs_concrete_states()) {
-            return (0..count).find_map(|index| self.check_solution(tool, index, final_check));
+        if par <= 1 {
+            return Ok((0..count).find_map(|index| {
+                self.worker
+                    .check_compact_solution_with(index, &self.graph, final_check, None)
+            }));
         }
         let next_idx = AtomicUsize::new(0);
         let best_found = AtomicUsize::new(count);
@@ -238,7 +267,12 @@ impl Liveness {
                     if index >= count || index >= best_found.load(Ordering::Relaxed) {
                         break;
                     }
-                    let res = self.check_solution(None, index, final_check);
+                    let res = self.worker.check_compact_solution_with(
+                        index,
+                        &self.graph,
+                        final_check,
+                        None,
+                    );
                     if res.is_some() {
                         best_found.fetch_min(index, Ordering::Relaxed);
                         *slots[index].lock().unwrap_or_else(|e| e.into_inner()) = res;
@@ -249,7 +283,7 @@ impl Liveness {
         for (idx, slot) in slots.into_iter().enumerate() {
             results[idx] = slot.into_inner().unwrap_or_else(|e| e.into_inner());
         }
-        results.into_iter().flatten().next()
+        Ok(results.into_iter().flatten().next())
     }
 
     pub(crate) fn is_periodic_due(&self, periodic_started: Instant) -> bool {
@@ -265,35 +299,34 @@ impl Liveness {
         started: Instant,
         periodic_started: Instant,
         threads: usize,
-    ) -> Option<(Counterexample, u64)> {
+    ) -> VResult<Option<(Counterexample, u64)>> {
         let now = Instant::now();
         let due = *self
             .next_periodic
             .get_or_insert(periodic_started + PERIODIC_FIRST);
         if now < due {
-            return None;
+            return Ok(None);
         }
         self.next_periodic = Some(now + PERIODIC_PERIOD);
         let total = now.duration_since(started);
         let current_nodes = self.graph.node_count();
         let grew = graph_grew(current_nodes, self.nodes_at_last_check, self.spent, total);
         if !grew {
-            return None;
+            return Ok(None);
         }
         if !total.is_zero() && self.spent.as_secs_f64() / total.as_secs_f64() > PERIODIC_RATIO {
-            return None;
+            return Ok(None);
         }
         self.nodes_at_last_check = current_nodes;
-        report::checking_temporal_props(false, self.node_count(), self.solutions_len());
         let check_started = Instant::now();
-        let found = self.check_all_solutions(Some(tool), threads, false);
+        let found = self.check_all_solutions(Some(tool), threads, false, true)?;
         let elapsed = check_started.elapsed();
         self.spent += elapsed;
         match found {
-            Some(found) => Some((found, elapsed.as_millis() as u64)),
+            Some(found) => Ok(Some((found, elapsed.as_millis() as u64))),
             None => {
                 report::checking_temporal_props_end(elapsed.as_millis() as u64);
-                None
+                Ok(None)
             }
         }
     }

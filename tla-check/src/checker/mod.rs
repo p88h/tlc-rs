@@ -65,6 +65,7 @@ pub struct CheckOutcome {
     /// O contraexemplo de liveness que a busca achou, se achou (a saída e o traço vêm do L3.5).
     pub liveness: Option<Counterexample>,
     pub refused: Option<String>,
+    pub exited: Option<i32>,
 }
 
 pub struct Checker {
@@ -157,6 +158,7 @@ pub struct Checker {
     pub(crate) flat_request: crate::engine::EngineKind,
     pub(crate) flat_refusals: Vec<String>,
     pub(crate) flat_refused: Option<String>,
+    pub(crate) exit_now: Option<i32>,
     pub(crate) metal_trace_path: Option<std::path::PathBuf>,
 }
 
@@ -229,6 +231,7 @@ impl Checker {
             flat_request: options.engine.kind,
             flat_refusals: Vec::new(),
             flat_refused: None,
+            exit_now: None,
             metal_trace_path: options.metal_trace,
         };
         checker.publish();
@@ -293,6 +296,7 @@ impl Checker {
             queue: self.reporting_queue(),
             liveness: self.live_counterexample.take(),
             refused: self.flat_refused.take(),
+            exited: self.exit_now,
         }
     }
 
@@ -406,6 +410,9 @@ impl Checker {
         if self.stopped_by_limit {
             return self.stopped_by_limit_now();
         }
+        if self.exit_now.is_some() {
+            return ec::GENERAL;
+        }
         let result = match &self.error {
             None => {
                 // O liveness do jar roda ao fim da busca: um componente que quebra a propriedade
@@ -419,25 +426,30 @@ impl Checker {
                     }
                     let started = std::time::Instant::now();
                     let live_threads = self.live_threads();
-                    let found = self.liveness.as_ref().and_then(|liveness| {
-                        report::checking_temporal_props(
-                            true,
-                            liveness.node_count(),
-                            liveness.solutions_len(),
-                        );
-                        liveness.verdict(Some(&self.tool), live_threads)
-                    });
-                    if let Some(found) = found {
-                        if let Err(error) =
-                            self.emit_liveness(found, started.elapsed().as_millis() as u64)
-                        {
-                            self.error_code = report::escaped(&error);
-                            sink::debug_line("exiting error status on liveness check");
+                    let found = match self.liveness.as_ref() {
+                        Some(liveness) => liveness.verdict(Some(&self.tool), live_threads),
+                        None => Ok(None),
+                    };
+                    match found {
+                        Ok(Some(found)) => {
+                            let elapsed = started.elapsed().as_millis() as u64;
+                            if let Err(error) = self.emit_liveness(found, elapsed) {
+                                self.liveness_failed(&error);
+                                sink::debug_line("exiting error status on liveness check");
+                                return self.error_code;
+                            }
+                        }
+                        Ok(None) if self.liveness.is_some() => {
+                            report::checking_temporal_props_end(
+                                started.elapsed().as_millis() as u64
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            self.error_code = report::general_failure(&error);
+                            self.print_summary(true);
                             return self.error_code;
                         }
-                    } else if self.liveness.is_some() {
-                        // Sem violacao o jar tambem fecha a checagem.
-                        report::checking_temporal_props_end(started.elapsed().as_millis() as u64);
                     }
                     if self.liveness.is_some() {
                         sink::debug_line("liveness check complete");

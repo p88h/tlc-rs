@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use tla_eval::action::Action;
+use tla_eval::modules::{RandomContext, StateId};
 use tla_eval::state::{State, StateMut};
 use tla_eval::tool::{NextStateFunctor, StateFunctor, ToolInner};
-use tla_value::error::VResult;
+use tla_value::error::{VResult, ValueError};
 
 use crate::liveness::bt_graph::CheckBits;
 use crate::liveness::compact_graph::CompactBehaviorGraph;
@@ -12,7 +13,9 @@ use crate::liveness::late_states::{LateProfile, LateStates, LateSuccessor};
 
 use super::late_slots::{Expansion, LateSlots};
 use super::plan::EvalPlan;
+use super::representatives::Representatives;
 use super::scratch::EvalScratch;
+use super::scratch::PreparedLiveStep;
 
 const UNSEEN: u32 = u32::MAX;
 const INITIAL: u32 = u32::MAX - 1;
@@ -25,8 +28,12 @@ pub(crate) struct ConcreteLateStates<'t> {
     scratch: EvalScratch,
     slots: LateSlots,
     parents: Vec<u32>,
-    representatives: HashMap<usize, (Arc<StateMut>, u32)>,
+    representatives: Representatives,
     generated: HashMap<usize, Successors>,
+    expanding: Option<usize>,
+    random: Option<(RandomContext, bool)>,
+    unknown: HashSet<u64>,
+    failure: Option<ValueError>,
 }
 
 impl<'t> ConcreteLateStates<'t> {
@@ -37,9 +44,21 @@ impl<'t> ConcreteLateStates<'t> {
             scratch: EvalScratch::default(),
             slots: LateSlots::default(),
             parents: Vec::new(),
-            representatives: HashMap::new(),
+            representatives: Representatives::default(),
             generated: HashMap::new(),
+            expanding: None,
+            random: None,
+            unknown: HashSet::new(),
+            failure: None,
         }
+    }
+
+    pub(crate) fn take_failure(&mut self) -> Option<ValueError> {
+        self.failure.take()
+    }
+
+    pub(crate) fn take_unknown_successors(&mut self) -> usize {
+        std::mem::take(&mut self.unknown).len()
     }
 
     fn discovery_parents(&mut self, behavior: &CompactBehaviorGraph) {
@@ -65,8 +84,8 @@ impl<'t> ConcreteLateStates<'t> {
         behavior: &CompactBehaviorGraph,
         node: usize,
     ) -> Option<(Arc<StateMut>, u32)> {
-        if let Some(found) = self.representatives.get(&node) {
-            return Some(found.clone());
+        if let Some(found) = self.representatives.get(node) {
+            return Some(found);
         }
         self.discovery_parents(behavior);
         let mut chain = vec![node];
@@ -77,7 +96,7 @@ impl<'t> ConcreteLateStates<'t> {
                 UNSEEN => return None,
                 parent => {
                     current = parent as usize;
-                    if self.representatives.contains_key(&current) {
+                    if self.representatives.contains(current) {
                         break;
                     }
                     chain.push(current);
@@ -86,10 +105,10 @@ impl<'t> ConcreteLateStates<'t> {
         }
         for &link in chain.iter().rev() {
             let fp = behavior.node_fp(link);
-            let found = match self.parents[link] {
+            let (state, level) = match self.parents[link] {
                 INITIAL => (quietly(|| first_initial(self.tool, fp)).ok()??, 1),
                 parent => {
-                    let level = self.representatives.get(&(parent as usize))?.1;
+                    let level = self.representatives.get(parent as usize)?.1;
                     let state = self
                         .generated(behavior, parent as usize)?
                         .iter()
@@ -99,41 +118,94 @@ impl<'t> ConcreteLateStates<'t> {
                     (state, level + 1)
                 }
             };
-            self.representatives.insert(link, found);
+            self.representatives.insert(link, state, level);
         }
-        self.representatives.get(&node).cloned()
+        let found = self.representatives.get(node);
+        self.representatives.trim();
+        found
     }
 
     fn generated(&mut self, behavior: &CompactBehaviorGraph, node: usize) -> Option<&Successors> {
         if !self.generated.contains_key(&node) {
             let (state, level) = self.representative(behavior, node)?;
             let fp = behavior.node_fp(node);
-            tla_eval::modules::set_current_state(Some((Arc::as_ptr(&state) as usize, fp, level)));
-            let successors = quietly(|| in_model_successors(self.tool, &state)).ok()?;
+            let current = Some((StateId::from_state(&state), fp, level));
+            let mut random = RandomContext::worker_for(current);
+            let successors =
+                quietly(|| random.run(|| in_model_successors(self.tool, &state))).ok()?;
             self.generated.insert(node, successors);
         }
         self.generated.get(&node)
     }
 
-    fn expansion(&mut self, handle: u64) -> Option<&Expansion> {
-        if self.slots.expansion(handle).is_none() {
-            let (state, fp) = self.slots.state(handle)?;
-            let successors = quietly(|| in_model_successors(self.tool, &state)).ok()?;
-            let mut with_stutter = successors.clone();
-            with_stutter.push((Arc::clone(&state), fp));
-            let mut multiplier = 1;
-            let step = quietly(|| {
-                self.plan.prepare_step(
+    fn expanding_state(
+        &mut self,
+        behavior: &CompactBehaviorGraph,
+    ) -> Option<(Arc<StateMut>, u64, u32)> {
+        let node = self.expanding?;
+        let (state, level) = self.representative(behavior, node)?;
+        Some((state, behavior.node_fp(node), level))
+    }
+
+    fn concrete_step(
+        &mut self,
+        state: &Arc<StateMut>,
+        fp: u64,
+        random: &mut RandomContext,
+    ) -> VResult<(Successors, PreparedLiveStep, usize)> {
+        quietly(|| {
+            random.run(|| {
+                let successors = in_model_successors(self.tool, state)?;
+                let mut with_stutter = successors.clone();
+                with_stutter.push((Arc::clone(state), fp));
+                let mut multiplier = 1;
+                let step = self.plan.prepare_step(
                     self.tool,
-                    &State::Mut(Arc::clone(&state)),
+                    &State::Mut(Arc::clone(state)),
                     fp,
                     &with_stutter,
                     &mut multiplier,
                     &mut self.scratch,
-                )
+                )?;
+                Ok((successors, step, with_stutter.len()))
             })
-            .ok()?;
-            if step.generation.len() != with_stutter.len() {
+        })
+    }
+
+    fn expansion(&mut self, behavior: &CompactBehaviorGraph, handle: u64) -> Option<&Expansion> {
+        if self.slots.expansion(handle).is_none() {
+            if self.failure.is_some() {
+                return None;
+            }
+            let (state, fp) = self.slots.state(handle)?;
+            let expanding = self.expanding_state(behavior);
+            let current = expanding
+                .as_ref()
+                .map(|(state, fp, level)| (StateId::from_state(state), *fp, *level));
+            let (mut random, primed) = self
+                .random
+                .take()
+                .unwrap_or_else(|| (RandomContext::worker_for(current), false));
+            let start = random.clone();
+            let mut outcome = self.concrete_step(&state, fp, &mut random);
+            if !primed && random.drew() {
+                random = start;
+                if let Some((expanding, _, _)) = expanding.as_ref() {
+                    let _ = quietly(|| random.run(|| in_model_successors(self.tool, expanding)));
+                }
+                outcome = self.concrete_step(&state, fp, &mut random);
+            }
+            let primed = primed || random.drew();
+            self.random = Some((random, primed));
+            drop(expanding);
+            let (successors, step, generated) = match outcome {
+                Ok(found) => found,
+                Err(error) => {
+                    self.failure = Some(error);
+                    return None;
+                }
+            };
+            if step.generation.len() != generated {
                 return None;
             }
             let successors = successors
@@ -162,9 +234,22 @@ impl LateStates for ConcreteLateStates<'_> {
 
     fn release(&mut self) {
         self.slots = LateSlots::default();
-        self.parents = Vec::new();
-        self.representatives = HashMap::new();
         self.generated = HashMap::new();
+        self.expanding = None;
+        self.random = None;
+    }
+
+    fn state_expanding(&mut self, state: usize) {
+        self.expanding = Some(state);
+        self.random = None;
+    }
+
+    fn unknown_successor(&mut self, fp: u64) {
+        self.unknown.insert(fp);
+    }
+
+    fn failed(&self) -> bool {
+        self.failure.is_some()
     }
 
     fn edge_successor(
@@ -197,11 +282,11 @@ impl LateStates for ConcreteLateStates<'_> {
 
     fn profile(
         &mut self,
-        _behavior: &CompactBehaviorGraph,
+        behavior: &CompactBehaviorGraph,
         branch: usize,
         handle: u64,
     ) -> Option<LateProfile> {
-        self.expansion(handle)?;
+        self.expansion(behavior, handle)?;
         let expansion = self.slots.expansion(handle)?;
         let step = &expansion.step;
         let actions = step.per_solution_actions.get(branch)?;
@@ -231,7 +316,9 @@ fn bits_at(bits: &[CheckBits], slot: usize) -> CheckBits {
 }
 
 fn quietly<R>(run: impl FnOnce() -> R) -> R {
-    tla_msg::sink::silenced(|| tla_eval::coverage::paused(run))
+    tla_msg::sink::silenced(|| {
+        tla_eval::coverage::paused(|| tla_eval::modules::with_saved_random(run))
+    })
 }
 
 struct FirstInitial<'a> {

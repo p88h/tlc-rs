@@ -168,14 +168,18 @@ impl<'a, 'l> CompactProductBuilder<'a, 'l> {
             }
         }
         for (pos, successor) in profile.successors.iter().enumerate() {
-            let Some(next_state) = self.behavior.node_of_fp(successor.fp) else {
-                continue;
-            };
+            let next_state = self.behavior.node_of_fp(successor.fp);
             for next_pos in 0..next_count {
                 let next = tableau_node.next_at(next_pos);
                 if !successor.consistent.at(next) {
                     continue;
                 }
+                let Some(next_state) = next_state else {
+                    if let Some(late) = self.late.as_deref_mut() {
+                        late.unknown_successor(successor.fp);
+                    }
+                    break;
+                };
                 let origin = LateOrigin::Concrete(successor.handle);
                 let target = self.record(next_state, next, epoch, false, origin);
                 if !links.iter().any(|&(t, _)| t == target) {
@@ -258,6 +262,9 @@ impl<'a, 'l> CompactProductBuilder<'a, 'l> {
     }
 
     fn expand(&mut self, state: usize, epoch: u32) {
+        if let Some(late) = self.late.as_deref_mut() {
+            late.state_expanding(state);
+        }
         let mut cursor = self.state_head[state];
         let stop_after = self.state_tail[state];
         if cursor == EMPTY_SLOT {
@@ -406,6 +413,26 @@ pub(crate) fn build_compact_product_with(
     state_bin: &[LiveExpr],
     late: Option<&mut dyn LateStates>,
 ) -> CompactBTGraph {
+    explore(behavior, branch, tableau, state_bin, late).finish()
+}
+
+pub(crate) fn walk_compact_product(
+    behavior: &CompactBehaviorGraph,
+    branch: usize,
+    tableau: &TBGraph,
+    state_bin: &[LiveExpr],
+    late: &mut dyn LateStates,
+) {
+    explore(behavior, branch, tableau, state_bin, Some(late));
+}
+
+fn explore<'a, 'l>(
+    behavior: &'a CompactBehaviorGraph,
+    branch: usize,
+    tableau: &'a TBGraph,
+    state_bin: &[LiveExpr],
+    late: Option<&'l mut dyn LateStates>,
+) -> CompactProductBuilder<'a, 'l> {
     let mut builder = CompactProductBuilder::new(behavior, branch, tableau, state_bin, late);
     for &initial in behavior.init_nodes() {
         let state = initial as usize;
@@ -416,13 +443,16 @@ pub(crate) fn build_compact_product_with(
         }
     }
     for state in behavior.expansion_order() {
+        if builder.late.as_deref().is_some_and(|late| late.failed()) {
+            break;
+        }
         let epoch = u32::try_from(behavior.expand_rank(state as usize)).unwrap_or(u32::MAX);
         builder.expand(state as usize, epoch);
     }
     if let Some(late) = builder.late.as_deref_mut() {
         late.release();
     }
-    builder.finish()
+    builder
 }
 
 pub(crate) fn build_compact_from_behavior(

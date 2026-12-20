@@ -22,6 +22,9 @@ struct FixedLate {
     profiles: usize,
     concrete: bool,
     released: bool,
+    unknown: Vec<u64>,
+    expanding: Vec<usize>,
+    fail_after: Option<usize>,
 }
 
 impl FixedLate {
@@ -33,6 +36,9 @@ impl FixedLate {
             profiles: 0,
             concrete,
             released: false,
+            unknown: Vec::new(),
+            expanding: Vec::new(),
+            fail_after: None,
         }
     }
 }
@@ -65,6 +71,18 @@ impl LateStates for FixedLate {
 
     fn release(&mut self) {
         self.released = true;
+    }
+
+    fn state_expanding(&mut self, state: usize) {
+        self.expanding.push(state);
+    }
+
+    fn unknown_successor(&mut self, fp: u64) {
+        self.unknown.push(fp);
+    }
+
+    fn failed(&self) -> bool {
+        self.fail_after.is_some_and(|limit| self.profiles >= limit)
     }
 }
 
@@ -185,4 +203,47 @@ fn a_late_source_without_concrete_states_keeps_the_stored_product() {
     let view = CompactProductView::new(&graph, 0, &built);
     assert_eq!(links(&view), links(&stored_view));
     assert!(built.late.is_none());
+}
+
+#[test]
+fn a_concrete_successor_outside_the_graph_is_reported_to_the_port() {
+    let solutions = solutions();
+    let tableau = solutions[0].tableau().expect("has tableau");
+    let graph = behavior(&solutions);
+    let mut late = FixedLate::new(false, Some(999), true);
+    let state_bin = solutions[0].state_bin();
+    build_compact_product_with(&graph, 0, tableau, state_bin, Some(&mut late));
+    assert!(graph.node_of_fp(999).is_none());
+    assert!(!late.unknown.is_empty());
+    assert!(late.unknown.iter().all(|&fp| fp == 999));
+}
+
+#[test]
+fn the_port_hears_each_expanded_state_in_the_expansion_order() {
+    let solutions = solutions();
+    let tableau = solutions[0].tableau().expect("has tableau");
+    let graph = behavior(&solutions);
+    let mut late = FixedLate::new(false, None, true);
+    let state_bin = solutions[0].state_bin();
+    build_compact_product_with(&graph, 0, tableau, state_bin, Some(&mut late));
+    let order: Vec<usize> = graph
+        .expansion_order()
+        .into_iter()
+        .map(|s| s as usize)
+        .collect();
+    assert_eq!(late.expanding, order);
+}
+
+#[test]
+fn a_failed_port_stops_the_product_build_after_the_failing_state() {
+    let solutions = solutions();
+    let tableau = solutions[0].tableau().expect("has tableau");
+    let graph = behavior(&solutions);
+    let mut late = FixedLate::new(true, None, true);
+    late.fail_after = Some(1);
+    let state_bin = solutions[0].state_bin();
+    build_compact_product_with(&graph, 0, tableau, state_bin, Some(&mut late));
+    let total = graph.expansion_order().len();
+    assert!(late.expanding.len() < total, "{:?}", late.expanding);
+    assert!(late.released);
 }

@@ -22,7 +22,12 @@ pub(crate) fn check_compact_solution(
 ) -> Option<Counterexample> {
     if let Some(tableau) = solution.tableau() {
         let state_bin = solution.state_bin();
-        let product = build_compact_product_with(behavior, index, tableau, state_bin, late);
+        let mut late = late;
+        let reborrowed = late.as_mut().map(|late| &mut **late as &mut dyn LateStates);
+        let product = build_compact_product_with(behavior, index, tableau, state_bin, reborrowed);
+        if late.is_some_and(|late| late.failed()) {
+            return None;
+        }
         let view = CompactProductView::new(behavior, index, &product);
         return check_view_pems(index, solution, &view, final_check);
     }

@@ -6,6 +6,7 @@ use super::be_graph::BEGraph;
 use super::bt_graph::{from_behavior, product, BTGraph};
 use super::compact_check::check_compact_solution;
 use super::compact_graph::CompactBehaviorGraph;
+use super::compact_product::walk_compact_product;
 use super::late_states::LateStates;
 use super::pem::PossibleErrorModel;
 use super::solution::OrderOfSolution;
@@ -76,6 +77,19 @@ impl LiveWorker {
     ) -> Option<Counterexample> {
         let solution = &self.solutions[index];
         check_compact_solution(index, solution, behavior, final_check, late)
+    }
+
+    pub(crate) fn walk_compact_product(
+        &self,
+        index: usize,
+        behavior: &CompactBehaviorGraph,
+        late: &mut dyn LateStates,
+    ) {
+        let solution = &self.solutions[index];
+        if let Some(tableau) = solution.tableau() {
+            let state_bin = solution.state_bin();
+            walk_compact_product(behavior, index, tableau, state_bin, late);
+        }
     }
 
     pub fn check_solution(

@@ -267,20 +267,25 @@ impl Checker {
             let started = self.search_started;
             let periodic_started = self.periodic_started;
             // `doLiveness()`: com `-lncheck final` o jar não faz a checagem periódica.
-            let periodic = if self.lncheck == crate::run::LnCheck::Default {
-                self.liveness
-                    .as_mut()
-                    .and_then(|liveness| liveness.maybe_check(&tool, started, periodic_started, 1))
-            } else {
-                None
-            };
-            if let Some((found, elapsed)) = periodic {
-                // `maybe_check` já imprimiu o início da checagem; o traço e o fim saem aqui.
-                if let Err(error) = self.emit_liveness(found, elapsed) {
-                    self.error_code = report::escaped(&error);
+            let periodic = match self.liveness.as_mut() {
+                Some(liveness) if self.lncheck == crate::run::LnCheck::Default => {
+                    liveness.maybe_check(&tool, started, periodic_started, 1)
                 }
-                self.done = true;
-                return;
+                _ => Ok(None),
+            };
+            match periodic {
+                Ok(Some((found, elapsed))) => {
+                    if let Err(error) = self.emit_liveness(found, elapsed) {
+                        self.liveness_failed(&error);
+                    }
+                    self.done = true;
+                    return;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.late_failed(&error);
+                    return;
+                }
             }
             // `TLCSet("exit", TRUE)`: a fila está encerrada, e o worker termina ao voltar a ela.
             if tla_eval::modules::stop_requested() {

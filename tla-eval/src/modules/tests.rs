@@ -313,3 +313,23 @@ fn select_seq_accepts_method_value_and_rejects_non_operator() {
     let error = error_of(sequences::select_seq(&[seq, int(1)]));
     assert_eq!(error.code, ec::TLC_MODULE_ARGUMENT_ERROR);
 }
+
+#[test]
+fn a_random_context_draws_apart_from_the_caller_and_continues_between_runs() {
+    let set = Value::set((0..1000).map(Value::Int).collect(), true);
+    let draw = || random::random_element_of(&set).expect("draw").to_text();
+    random::set_random_seed(5);
+    let alone: Vec<String> = (0..3).map(|_| draw()).collect();
+    random::set_random_seed(5);
+    let mut caller = vec![draw()];
+    let mut context =
+        random::RandomContext::worker_for(Some((random::StateId::from_flat(1), 77, 1)));
+    let mut inside: Vec<String> = context.run(|| (0..2).map(|_| draw()).collect());
+    inside.push(context.run(draw));
+    caller.extend((0..2).map(|_| draw()));
+    assert_eq!(caller, alone);
+    let mut again = random::RandomContext::worker_for(Some((random::StateId::from_flat(1), 77, 1)));
+    let replay: Vec<String> = again.run(|| (0..3).map(|_| draw()).collect());
+    assert_eq!(replay, inside);
+    assert_ne!(inside, alone);
+}

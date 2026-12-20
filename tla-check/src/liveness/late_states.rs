@@ -36,6 +36,14 @@ pub(crate) trait LateStates {
     fn state_expanded(&mut self, _state: usize) {}
 
     fn release(&mut self) {}
+
+    fn state_expanding(&mut self, _state: usize) {}
+
+    fn unknown_successor(&mut self, _fp: u64) {}
+
+    fn failed(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy)]
