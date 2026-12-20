@@ -21,6 +21,11 @@ InitProperty	compare
 InstanceOverrideBind	compare	
 InvariantInit	compare	
 InvariantLater	compare	
+LazyArgForward	compare	
+LazyArgInitPartial	compare	
+LazyArgLiveness	compare	
+LazyArgPrimed	compare	
+LazyArgPrimedForward	compare	
 LetShadowModuleOp	compare	
 ManyActions	compare	
 MultiInit	compare	

@@ -19,3 +19,9 @@ generate-then-no-generate-spec-te	1.8 adds the jar URL to standard-module parse 
 unknown-option	1.8 adds [-help] to the usage line	9d85bea7baabc8a0f4a66c18eb356c08bfe97d345ecd8abe26de8f626de7b7dd
 workers-zero	1.8 adds [-help] to the usage line	828b1adac814b9373fed3e3c626c4e9f2a1a1d8b082e0992e7070d92fbab91fc
 spec-missing	1.8 reports a missing module as a parse error, not as an abort; 1.8 keeps ./ in the missing path and lists other search directories	833eda1c5ee5c12638c4a3ce4f595bfa8415dab3d50ac4c34645d1093fbcd94b
+lazy-arg-liveness	1.8 adds the jar URL to standard-module parse lines; 1.8 prints Linting of module lines; 1.8 reports the TLCGet error inside the Java override message and names the state; 1.8 prints the depth line after an error	9613bf2ba09387f9673b60f06a211e40cd90ae03faef875b269701516ad54437
+lazy-arg-forward	1.8 adds the jar URL to standard-module parse lines; 1.8 prints Linting of module lines	636ab6f14e8d37b62842923139bf8e6ac999b7d7ff33e3e3a8b552db91464db2
+lazy-arg-primed	1.8 adds the jar URL to standard-module parse lines; 1.8 prints Linting of module lines	896705d17ecf48fd38eab41dfdd7b83e3493b43be7d137e52d01d2da1587b728
+lazy-arg-cache	1.8 adds the jar URL to standard-module parse lines; 1.8 prints Linting of module lines; 1.8 prints no outdegree line after an error	0a1885e021f25447bb2026762568f3cdc2e1e4c2e01ae23382adf8cc568e52d4
+lazy-arg-cache-swap	1.8 adds the jar URL to standard-module parse lines; 1.8 prints Linting of module lines; 1.8 prints no outdegree line after an error	a78bf921ff86e7ca080cb34716cffd66de068574958bfb4ed7de5d6b8cf75569
+lazy-arg-disjuncts	1.8 adds the jar URL to standard-module parse lines; 1.8 prints Linting of module lines	b7f3e5415b6ff93cc07c0e9dd98cb9104ff2468ebb9221fee963d75c96b5fce2
