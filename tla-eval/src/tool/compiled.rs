@@ -1,15 +1,14 @@
 use tla_intern::Tok;
 use tla_sema::ast::*;
-use tla_sema::graph::{Data, Nid};
+use tla_sema::graph::Nid;
 use tla_value::error::VResult;
 use tla_value::Value;
 
 use crate::context::Context;
-use crate::obj::Obj;
 use crate::state::State;
 use crate::tool::bitset::BitSet64;
+use crate::tool::eager_args::{eager_is_unobservable, pure_argument, pure_s0_pred_arg, EagerBail};
 use crate::tool::{ir_stats, ToolInner};
-use crate::values::LazyValue;
 
 pub(super) const MAX_IR_ENV: usize = 24;
 
@@ -329,7 +328,9 @@ impl ToolInner {
             return Ok(None);
         }
         for &arg in args {
-            if self.sema.node(arg).lvl.level > VARIABLE_LEVEL || !pure_s0_pred_arg(self, arg, c) {
+            if self.sema.node(arg).lvl.level > VARIABLE_LEVEL
+                || !pure_s0_pred_arg(self, arg, c, s0, s1, control)
+            {
                 if stats {
                     ir_stats::attempt();
                     ir_stats::miss(op, ir_stats::MISS_IMPURE_ARG);
@@ -389,18 +390,26 @@ impl ToolInner {
             }
             return Ok(None);
         }
-        let strict_mask = if !crate::callstack::recording_threads() && !crate::coverage::enabled() {
+        let strict_mask = if eager_is_unobservable(s0, s1)
+            && !crate::callstack::recording_threads()
+            && !crate::coverage::enabled()
+        {
             info.strict_params.map_or(0, |(_, _, m)| m)
         } else {
             0
         };
+        let mut replayable = true;
         for (k, &arg) in args.iter().enumerate() {
-            if (strict_mask & (1u8 << k)) == 0 && !pure_argument(self, arg, c) {
+            if pure_argument(self, arg, c, s0, s1, control) {
+                continue;
+            }
+            if (strict_mask & (1u8 << k)) == 0 {
                 if stats {
                     ir_stats::miss(op, ir_stats::MISS_IMPURE_ARG);
                 }
                 return Ok(None);
             }
+            replayable = false;
         }
         let mut env = EnvBuf::new();
         for &arg in args {
@@ -408,13 +417,24 @@ impl ToolInner {
                 Some(borrowed) => borrowed.clone(),
                 None => self.eval(arg, c, s0, s1, control)?,
             };
-            if is_scalar_val(&val) && env.push(val).is_some() {
+            if is_scalar_val(&val) && env.push(val.clone()).is_some() {
                 continue;
             }
             if stats {
                 ir_stats::miss(op, ir_stats::MISS_NON_SCALAR_ARG);
             }
-            return Ok(None);
+            if replayable {
+                return Ok(None);
+            }
+            let bail = EagerBail {
+                op,
+                params,
+                args,
+                strict_mask,
+            };
+            return self
+                .finish_eager_bail(&bail, &env, Some(val), c, s0, s1, control)
+                .map(Some);
         }
         match compiled.ir.eval(&mut env) {
             Some(value) => {
@@ -427,7 +447,17 @@ impl ToolInner {
                 if stats {
                     ir_stats::miss(op, ir_stats::MISS_BAIL);
                 }
-                Ok(None)
+                if replayable {
+                    return Ok(None);
+                }
+                let bail = EagerBail {
+                    op,
+                    params,
+                    args,
+                    strict_mask,
+                };
+                self.finish_eager_bail(&bail, &env, None, c, s0, s1, control)
+                    .map(Some)
             }
         }
     }
@@ -438,73 +468,5 @@ fn not_compiled_reason(tool: &ToolInner, op: Nid) -> usize {
         ir_stats::MISS_NULLARY
     } else {
         ir_stats::MISS_BODY
-    }
-}
-
-fn pure_s0_pred_arg(tool: &ToolInner, node: Nid, c: &Context) -> bool {
-    if tool.info(node).and_then(|i| i.literal.as_ref()).is_some() {
-        return true;
-    }
-    match &tool.sema.node(node).data {
-        Data::Numeral(_) => true,
-        Data::OpAppl(appl) if appl.operands.is_empty() => {
-            let op = appl.operator;
-            let okind = tool.sema.kind(op);
-            if let Some(Obj::Value(val)) = c.lookup_ref(op) {
-                if let Some(lazy) = LazyValue::of(val) {
-                    return tool.sema.node(lazy.expr).lvl.level <= VARIABLE_LEVEL
-                        && lazy.has_cached_value();
-                }
-                return !matches!(val, Value::Ext(_));
-            }
-            matches!(
-                okind,
-                VARIABLE_DECL_KIND | CONSTANT_DECL_KIND | BOUND_SYMBOL_KIND
-            ) || (okind == USER_DEFINED_OP_KIND
-                && tool
-                    .info(op)
-                    .and_then(|i| i.tail.as_ref())
-                    .is_some_and(|obj| matches!(obj, Obj::Value(v) if !matches!(v, Value::Ext(_)))))
-        }
-        _ => false,
-    }
-}
-
-fn pure_argument(tool: &ToolInner, node: Nid, c: &Context) -> bool {
-    if tool.info(node).and_then(|i| i.literal.as_ref()).is_some() {
-        return true;
-    }
-    match &tool.sema.node(node).data {
-        Data::Numeral(_) => true,
-        Data::OpAppl(appl) if appl.operands.is_empty() => {
-            let okind = tool.sema.kind(appl.operator);
-            if matches!(okind, VARIABLE_DECL_KIND | CONSTANT_DECL_KIND) {
-                return true;
-            }
-            if matches!(okind, FORMAL_PARAM_KIND | BOUND_SYMBOL_KIND) {
-                return match c.lookup_ref(appl.operator).and_then(|obj| match obj {
-                    Obj::Value(val) => LazyValue::of(val),
-                    _ => None,
-                }) {
-                    Some(lazy) => lazy.has_cached_value(),
-                    None => true,
-                };
-            }
-            if okind == USER_DEFINED_OP_KIND {
-                if let Some(Obj::Value(val)) = c
-                    .lookup_ref(appl.operator)
-                    .or_else(|| tool.info(appl.operator).and_then(|i| i.tail.as_ref()))
-                {
-                    if !matches!(val, Value::Ext(_)) {
-                        return true;
-                    }
-                    if let Some(lazy) = LazyValue::of(val) {
-                        return lazy.has_cached_value();
-                    }
-                }
-            }
-            false
-        }
-        _ => false,
     }
 }

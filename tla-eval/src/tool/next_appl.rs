@@ -76,8 +76,8 @@ impl ToolInner {
                     }
                     Some(Obj::Value(value)) => {
                         if let Some(lazy) = LazyValue::of(value) {
-                            match lazy.get_value() {
-                                Some(stored) if !lazy.is_uncachable() => {
+                            match lazy.cached_for(s0, Some(&*s1), eval_control::CLEAR) {
+                                Some(stored) => {
                                     return self.finish_next_value_appl(
                                         stored, pred, args, acts, action, c, s0, s1, nss,
                                     );
@@ -142,9 +142,9 @@ impl ToolInner {
                 }
                 if let Obj::Value(value) = &val {
                     if let Some(lazy) = LazyValue::of(value) {
-                        match lazy.get_value() {
-                            Some(stored) if !lazy.is_uncachable() => val = Obj::Value(stored),
-                            _ => {
+                        match lazy.cached_for(s0, Some(&*s1), eval_control::CLEAR) {
+                            Some(stored) => val = Obj::Value(stored),
+                            None => {
                                 return self.get_next_states_node(
                                     action, lazy.expr, acts, &lazy.con, s0, s1, nss,
                                 )

@@ -145,9 +145,6 @@ impl ToolInner {
         None
     }
 
-    /// `getVal(expr, c, cachable, toolId)`: o valor preguiçoso do argumento (ou o que já está no
-    /// contexto, se o operador do argumento já é um valor preguiçoso); um argumento que é um
-    /// operador vale o que o operador vale.
     pub fn get_val(&self, expr: Nid, c: &Context, cachable: bool) -> Obj {
         if let Some(info) = self.info(expr) {
             if let Some(lit) = info.literal.as_ref() {
@@ -166,9 +163,6 @@ impl ToolInner {
                 .lookup_ref(operator)
                 .or_else(|| op_info.and_then(|info| info.tail.as_ref()));
             if let Some(Obj::Value(value)) = found {
-                if LazyValue::of(value).is_some() {
-                    return Obj::Value(value.clone());
-                }
                 let is_var = op_info.map_or_else(
                     || self.sema.kind(operator) == VARIABLE_DECL_KIND,
                     |info| info.kind == VARIABLE_DECL_KIND,

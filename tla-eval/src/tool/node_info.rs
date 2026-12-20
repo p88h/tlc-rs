@@ -6,6 +6,7 @@ use crate::obj::Obj;
 pub(crate) const NODE_FLAG_IS_OP_DEF: u8 = 1 << 0;
 pub(crate) const NODE_FLAG_HAS_AT: u8 = 1 << 1;
 pub(crate) const NODE_FLAG_TAIL_METHOD: u8 = 1 << 2;
+pub(crate) const NODE_FLAG_CLOSED_PURE: u8 = 1 << 3;
 
 pub(crate) struct NodeInfo {
     pub kind: i32,
@@ -48,5 +49,10 @@ impl NodeInfo {
     #[inline]
     pub(crate) fn tail_is_method(&self) -> bool {
         (self.flags & NODE_FLAG_TAIL_METHOD) != 0
+    }
+
+    #[inline]
+    pub(crate) fn is_closed_pure(&self) -> bool {
+        (self.flags & NODE_FLAG_CLOSED_PURE) != 0
     }
 }

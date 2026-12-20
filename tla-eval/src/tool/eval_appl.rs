@@ -13,6 +13,7 @@ use crate::context::Context;
 use crate::obj::Obj;
 use crate::opcode::*;
 use crate::state::State;
+use crate::tool::eager_args::eager_is_unobservable;
 use crate::tool::ToolInner;
 use crate::values::{LazyValue, MethodValue};
 
@@ -127,9 +128,14 @@ impl ToolInner {
                                 && !crate::callstack::recording_threads()
                                 && !crate::coverage::enabled()
                             {
+                                let eager = if eager_is_unobservable(s0, s1) {
+                                    strict_mask
+                                } else {
+                                    0
+                                };
                                 let mut c1 = c.clone();
                                 for (k, &arg_nid) in args.iter().enumerate() {
-                                    let obj = if (strict_mask & (1u8 << k)) != 0 {
+                                    let obj = if (eager & (1u8 << k)) != 0 {
                                         Obj::Value(self.eval(arg_nid, c, s0, s1, control)?)
                                     } else if let Some(borrowed) =
                                         self.try_borrow_arg(arg_nid, c, s0, s1, control)
@@ -204,30 +210,17 @@ impl ToolInner {
         s1: Option<&State>,
         control: i32,
     ) -> VResult<Value> {
-        let lexpr = lazy.expr;
-        let lcon = &lazy.con;
-        match s1 {
-            None => self.eval(lexpr, lcon, s0, None, control),
-            Some(next) => {
-                if lazy.is_uncachable() || eval_control::is_enabled(control) {
-                    self.eval(lexpr, lcon, s0, Some(next), control)
-                } else {
-                    match lazy.get_value() {
-                        Some(stored) => Ok(stored),
-                        None => {
-                            let res = self.eval(lexpr, lcon, s0, Some(next), control)?;
-                            let level = self.sema.node(lexpr).lvl.level;
-                            if (eval_control::is_init(control) && level <= CONSTANT_LEVEL)
-                                || (!eval_control::is_init(control) && level <= VARIABLE_LEVEL)
-                            {
-                                lazy.set_value(res.clone());
-                            }
-                            Ok(res)
-                        }
-                    }
-                }
-            }
+        let Some(next) = s1 else {
+            return self.eval(lazy.expr, &lazy.con, s0, None, control);
+        };
+        if let Some(stored) = lazy.cached_for(s0, s1, control) {
+            return Ok(stored);
         }
+        let res = self.eval(lazy.expr, &lazy.con, s0, s1, control)?;
+        if !lazy.is_uncachable() {
+            lazy.store(res.clone(), s0, next, control);
+        }
+        Ok(res)
     }
 
     #[inline]

@@ -4,7 +4,6 @@
 //! NOTICE.
 
 use std::any::Any;
-use std::sync::OnceLock;
 
 use tla_sema::graph::Nid;
 use tla_value::error::{fail, VResult};
@@ -12,7 +11,9 @@ use tla_value::kind;
 use tla_value::{ExtKind, ExtValue, Fp64, MVPerm, Value, ValueExcept};
 
 use crate::context::Context;
+use crate::state::State;
 use crate::tool::Tool;
+use crate::values::lazy_cache::LazyCache;
 
 /// `LazyValue`.
 #[derive(Debug)]
@@ -22,18 +23,21 @@ pub struct LazyValue {
     /// Só para imprimir o `<LAZY expr>`.
     tool: Tool,
     uncachable: bool,
-    val: OnceLock<Value>,
+    s1_free: bool,
+    cache: LazyCache,
 }
 
 impl LazyValue {
     /// `new LazyValue(expr, con, cachable, cm)`.
     pub fn new(tool: &Tool, expr: Nid, con: Context, cachable: bool) -> Value {
+        let s1_free = tool.info(expr).is_some_and(|info| info.is_closed_pure());
         Value::ext(LazyValue {
             expr,
             con,
             tool: tool.clone(),
             uncachable: !cachable,
-            val: OnceLock::new(),
+            s1_free,
+            cache: LazyCache::default(),
         })
     }
 
@@ -53,31 +57,40 @@ impl LazyValue {
 
     #[inline]
     pub fn has_cached_value(&self) -> bool {
-        self.val.get().is_some()
+        self.cache.has_value()
     }
 
     #[inline]
-    pub fn cached(&self) -> Option<&Value> {
-        self.val.get()
+    pub fn cached_for(&self, s0: &State, s1: Option<&State>, control: i32) -> Option<Value> {
+        if self.uncachable {
+            return None;
+        }
+        self.cache.get(s0, s1, control)
     }
 
-    /// `setValue(aValue)`.
-    pub fn set_value(&self, value: Value) {
+    #[inline]
+    pub fn lend_for(&self, s0: &State, s1: Option<&State>, control: i32) -> Option<&Value> {
+        if self.uncachable || s1.is_none() {
+            return None;
+        }
+        self.cache.lend(s0, s1, control)
+    }
+
+    pub fn store(&self, value: Value, s0: &State, s1: &State, control: i32) {
         assert!(
             !self.is_uncachable(),
             "AssertionError: valor preguiçoso que não se guarda"
         );
-        let _ = self.val.set(value);
+        self.cache
+            .store(value, s0, (!self.s1_free).then_some(s1), control);
     }
 
-    /// `getValue()`: o valor guardado, se há (o original devolve `null` ou `ValUndef` senão).
     pub fn get_value(&self) -> Option<Value> {
-        self.cached().cloned()
+        self.cache.value()
     }
 
-    /// O valor guardado, ou o erro que o original lança quando se usa um valor ainda não avaliado.
-    fn stored(&self, what: &str) -> VResult<&Value> {
-        match self.cached() {
+    fn stored(&self, what: &str) -> VResult<Value> {
+        match self.get_value() {
             Some(value) => Ok(value),
             None => fail(format!("Error(TLC): {what}")),
         }
@@ -90,7 +103,7 @@ impl ExtKind for LazyValue {
 
 impl ExtValue for LazyValue {
     fn deep_copy(&self, me: &Value) -> VResult<Value> {
-        match self.cached() {
+        match self.get_value() {
             Some(Value::Undef) | None => Ok(me.clone()),
             Some(value) => value.deep_copy(),
         }
@@ -130,7 +143,7 @@ impl ExtValue for LazyValue {
     }
 
     fn is_normalized(&self) -> bool {
-        match self.cached() {
+        match self.get_value() {
             Some(value) => value.is_normalized(),
             None => panic!(
                 "util.Assert$TLCRuntimeException: Error(TLC): Attempted to normalize lazy value."
@@ -172,7 +185,7 @@ impl ExtValue for LazyValue {
     }
 
     fn print(&self, _me: &Value, out: &mut String, offset: i32, swallow: bool) -> VResult<()> {
-        match self.cached() {
+        match self.get_value() {
             Some(value) => value.print(out, offset, swallow),
             None => {
                 out.push_str(&format!("<LAZY {}>", self.tool.node_text(self.expr)));

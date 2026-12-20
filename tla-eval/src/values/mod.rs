@@ -7,6 +7,7 @@ mod fcn_lambda_apply;
 #[cfg(test)]
 mod fcn_lambda_tests;
 pub mod fcn_params;
+mod lazy_cache;
 pub mod lazy_value;
 #[cfg(test)]
 mod lazy_value_tests;

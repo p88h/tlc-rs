@@ -209,9 +209,9 @@ impl ToolInner {
             }
             if let Obj::Value(value) = &val {
                 if let Some(lazy) = LazyValue::of(value) {
-                    match lazy.get_value() {
-                        Some(stored) if !lazy.is_uncachable() => val = Obj::Value(stored),
-                        _ => {
+                    match lazy.cached_for(&State::Mut(Arc::clone(ps)), None, eval_control::CLEAR) {
+                        Some(stored) => val = Obj::Value(stored),
+                        None => {
                             return self
                                 .get_init_states_node(lazy.expr, acts, &lazy.con, ps, states)
                         }

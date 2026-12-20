@@ -197,6 +197,17 @@ impl StateMut {
     }
 
     #[inline]
+    pub fn shares_values(&self, other: &StateMut) -> bool {
+        Arc::ptr_eq(&self.values, &other.values)
+    }
+
+    #[inline]
+    pub fn has_assigned(&self) -> bool {
+        self.assigned_mask != 0
+            || (self.values.len() > 64 && self.values[64..].iter().any(Option::is_some))
+    }
+
+    #[inline]
     pub fn all_assigned(&self) -> bool {
         if self.assigned_mask != self.full_mask {
             return false;
@@ -363,6 +374,32 @@ impl StateFun {
         None
     }
 
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    #[inline]
+    pub fn same_list(&self, other: &StateFun) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn latest_bindings(&self) -> Vec<(Tok, &Value)> {
+        let mut found: Vec<(Tok, &Value)> = Vec::new();
+        let mut cur = self;
+        while let Some(link) = &cur.0 {
+            if !found.iter().any(|(name, _)| *name == link.name) {
+                found.push((link.name, &link.value));
+            }
+            cur = &link.next;
+        }
+        found
+    }
+
     /// `addToContext(c)`: cada ligação vira um par do contexto, da mais recente à mais antiga.
     pub fn add_to_context(&self, context: &crate::context::Context) -> crate::context::Context {
         let mut result = context.clone();
@@ -423,6 +460,13 @@ impl State {
         match self {
             State::Mut(state) => state.all_assigned(),
             State::Fun(_) => true,
+        }
+    }
+
+    pub fn has_assigned(&self) -> bool {
+        match self {
+            State::Mut(state) => state.has_assigned(),
+            State::Fun(state) => !state.is_empty(),
         }
     }
 

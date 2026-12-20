@@ -8,7 +8,7 @@ use tla_value::{Fp64, Value};
 use tla_sema::graph::{Data, Nid};
 
 use crate::context::Context;
-use crate::lock::{lock, Spin};
+use crate::lock::lock;
 use crate::obj::Obj;
 use crate::opcode::eval_control;
 use crate::spec::{construct, SpecSource};
@@ -87,56 +87,160 @@ fn prints(tool: &Tool, state: &State, idx: usize, next: bool, tag: &str) -> usiz
         .count()
 }
 
+fn other_state(state: &State) -> State {
+    let mut copy = state.clone();
+    copy.make_mut().bind_at(0, Value::Int(5));
+    copy
+}
+
 #[test]
 fn an_uncachable_lazy_value_does_not_store_a_value() {
     let _gate = tla_intern::exclusive();
-    let (tool, _) = load();
+    let (tool, state) = load();
     let value = lazy_of(&tool, false);
     let lazy = LazyValue::of(&value).expect("lazy");
     assert!(lazy.is_uncachable());
     let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        lazy.set_value(Value::Int(1))
+        lazy.store(Value::Int(1), &state, &state, eval_control::CLEAR)
     }));
     assert!(refused.is_err());
     assert!(!lazy.has_cached_value());
-    assert_eq!(int(lazy.cached()), None);
     assert_eq!(int(lazy.get_value().as_ref()), None);
+    assert_eq!(
+        int(lazy
+            .cached_for(&state, Some(&state), eval_control::CLEAR)
+            .as_ref()),
+        None
+    );
 }
 
 #[test]
-fn a_cachable_lazy_value_stores_the_first_value_once() {
+fn a_cachable_lazy_value_keeps_the_latest_value_with_its_states_and_control() {
     let _gate = tla_intern::exclusive();
-    let (tool, _) = load();
+    let (tool, state) = load();
+    let other = other_state(&state);
     let value = lazy_of(&tool, true);
     let lazy = LazyValue::of(&value).expect("lazy");
-    assert!(!lazy.is_uncachable());
     assert!(!lazy.has_cached_value());
-    lazy.set_value(Value::Int(7));
-    assert!(lazy.has_cached_value());
-    assert_eq!(int(lazy.cached()), Some(7));
-    lazy.set_value(Value::Int(8));
-    assert_eq!(int(lazy.get_value().as_ref()), Some(7));
+    lazy.store(Value::Int(7), &state, &state, eval_control::CLEAR);
+    let hit = |s0: &State, s1: Option<&State>, control: i32| {
+        int(lazy.cached_for(s0, s1, control).as_ref())
+    };
+    assert_eq!(hit(&state, Some(&state), eval_control::CLEAR), Some(7));
+    assert_eq!(hit(&state, Some(&state), eval_control::INIT), Some(7));
+    assert_eq!(hit(&state, Some(&state), eval_control::KEEP_LAZY), Some(7));
+    assert_eq!(hit(&state, Some(&state), eval_control::ENABLED), None);
+    assert_eq!(hit(&state, Some(&state), eval_control::PRIMED), None);
+    assert_eq!(hit(&other, Some(&state), eval_control::CLEAR), None);
+    assert_eq!(hit(&state, Some(&other), eval_control::CLEAR), None);
+    assert_eq!(hit(&state, None, eval_control::CLEAR), None);
+    assert_eq!(
+        int(lazy.lend_for(&state, Some(&state), eval_control::CLEAR)),
+        Some(7)
+    );
+    assert_eq!(int(lazy.lend_for(&state, None, eval_control::CLEAR)), None);
+    lazy.store(Value::Int(8), &other, &state, eval_control::CLEAR);
+    assert_eq!(hit(&other, Some(&state), eval_control::CLEAR), Some(8));
+    assert_eq!(hit(&state, Some(&state), eval_control::CLEAR), None);
+    assert_eq!(
+        int(lazy.lend_for(&other, Some(&state), eval_control::CLEAR)),
+        None
+    );
+    assert_eq!(int(lazy.get_value().as_ref()), Some(8));
 }
 
 #[test]
-fn concurrent_first_readers_share_one_stored_value() {
+fn a_value_kept_with_an_empty_state_matches_every_state() {
     let _gate = tla_intern::exclusive();
-    let (tool, _) = load();
+    let (tool, state) = load();
+    let empty = State::Mut(Arc::new(StateMut::empty()));
+    let value = lazy_of(&tool, true);
+    let lazy = LazyValue::of(&value).expect("lazy");
+    lazy.store(Value::Int(3), &state, &empty, eval_control::CLEAR);
+    let other = other_state(&state);
+    assert_eq!(
+        int(lazy
+            .cached_for(&state, Some(&other), eval_control::CLEAR)
+            .as_ref()),
+        Some(3)
+    );
+    assert_eq!(
+        int(lazy.cached_for(&state, None, eval_control::CLEAR).as_ref()),
+        Some(3)
+    );
+}
+
+#[test]
+fn a_kept_partial_state_matches_a_state_with_more_variables_set() {
+    let partial = State::Mut(Arc::new(StateMut::from_opt_values(vec![
+        Some(Value::Int(1)),
+        None,
+    ])));
+    let fuller = State::Mut(Arc::new(StateMut::from_opt_values(vec![
+        Some(Value::Int(1)),
+        Some(Value::Int(2)),
+    ])));
+    let changed = State::Mut(Arc::new(StateMut::from_opt_values(vec![
+        Some(Value::Int(4)),
+        Some(Value::Int(2)),
+    ])));
+    let unset = State::Mut(Arc::new(StateMut::from_opt_values(vec![None, None])));
+    assert!(State::is_subset(Some(&fuller), &partial));
+    assert!(State::is_subset(Some(&partial), &partial));
+    assert!(!State::is_subset(Some(&partial), &fuller));
+    assert!(!State::is_subset(Some(&changed), &partial));
+    assert!(!State::is_subset(Some(&unset), &partial));
+    assert!(!State::is_subset(None, &partial));
+    assert!(State::is_subset(None, &unset));
+}
+
+fn let_body(tool: &Tool, invariant: usize) -> Nid {
+    let pred = lock(&tool.spec).invariants[invariant].0.pred;
+    let Data::LetIn(let_in) = &tool.sema.node(pred).data else {
+        panic!("LET expected")
+    };
+    tool.sema.op_def(let_in.op_defs[0]).body
+}
+
+#[test]
+fn a_closed_pure_lazy_value_ignores_only_the_next_state() {
+    let _gate = tla_intern::exclusive();
+    let (tool, state) = load();
+    let other = other_state(&state);
+    for (invariant, next_hit) in [(3, Some(1)), (0, None)] {
+        let value = LazyValue::new(&tool, let_body(&tool, invariant), Context::empty(), true);
+        let lazy = LazyValue::of(&value).expect("lazy");
+        lazy.store(Value::Int(1), &state, &state, eval_control::CLEAR);
+        let hit = |s0: &State, s1: &State, control: i32| {
+            int(lazy.cached_for(s0, Some(s1), control).as_ref())
+        };
+        assert_eq!(hit(&state, &other, eval_control::CLEAR), next_hit);
+        assert_eq!(hit(&other, &state, eval_control::CLEAR), None);
+        assert_eq!(hit(&state, &state, eval_control::ENABLED), None);
+    }
+}
+
+#[test]
+fn concurrent_writers_leave_one_of_their_values() {
+    let _gate = tla_intern::exclusive();
+    let (tool, state) = load();
     for _ in 0..50 {
         let value = lazy_of(&tool, true);
         let barrier = Barrier::new(8);
-        let seen: Vec<(bool, Value)> = std::thread::scope(|scope| {
+        let seen: Vec<Option<Value>> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..8)
                 .map(|i| {
-                    let (value, barrier) = (&value, &barrier);
+                    let (value, barrier, state) = (&value, &barrier, &state);
                     scope.spawn(move || {
                         let lazy = LazyValue::of(value).expect("lazy");
                         barrier.wait();
-                        let missed = lazy.cached().is_none();
-                        if missed {
-                            lazy.set_value(Value::Int(i));
+                        if lazy
+                            .cached_for(state, Some(state), eval_control::CLEAR)
+                            .is_none()
+                        {
+                            lazy.store(Value::Int(i), state, state, eval_control::CLEAR);
                         }
-                        (missed, lazy.get_value().expect("stored"))
+                        lazy.cached_for(state, Some(state), eval_control::CLEAR)
                     })
                 })
                 .collect();
@@ -146,10 +250,10 @@ fn concurrent_first_readers_share_one_stored_value() {
                 .collect()
         });
         let stored = LazyValue::of(&value).and_then(LazyValue::get_value);
-        assert!(seen.iter().any(|(missed, _)| *missed));
+        assert!(int(stored.as_ref()).is_some_and(|n| (0..8).contains(&n)));
         assert!(seen
             .iter()
-            .all(|(_, got)| int(Some(got)) == int(stored.as_ref())));
+            .all(|got| int(got.as_ref()).is_some_and(|n| (0..8).contains(&n))));
     }
 }
 
@@ -165,35 +269,42 @@ fn print_in_a_lazy_value_runs_as_often_as_before() {
     assert_eq!(prints(&tool, &state, 2, false, "lazy-r"), 2);
 }
 
-fn stale_binding(tool: &Tool, stale: i32) -> (Nid, Context) {
+fn stale_binding(tool: &Tool, state: &State, stale: i32) -> (Nid, Context) {
     let pred = lock(&tool.spec).invariants[3].0.pred;
     let Data::LetIn(let_in) = &tool.sema.node(pred).data else {
         panic!("LET expected")
     };
     let b = let_in.op_defs[0];
     let value = LazyValue::new(tool, tool.sema.op_def(b).body, Context::empty(), true);
-    LazyValue::of(&value)
-        .expect("lazy")
-        .set_value(Value::Int(stale));
+    LazyValue::of(&value).expect("lazy").store(
+        Value::Int(stale),
+        state,
+        state,
+        eval_control::CLEAR,
+    );
     (let_in.body, Context::empty().cons(b, Obj::Value(value)))
 }
 
 #[test]
-fn a_cached_lazy_value_is_lent_only_on_the_eval_lazy_hit_condition() {
+fn a_cached_lazy_value_is_read_only_for_its_states_and_control() {
     let _gate = tla_intern::exclusive();
     let (tool, state) = load();
-    let (body, con) = stale_binding(&tool, 100);
-    let eval = |s1: Option<&State>, control: i32| match tool
-        .eval(body, &con, &state, s1, control)
+    let other = other_state(&state);
+    let (body, con) = stale_binding(&tool, &state, 100);
+    let eval = |s0: &State, s1: Option<&State>, control: i32| match tool
+        .eval(body, &con, s0, s1, control)
         .expect("eval")
     {
         Value::Bool(b) => b,
         other => panic!("boolean expected, got {other:?}"),
     };
-    assert!(!eval(Some(&state), eval_control::CLEAR));
-    assert!(eval(None, eval_control::CLEAR));
-    assert!(eval(Some(&state), eval_control::ENABLED));
-    assert!(!eval(Some(&state), eval_control::CLEAR));
+    assert!(!eval(&state, Some(&state), eval_control::CLEAR));
+    assert!(!eval(&state, Some(&state), eval_control::INIT));
+    assert!(eval(&state, None, eval_control::CLEAR));
+    assert!(!eval(&state, Some(&state), eval_control::CLEAR));
+    assert!(eval(&state, Some(&state), eval_control::ENABLED));
+    assert!(eval(&state, Some(&state), eval_control::CLEAR));
+    assert!(eval(&state, Some(&other), eval_control::CLEAR));
 }
 
 #[test]
@@ -271,22 +382,46 @@ fn bench(label: &str, threads: usize, reads: u64, read: impl Fn() -> bool + Sync
 #[ignore]
 fn micro_benchmark_cache_hit_reads() {
     let _gate = tla_intern::exclusive();
-    let (tool, _) = load();
+    let (tool, state) = load();
     let value = lazy_of(&tool, true);
     let lazy = LazyValue::of(&value).expect("lazy");
-    lazy.set_value(Value::Int(1));
-    let old = Spin::new(Some(Value::Int(1)));
+    lazy.store(Value::Int(1), &state, &state, eval_control::CLEAR);
+    let other = other_state(&state);
+    let kept = lazy_of(&tool, true);
+    let kept_lazy = LazyValue::of(&kept).expect("lazy");
+    kept_lazy.store(Value::Int(1), &state, &other, eval_control::CLEAR);
+    let same = other_state(&state);
+    let old = std::sync::OnceLock::new();
+    let _ = old.set(Value::Int(1));
     let reads: u64 = std::env::var("LAZY_BENCH_READS")
         .ok()
         .and_then(|text| text.parse().ok())
         .unwrap_or(20_000_000);
     for threads in [1, 8] {
-        bench("spin-cell", threads, reads, || {
-            matches!(std::hint::black_box(&*lock(&old)), Some(Value::Int(1)))
+        bench("once-lock-1.7.4", threads, reads, || {
+            !lazy.is_uncachable() && matches!(std::hint::black_box(old.get()), Some(Value::Int(1)))
         });
-        bench("once-lock", threads, reads, || {
-            !lazy.is_uncachable()
-                && matches!(std::hint::black_box(lazy.cached()), Some(Value::Int(1)))
+        bench("keyed-lend-same-handle", threads, reads, || {
+            matches!(
+                std::hint::black_box(lazy.lend_for(&state, Some(&state), eval_control::CLEAR)),
+                Some(Value::Int(1))
+            )
+        });
+        bench("keyed-get-same-handle", threads, reads, || {
+            matches!(
+                std::hint::black_box(lazy.cached_for(&state, Some(&state), eval_control::CLEAR)),
+                Some(Value::Int(1))
+            )
+        });
+        bench("keyed-get-equal-values", threads, reads, || {
+            matches!(
+                std::hint::black_box(kept_lazy.cached_for(
+                    &state,
+                    Some(&same),
+                    eval_control::CLEAR
+                )),
+                Some(Value::Int(1))
+            )
         });
     }
 }

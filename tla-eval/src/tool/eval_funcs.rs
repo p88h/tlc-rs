@@ -423,17 +423,12 @@ impl ToolInner {
                     if !matches!(value, Value::Ext(_)) {
                         return Ok(Some(value));
                     }
-                    if !LENIENT {
-                        if let Some(lazy) = LazyValue::of(value) {
-                            if s1.is_some()
-                                && !lazy.is_uncachable()
-                                && !eval_control::is_enabled(control)
-                            {
-                                if let Some(cached) = lazy.cached() {
-                                    if !matches!(cached, Value::Ext(_)) {
-                                        return Ok(Some(cached));
-                                    }
-                                }
+                    if !LENIENT && s1.is_some() {
+                        if let Some(cached) =
+                            LazyValue::of(value).and_then(|lazy| lazy.lend_for(s0, s1, control))
+                        {
+                            if !matches!(cached, Value::Ext(_)) {
+                                return Ok(Some(cached));
                             }
                         }
                     }

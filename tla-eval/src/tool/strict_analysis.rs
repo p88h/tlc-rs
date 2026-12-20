@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use tla_sema::ast::*;
 use tla_sema::graph::{Data, Nid};
 use tla_value::Value;
@@ -85,17 +87,45 @@ fn is_pure_s0_expr(
     pure_mask: u64,
     depth: usize,
 ) -> bool {
+    is_pure_in_scope(tool, node, prior_lets, pure_mask, depth, None)
+}
+
+#[derive(Clone, Copy)]
+struct Closed<'a> {
+    params: &'a [Nid],
+    substituted: &'a HashSet<Nid>,
+}
+
+impl Closed<'_> {
+    fn refuses(&self, op: Nid, op_kind: i32) -> bool {
+        match op_kind {
+            FORMAL_PARAM_KIND => !self.params.contains(&op),
+            VARIABLE_DECL_KIND | CONSTANT_DECL_KIND => self.substituted.contains(&op),
+            _ => false,
+        }
+    }
+}
+
+fn is_pure_in_scope(
+    tool: &ToolInner,
+    node: Nid,
+    prior_lets: &[Nid],
+    pure_mask: u64,
+    depth: usize,
+    scope: Option<Closed<'_>>,
+) -> bool {
     if node.is_null() || depth > 28 {
         return false;
     }
     match tool.sema.kind(node) {
         NUMERAL_KIND | DECIMAL_KIND | STRING_KIND => true,
-        LABEL_KIND => is_pure_s0_expr(
+        LABEL_KIND => is_pure_in_scope(
             tool,
             tool.sema.label_body(node),
             prior_lets,
             pure_mask,
             depth + 1,
+            scope,
         ),
         LET_IN_KIND => match &tool.sema.node(node).data {
             Data::LetIn(let_in) => {
@@ -108,15 +138,27 @@ fn is_pure_s0_expr(
                         return false;
                     }
                     let d_body = tool.sema.op_def(d).body;
-                    if !is_pure_s0_expr(tool, d_body, &let_in.op_defs[..i], inner_mask, depth + 1)
-                        && !is_pure_s0_expr(tool, d_body, prior_lets, pure_mask, depth + 1)
+                    if !is_pure_in_scope(
+                        tool,
+                        d_body,
+                        &let_in.op_defs[..i],
+                        inner_mask,
+                        depth + 1,
+                        scope,
+                    ) && !is_pure_in_scope(tool, d_body, prior_lets, pure_mask, depth + 1, scope)
                     {
                         return false;
                     }
                     inner_mask |= 1u64 << i;
                 }
-                is_pure_s0_expr(tool, let_in.body, &let_in.op_defs, inner_mask, depth + 1)
-                    || is_pure_s0_expr(tool, let_in.body, prior_lets, pure_mask, depth + 1)
+                is_pure_in_scope(
+                    tool,
+                    let_in.body,
+                    &let_in.op_defs,
+                    inner_mask,
+                    depth + 1,
+                    scope,
+                ) || is_pure_in_scope(tool, let_in.body, prior_lets, pure_mask, depth + 1, scope)
             }
             _ => false,
         },
@@ -137,17 +179,25 @@ fn is_pure_s0_expr(
                             return false;
                         }
                         if !pair_args[0].is_null()
-                            && !is_pure_s0_expr(
+                            && !is_pure_in_scope(
                                 tool,
                                 pair_args[0],
                                 prior_lets,
                                 pure_mask,
                                 depth + 1,
+                                scope,
                             )
                         {
                             return false;
                         }
-                        if !is_pure_s0_expr(tool, pair_args[1], prior_lets, pure_mask, depth + 1) {
+                        if !is_pure_in_scope(
+                            tool,
+                            pair_args[1],
+                            prior_lets,
+                            pure_mask,
+                            depth + 1,
+                            scope,
+                        ) {
                             return false;
                         }
                     }
@@ -173,8 +223,10 @@ fn is_pure_s0_expr(
                             }
                             Obj::Node(n) if n == appl.operator => {
                                 if op_kind == USER_DEFINED_OP_KIND {
-                                    let body = tool.sema.op_def(appl.operator).body;
-                                    if !is_pure_s0_expr(tool, body, &[], 0, depth + 1) {
+                                    let def = tool.sema.op_def(appl.operator);
+                                    let params = def.params.as_deref().unwrap_or(&[]);
+                                    let inner = scope.map(|closed| Closed { params, ..closed });
+                                    if !is_pure_in_scope(tool, def.body, &[], 0, depth + 1, inner) {
                                         return false;
                                     }
                                 } else if !matches!(
@@ -183,7 +235,9 @@ fn is_pure_s0_expr(
                                         | VARIABLE_DECL_KIND
                                         | CONSTANT_DECL_KIND
                                         | BOUND_SYMBOL_KIND
-                                ) {
+                                ) || scope
+                                    .is_some_and(|closed| closed.refuses(appl.operator, op_kind))
+                                {
                                     return false;
                                 }
                             }
@@ -195,11 +249,11 @@ fn is_pure_s0_expr(
             }
             appl.ranges
                 .iter()
-                .all(|&r| is_pure_s0_expr(tool, r, prior_lets, pure_mask, depth + 1))
+                .all(|&r| is_pure_in_scope(tool, r, prior_lets, pure_mask, depth + 1, scope))
                 && appl
                     .operands
                     .iter()
-                    .all(|&o| is_pure_s0_expr(tool, o, prior_lets, pure_mask, depth + 1))
+                    .all(|&o| is_pure_in_scope(tool, o, prior_lets, pure_mask, depth + 1, scope))
         }
         _ => false,
     }
@@ -428,4 +482,52 @@ pub(super) fn expr_uses_only_mask(
         },
         _ => false,
     }
+}
+
+fn is_closed_pure(
+    tool: &ToolInner,
+    node: Nid,
+    prior_lets: &[Nid],
+    closed_mask: u64,
+    substituted: &HashSet<Nid>,
+) -> bool {
+    let closed = Closed {
+        params: &[],
+        substituted,
+    };
+    !node.is_null()
+        && tool.sema.is_expr_node(node)
+        && tool.sema.node(node).lvl.level <= VARIABLE_LEVEL
+        && is_pure_in_scope(tool, node, prior_lets, closed_mask, 0, Some(closed))
+}
+
+pub(super) fn closed_lazy_nodes(tool: &ToolInner, substituted: &HashSet<Nid>) -> Vec<bool> {
+    let mut closed = vec![false; tool.sema.node_count()];
+    for index in 0..tool.sema.node_count() {
+        let node = Nid(index as u32);
+        match &tool.sema.node(node).data {
+            Data::OpAppl(appl) if tool.op_code_of(appl.operator) == 0 => {
+                for &arg in &appl.operands {
+                    if is_closed_pure(tool, arg, &[], 0, substituted) {
+                        closed[arg.0 as usize] = true;
+                    }
+                }
+            }
+            Data::LetIn(let_in) => {
+                let defs = &let_in.op_defs[..let_in.op_defs.len().min(64)];
+                let mut mask = 0u64;
+                for (idx, &def) in defs.iter().enumerate() {
+                    let body = tool.sema.op_def(def).body;
+                    if tool.sema.arity(def) == 0
+                        && is_closed_pure(tool, body, &defs[..idx], mask, substituted)
+                    {
+                        mask |= 1u64 << idx;
+                        closed[body.0 as usize] = true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    closed
 }

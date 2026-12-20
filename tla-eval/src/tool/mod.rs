@@ -15,6 +15,7 @@ mod const_fold;
 mod const_fold_tests;
 mod contexts;
 mod direct_fcn;
+mod eager_args;
 mod enabled;
 mod enabled_unchanged;
 mod eval;

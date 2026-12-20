@@ -18,7 +18,9 @@ use crate::tool::ToolInner;
 use crate::values::MethodValue;
 
 pub(crate) use super::node_info::NodeInfo;
-use super::node_info::{NODE_FLAG_HAS_AT, NODE_FLAG_IS_OP_DEF, NODE_FLAG_TAIL_METHOD};
+use super::node_info::{
+    NODE_FLAG_CLOSED_PURE, NODE_FLAG_HAS_AT, NODE_FLAG_IS_OP_DEF, NODE_FLAG_TAIL_METHOD,
+};
 
 /// O que o `SpecData` guarda e a busca lê a cada estado, copiado uma vez. Sem isto a expansão de
 /// cada estado tomaria a trava do `spec` e clonaria as ações: com N threads, a trava serializaria
@@ -89,6 +91,7 @@ impl Resolved {
         let collect_stats = crate::tool::ir_stats::requested();
         let substituted_ops = super::const_fold::collect_substituted_ops(&tool.sema);
         let mut stat_ops: Vec<(u32, String, bool)> = Vec::new();
+        let closed_pure = super::strict_analysis::closed_lazy_nodes(tool, &substituted_ops);
         for index in 0..tool.sema.node_count() {
             let node = Nid(index as u32);
             let kind = tool.sema.kind(node);
@@ -270,6 +273,9 @@ impl Resolved {
                 && matches!(tail.as_ref(), Some(Obj::Value(value)) if MethodValue::of(value).is_some())
             {
                 flags |= NODE_FLAG_TAIL_METHOD;
+            }
+            if closed_pure.get(index).copied().unwrap_or(false) {
+                flags |= NODE_FLAG_CLOSED_PURE;
             }
             info.push(NodeInfo {
                 kind,
