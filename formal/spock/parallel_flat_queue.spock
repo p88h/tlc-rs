@@ -1,0 +1,732 @@
+const BUG_DROP_LAST_FORGETS_SLOTS: Bool;
+const BUG_PUSH_FRONT_WRONG_LEVEL_APPEND: Bool;
+const BUG_PAUSE_LOSES_ABORTED_ROW: Bool;
+const BUG_FAULT_WITHOUT_MATERIALIZE: Bool;
+const BUG_ABSORB_DROPS_WORKER_QUEUE: Bool;
+const BUG_ABA_PREMATURE_STOP: Bool;
+
+const WIDTH: Int = 2;
+const INF: Int = 99;
+const MAX_DISTINCT: Int = 5;
+
+fn min2(a: Int, b: Int) -> Int {
+    if a <= b { a } else { b }
+}
+
+fn bucket_min(l0: Int, l1: Int, l2: Int) -> Int {
+    if l0 > 0 {
+        0
+    } else if l1 > 0 {
+        1
+    } else if l2 > 0 {
+        2
+    } else {
+        INF
+    }
+}
+
+fn align_ok(width: Int, slot_rows: Int, state_rows: Int, slots_len: Int, states_len: Int, meta_len: Int) -> Bool {
+    slot_rows >= 0
+        && state_rows >= 0
+        && slots_len == width * slot_rows
+        && states_len == state_rows
+        && meta_len == slot_rows + state_rows
+}
+
+fn front_ok(meta_len: Int, front_lvl: Int, min_lvl: Int) -> Bool {
+    if meta_len == 0 {
+        front_lvl == INF && min_lvl == INF
+    } else {
+        front_lvl != INF && front_lvl == min_lvl && 0 <= min_lvl && min_lvl <= 2
+    }
+}
+
+struct State {
+    width: Int,
+    distinct: Int,
+    expanded: Int,
+    w0_inflight: Int,
+    w1_inflight: Int,
+    queue_len: Int,
+    dropped: Int,
+    activity: Int,
+    term_phase: Int,
+    term_epoch: Int,
+    stop: Bool,
+    q0_slot_rows: Int,
+    q0_state_rows: Int,
+    q0_slots_len: Int,
+    q0_states_len: Int,
+    q0_meta_len: Int,
+    q0_l0: Int,
+    q0_l1: Int,
+    q0_l2: Int,
+    q0_misplaced_l1: Bool,
+    q0_front_lvl: Int,
+    q1_slot_rows: Int,
+    q1_state_rows: Int,
+    q1_slots_len: Int,
+    q1_states_len: Int,
+    q1_meta_len: Int,
+    q1_front_lvl: Int,
+    q1_min_lvl: Int,
+    p_slot_rows: Int,
+    p_state_rows: Int,
+    p_slots_len: Int,
+    p_states_len: Int,
+    p_meta_len: Int,
+    p_lvl: Int,
+    a_slot_rows: Int,
+    a_state_rows: Int,
+    a_slots_len: Int,
+    a_states_len: Int,
+    a_meta_len: Int,
+    w0_is_row: Bool,
+    w0_lvl: Int,
+    w0_materialized: Bool,
+    fault_kind: Int,
+    fault_from_row: Bool,
+    fault_materialized: Bool,
+    paused: Bool,
+    adopted: Bool,
+}
+
+impl State {
+    action init() -> State {
+        any idx in 0..=1 {
+            State {
+                width: if idx == 0 { 0 } else { WIDTH },
+                distinct: 1,
+                expanded: 0,
+                w0_inflight: 0,
+                w1_inflight: 0,
+                queue_len: 1,
+                dropped: 0,
+                activity: 0,
+                term_phase: 0,
+                term_epoch: 0,
+                stop: false,
+                q0_slot_rows: 0,
+                q0_state_rows: 1,
+                q0_slots_len: 0,
+                q0_states_len: 1,
+                q0_meta_len: 1,
+                q0_l0: 1,
+                q0_l1: 0,
+                q0_l2: 0,
+                q0_misplaced_l1: false,
+                q0_front_lvl: 0,
+                q1_slot_rows: 0,
+                q1_state_rows: 0,
+                q1_slots_len: 0,
+                q1_states_len: 0,
+                q1_meta_len: 0,
+                q1_front_lvl: INF,
+                q1_min_lvl: INF,
+                p_slot_rows: 0,
+                p_state_rows: 0,
+                p_slots_len: 0,
+                p_states_len: 0,
+                p_meta_len: 0,
+                p_lvl: INF,
+                a_slot_rows: 0,
+                a_state_rows: 0,
+                a_slots_len: 0,
+                a_states_len: 0,
+                a_meta_len: 0,
+                w0_is_row: false,
+                w0_lvl: INF,
+                w0_materialized: false,
+                fault_kind: 0,
+                fault_from_row: false,
+                fault_materialized: false,
+                paused: false,
+                adopted: false,
+            }
+        }
+    }
+
+    action w0_pop_q0_row(self) -> State {
+        require !self.adopted && !self.paused && !self.stop && self.w0_inflight == 0;
+        require self.q0_slot_rows > 0;
+        let l0 = if self.q0_l0 > 0 { self.q0_l0 - 1 } else { 0 };
+        let l1 = if self.q0_l0 == 0 && !self.q0_misplaced_l1 && self.q0_l1 > 0 { self.q0_l1 - 1 } else { self.q0_l1 };
+        let l2 = if self.q0_l0 == 0 && (self.q0_misplaced_l1 || self.q0_l1 == 0) && self.q0_l2 > 0 { self.q0_l2 - 1 } else { self.q0_l2 };
+        let next_front = if l0 > 0 {
+            0
+        } else if !self.q0_misplaced_l1 && l1 > 0 {
+            1
+        } else if l2 > 0 {
+            2
+        } else if l1 > 0 {
+            1
+        } else {
+            INF
+        };
+        let popped_lvl = self.q0_front_lvl;
+        let misp = self.q0_misplaced_l1 && l1 > 0;
+        Self {
+            ..self,
+            w0_inflight: 1,
+            queue_len: self.queue_len - 1,
+            activity: self.activity + 1,
+            q0_slot_rows: self.q0_slot_rows - 1,
+            q0_slots_len: self.q0_slots_len - self.width,
+            q0_meta_len: self.q0_meta_len - 1,
+            q0_l0: l0,
+            q0_l1: l1,
+            q0_l2: l2,
+            q0_misplaced_l1: misp,
+            q0_front_lvl: next_front,
+            w0_is_row: true,
+            w0_lvl: popped_lvl,
+            w0_materialized: false,
+        }
+    }
+
+    action w0_pop_q0_state(self) -> State {
+        require !self.adopted && !self.paused && !self.stop && self.w0_inflight == 0;
+        require self.q0_state_rows > 0;
+        let l0 = if self.q0_l0 > 0 { self.q0_l0 - 1 } else { 0 };
+        let l1 = if self.q0_l0 == 0 && !self.q0_misplaced_l1 && self.q0_l1 > 0 { self.q0_l1 - 1 } else { self.q0_l1 };
+        let l2 = if self.q0_l0 == 0 && (self.q0_misplaced_l1 || self.q0_l1 == 0) && self.q0_l2 > 0 { self.q0_l2 - 1 } else { self.q0_l2 };
+        let next_front = if l0 > 0 {
+            0
+        } else if !self.q0_misplaced_l1 && l1 > 0 {
+            1
+        } else if l2 > 0 {
+            2
+        } else if l1 > 0 {
+            1
+        } else {
+            INF
+        };
+        let popped_lvl = self.q0_front_lvl;
+        let misp = self.q0_misplaced_l1 && l1 > 0;
+        Self {
+            ..self,
+            w0_inflight: 1,
+            queue_len: self.queue_len - 1,
+            activity: self.activity + 1,
+            q0_state_rows: self.q0_state_rows - 1,
+            q0_states_len: self.q0_states_len - 1,
+            q0_meta_len: self.q0_meta_len - 1,
+            q0_l0: l0,
+            q0_l1: l1,
+            q0_l2: l2,
+            q0_misplaced_l1: misp,
+            q0_front_lvl: next_front,
+            w0_is_row: false,
+            w0_lvl: popped_lvl,
+            w0_materialized: true,
+        }
+    }
+
+    action w1_steal_q0_row(self) -> State {
+        require !self.adopted && !self.paused && !self.stop && self.w1_inflight == 0;
+        require self.q0_slot_rows > 0;
+        let l0 = if self.q0_l0 > 0 { self.q0_l0 - 1 } else { 0 };
+        let l1 = if self.q0_l0 == 0 && !self.q0_misplaced_l1 && self.q0_l1 > 0 { self.q0_l1 - 1 } else { self.q0_l1 };
+        let l2 = if self.q0_l0 == 0 && (self.q0_misplaced_l1 || self.q0_l1 == 0) && self.q0_l2 > 0 { self.q0_l2 - 1 } else { self.q0_l2 };
+        let next_front = if l0 > 0 {
+            0
+        } else if !self.q0_misplaced_l1 && l1 > 0 {
+            1
+        } else if l2 > 0 {
+            2
+        } else if l1 > 0 {
+            1
+        } else {
+            INF
+        };
+        let misp = self.q0_misplaced_l1 && l1 > 0;
+        Self {
+            ..self,
+            w1_inflight: 1,
+            queue_len: self.queue_len - 1,
+            activity: self.activity + 1,
+            q0_slot_rows: self.q0_slot_rows - 1,
+            q0_slots_len: self.q0_slots_len - self.width,
+            q0_meta_len: self.q0_meta_len - 1,
+            q0_l0: l0,
+            q0_l1: l1,
+            q0_l2: l2,
+            q0_misplaced_l1: misp,
+            q0_front_lvl: next_front,
+        }
+    }
+
+    action w1_commit_done(self) -> State {
+        require !self.adopted && !self.paused && self.w1_inflight == 1;
+        Self {
+            ..self,
+            w1_inflight: 0,
+            expanded: self.expanded + 1,
+        }
+    }
+
+    action w1_commit_spawn_q1(self) -> State {
+        require !self.adopted && !self.paused && self.w1_inflight == 1;
+        require self.distinct < MAX_DISTINCT;
+        let lvl = 2;
+        let new_min = if self.q1_meta_len == 0 { lvl } else { min2(self.q1_min_lvl, lvl) };
+        let new_front = if self.q1_meta_len == 0 { lvl } else { min2(self.q1_front_lvl, lvl) };
+        Self {
+            ..self,
+            w1_inflight: 0,
+            expanded: self.expanded + 1,
+            distinct: self.distinct + 1,
+            queue_len: self.queue_len + 1,
+            activity: self.activity + 1,
+            q1_slot_rows: self.q1_slot_rows + 1,
+            q1_slots_len: self.q1_slots_len + self.width,
+            q1_meta_len: self.q1_meta_len + 1,
+            q1_front_lvl: new_front,
+            q1_min_lvl: new_min,
+        }
+    }
+
+    action w0_push_pending_row(self) -> State {
+        require !self.adopted && !self.paused && !self.stop && self.w0_inflight == 1;
+        require self.distinct < MAX_DISTINCT;
+        let lvl = if self.p_meta_len == 0 { min2(self.w0_lvl + 1, 2) } else { self.p_lvl };
+        Self {
+            ..self,
+            distinct: self.distinct + 1,
+            p_slot_rows: self.p_slot_rows + 1,
+            p_slots_len: self.p_slots_len + self.width,
+            p_meta_len: self.p_meta_len + 1,
+            p_lvl: lvl,
+        }
+    }
+
+    action w0_drop_last_pending_row(self) -> State {
+        require !self.adopted && !self.paused && self.w0_inflight == 1;
+        require self.p_slot_rows > 0;
+        let next_slots_len = if BUG_DROP_LAST_FORGETS_SLOTS {
+            self.p_slots_len
+        } else {
+            self.p_slots_len - self.width
+        };
+        let next_meta = self.p_meta_len - 1;
+        Self {
+            ..self,
+            dropped: self.dropped + 1,
+            p_slot_rows: self.p_slot_rows - 1,
+            p_slots_len: next_slots_len,
+            p_meta_len: next_meta,
+            p_lvl: if next_meta == 0 { INF } else { self.p_lvl },
+        }
+    }
+
+    action w0_commit_to_q0(self) -> State {
+        require !self.adopted && !self.paused && self.w0_inflight == 1;
+        let n_sr = self.p_slot_rows;
+        let n_st = self.p_state_rows;
+        let n_tot = self.p_meta_len;
+        let add_l0 = if n_tot > 0 && self.p_lvl == 0 { n_tot } else { 0 };
+        let add_l1 = if n_tot > 0 && self.p_lvl == 1 { n_tot } else { 0 };
+        let add_l2 = if n_tot > 0 && self.p_lvl == 2 { n_tot } else { 0 };
+        let l0 = self.q0_l0 + add_l0;
+        let l1 = self.q0_l1 + add_l1;
+        let l2 = self.q0_l2 + add_l2;
+        let misp = if add_l1 > 0 && self.q0_l2 > 0 && BUG_PUSH_FRONT_WRONG_LEVEL_APPEND {
+            true
+        } else {
+            self.q0_misplaced_l1 && l1 > 0
+        };
+        let new_front = if l0 > 0 {
+            0
+        } else if !misp && l1 > 0 {
+            1
+        } else if l2 > 0 {
+            2
+        } else if l1 > 0 {
+            1
+        } else {
+            INF
+        };
+        Self {
+            ..self,
+            w0_inflight: 0,
+            expanded: self.expanded + 1,
+            queue_len: self.queue_len + n_tot,
+            activity: if n_tot > 0 { self.activity + 1 } else { self.activity },
+            q0_slot_rows: self.q0_slot_rows + n_sr,
+            q0_state_rows: self.q0_state_rows + n_st,
+            q0_slots_len: self.q0_slots_len + self.p_slots_len,
+            q0_states_len: self.q0_states_len + self.p_states_len,
+            q0_meta_len: self.q0_meta_len + n_tot,
+            q0_l0: l0,
+            q0_l1: l1,
+            q0_l2: l2,
+            q0_misplaced_l1: misp,
+            q0_front_lvl: new_front,
+            p_slot_rows: 0,
+            p_state_rows: 0,
+            p_slots_len: 0,
+            p_states_len: 0,
+            p_meta_len: 0,
+            p_lvl: INF,
+            w0_is_row: false,
+            w0_lvl: INF,
+            w0_materialized: false,
+        }
+    }
+
+    action seed_q0_level2(self) -> State {
+        require !self.adopted && !self.paused && !self.stop;
+        require self.distinct < MAX_DISTINCT;
+        let l2 = self.q0_l2 + 1;
+        let new_front = if self.q0_l0 > 0 {
+            0
+        } else if !self.q0_misplaced_l1 && self.q0_l1 > 0 {
+            1
+        } else {
+            2
+        };
+        Self {
+            ..self,
+            distinct: self.distinct + 1,
+            queue_len: self.queue_len + 1,
+            activity: self.activity + 1,
+            q0_slot_rows: self.q0_slot_rows + 1,
+            q0_slots_len: self.q0_slots_len + self.width,
+            q0_meta_len: self.q0_meta_len + 1,
+            q0_l2: l2,
+            q0_front_lvl: new_front,
+        }
+    }
+
+    action term_capture_epoch(self) -> State {
+        require !self.adopted && !self.paused && !self.stop && self.term_phase == 0;
+        require self.q0_meta_len == 0 && self.q1_meta_len == 0;
+        Self {
+            ..self,
+            term_phase: 1,
+            term_epoch: self.activity,
+        }
+    }
+
+    action term_observe_inflight_zero(self) -> State {
+        require !self.adopted && !self.paused && !self.stop && self.term_phase == 1;
+        require self.w0_inflight + self.w1_inflight == 0;
+        Self {
+            ..self,
+            term_phase: 2,
+        }
+    }
+
+    action term_decide_stop(self) -> State {
+        require !self.adopted && !self.paused && !self.stop && self.term_phase == 2;
+        require self.q0_meta_len == 0 && self.q1_meta_len == 0;
+        require BUG_ABA_PREMATURE_STOP || (self.queue_len == 0 && self.activity == self.term_epoch);
+        Self {
+            ..self,
+            stop: true,
+            term_phase: 0,
+        }
+    }
+
+    action term_abort(self) -> State {
+        require self.term_phase != 0;
+        Self {
+            ..self,
+            term_phase: 0,
+        }
+    }
+
+    action pause_requeue_aborted(self) -> State {
+        require !self.adopted && !self.paused && !self.stop && self.w0_inflight == 1;
+        let p_sr = self.p_slot_rows;
+        let p_st = self.p_state_rows;
+        let p_tot = self.p_meta_len;
+        let p_l0 = if p_tot > 0 && self.p_lvl == 0 { p_tot } else { 0 };
+        let p_l1 = if p_tot > 0 && self.p_lvl == 1 { p_tot } else { 0 };
+        let p_l2 = if p_tot > 0 && self.p_lvl == 2 { p_tot } else { 0 };
+        let requeued = if BUG_PAUSE_LOSES_ABORTED_ROW && self.w0_is_row { 0 } else { 1 };
+        let a_sr = if self.w0_is_row && requeued == 1 { 1 } else { 0 };
+        let a_st = if !self.w0_is_row && requeued == 1 { 1 } else { 0 };
+        let a_l0 = if requeued == 1 && self.w0_lvl == 0 { 1 } else { 0 };
+        let a_l1 = if requeued == 1 && self.w0_lvl == 1 { 1 } else { 0 };
+        let a_l2 = if requeued == 1 && self.w0_lvl == 2 { 1 } else { 0 };
+        let l0 = self.q0_l0 + p_l0 + a_l0;
+        let l1 = self.q0_l1 + p_l1 + a_l1;
+        let l2 = self.q0_l2 + p_l2 + a_l2;
+        let misp = self.q0_misplaced_l1 && l1 > 0;
+        let new_front = if l0 > 0 {
+            0
+        } else if !misp && l1 > 0 {
+            1
+        } else if l2 > 0 {
+            2
+        } else if l1 > 0 {
+            1
+        } else {
+            INF
+        };
+        Self {
+            ..self,
+            paused: true,
+            stop: true,
+            w0_inflight: 0,
+            queue_len: self.queue_len + p_tot + requeued,
+            activity: self.activity + 1,
+            q0_slot_rows: self.q0_slot_rows + p_sr + a_sr,
+            q0_state_rows: self.q0_state_rows + p_st + a_st,
+            q0_slots_len: self.q0_slots_len + self.p_slots_len + a_sr * self.width,
+            q0_states_len: self.q0_states_len + self.p_states_len + a_st,
+            q0_meta_len: self.q0_meta_len + p_tot + requeued,
+            q0_l0: l0,
+            q0_l1: l1,
+            q0_l2: l2,
+            q0_misplaced_l1: misp,
+            q0_front_lvl: new_front,
+            p_slot_rows: 0,
+            p_state_rows: 0,
+            p_slots_len: 0,
+            p_states_len: 0,
+            p_meta_len: 0,
+            p_lvl: INF,
+            w0_is_row: false,
+            w0_lvl: INF,
+            w0_materialized: false,
+        }
+    }
+
+    action publish_fault(self, kind: Int, materialize: Bool) -> State {
+        require !self.adopted && !self.paused && !self.stop && self.w0_inflight == 1 && self.fault_kind == 0;
+        require 1 <= kind && kind <= 4;
+        require materialize || BUG_FAULT_WITHOUT_MATERIALIZE;
+        let mat_now = self.w0_materialized || materialize;
+        Self {
+            ..self,
+            stop: true,
+            fault_kind: kind,
+            fault_from_row: self.w0_is_row,
+            fault_materialized: if self.w0_is_row { mat_now } else { true },
+            w0_materialized: mat_now,
+        }
+    }
+
+    action adopt_queues(self) -> State {
+        require !self.adopted && self.w0_inflight + self.w1_inflight == 0 && self.p_meta_len == 0;
+        let take_q1 = !BUG_ABSORB_DROPS_WORKER_QUEUE;
+        let a_sr = self.q0_slot_rows + if take_q1 { self.q1_slot_rows } else { 0 };
+        let a_st = self.q0_state_rows + if take_q1 { self.q1_state_rows } else { 0 };
+        let a_sl = self.q0_slots_len + if take_q1 { self.q1_slots_len } else { 0 };
+        let a_stl = self.q0_states_len + if take_q1 { self.q1_states_len } else { 0 };
+        let a_m = self.q0_meta_len + if take_q1 { self.q1_meta_len } else { 0 };
+        Self {
+            ..self,
+            adopted: true,
+            q0_slot_rows: 0,
+            q0_state_rows: 0,
+            q0_slots_len: 0,
+            q0_states_len: 0,
+            q0_meta_len: 0,
+            q0_l0: 0,
+            q0_l1: 0,
+            q0_l2: 0,
+            q0_misplaced_l1: false,
+            q0_front_lvl: INF,
+            q1_slot_rows: 0,
+            q1_state_rows: 0,
+            q1_slots_len: 0,
+            q1_states_len: 0,
+            q1_meta_len: 0,
+            q1_front_lvl: INF,
+            q1_min_lvl: INF,
+            a_slot_rows: a_sr,
+            a_state_rows: a_st,
+            a_slots_len: a_sl,
+            a_states_len: a_stl,
+            a_meta_len: a_m,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.w0_pop_q0_row(),
+            self.w0_pop_q0_state(),
+            self.w1_steal_q0_row(),
+            self.w1_commit_done(),
+            self.w1_commit_spawn_q1(),
+            self.w0_push_pending_row(),
+            self.w0_drop_last_pending_row(),
+            self.w0_commit_to_q0(),
+            self.seed_q0_level2(),
+            self.term_capture_epoch(),
+            self.term_observe_inflight_zero(),
+            self.term_decide_stop(),
+            self.term_abort(),
+            self.pause_requeue_aborted(),
+            any kind in 1..=4 { self.publish_fault(kind, true) },
+            any kind in 1..=4 { self.publish_fault(kind, false) },
+            self.adopt_queues(),
+        }
+    }
+
+    fn alignment_ok(self) -> Bool {
+        align_ok(self.width, self.q0_slot_rows, self.q0_state_rows, self.q0_slots_len, self.q0_states_len, self.q0_meta_len)
+            && align_ok(self.width, self.q1_slot_rows, self.q1_state_rows, self.q1_slots_len, self.q1_states_len, self.q1_meta_len)
+            && align_ok(self.width, self.p_slot_rows, self.p_state_rows, self.p_slots_len, self.p_states_len, self.p_meta_len)
+            && align_ok(self.width, self.a_slot_rows, self.a_state_rows, self.a_slots_len, self.a_states_len, self.a_meta_len)
+    }
+
+    fn front_level_exact(self) -> Bool {
+        let q0_min = bucket_min(self.q0_l0, self.q0_l1, self.q0_l2);
+        self.q0_l0 >= 0
+            && self.q0_l1 >= 0
+            && self.q0_l2 >= 0
+            && self.q0_l0 + self.q0_l1 + self.q0_l2 == self.q0_meta_len
+            && !self.q0_misplaced_l1
+            && front_ok(self.q0_meta_len, self.q0_front_lvl, q0_min)
+            && front_ok(self.q1_meta_len, self.q1_front_lvl, self.q1_min_lvl)
+            && (if self.p_meta_len == 0 {
+                self.p_lvl == INF
+            } else {
+                0 <= self.p_lvl && self.p_lvl <= 2
+            })
+            && (if self.w0_inflight == 0 {
+                self.w0_lvl == INF
+            } else {
+                0 <= self.w0_lvl && self.w0_lvl <= 2
+            })
+    }
+
+    fn conservation_ok(self) -> Bool {
+        let inflight = self.w0_inflight + self.w1_inflight;
+        let sum_q = self.q0_meta_len + self.q1_meta_len + self.a_meta_len;
+        self.queue_len == sum_q
+            && 0 <= self.w0_inflight
+            && self.w0_inflight <= 1
+            && 0 <= self.w1_inflight
+            && self.w1_inflight <= 1
+            && self.expanded >= 0
+            && self.dropped >= 0
+            && self.distinct >= 1
+            && self.distinct <= MAX_DISTINCT
+            && self.expanded + inflight + self.queue_len + self.p_meta_len + self.dropped == self.distinct
+            && (if self.w0_inflight == 0 { self.p_meta_len == 0 } else { self.p_meta_len >= 0 })
+            && (if self.adopted { self.q0_meta_len == 0 && self.q1_meta_len == 0 } else { self.a_meta_len == 0 })
+            && (if self.term_phase == 1 {
+                self.term_epoch <= self.activity && (self.queue_len == 0 || self.term_epoch < self.activity)
+            } else if self.term_phase == 2 {
+                self.term_epoch <= self.activity
+                    && (self.queue_len == 0 || self.term_epoch < self.activity)
+                    && (inflight == 0 || self.term_epoch < self.activity)
+            } else {
+                true
+            })
+    }
+
+    fn fault_materialized_ok(self) -> Bool {
+        self.fault_kind == 0 || !self.fault_from_row || self.fault_materialized
+    }
+
+    fn no_premature_stop(self) -> Bool {
+        !self.stop
+            || self.paused
+            || self.fault_kind != 0
+            || (self.w0_inflight + self.w1_inflight == 0 && self.queue_len == 0)
+    }
+}
+
+model bug_drop_last_forgets_slots {
+    const BUG_DROP_LAST_FORGETS_SLOTS = true;
+    const BUG_PUSH_FRONT_WRONG_LEVEL_APPEND = false;
+    const BUG_PAUSE_LOSES_ABORTED_ROW = false;
+    const BUG_FAULT_WITHOUT_MATERIALIZE = false;
+    const BUG_ABSORB_DROPS_WORKER_QUEUE = false;
+    const BUG_ABA_PREMATURE_STOP = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::alignment_ok, State::front_level_exact, State::conservation_ok, State::fault_materialized_ok, State::no_premature_stop];
+    deadlock = false;
+    expect = invariant(State::alignment_ok);
+}
+
+model bug_push_front_wrong_level_append {
+    const BUG_DROP_LAST_FORGETS_SLOTS = false;
+    const BUG_PUSH_FRONT_WRONG_LEVEL_APPEND = true;
+    const BUG_PAUSE_LOSES_ABORTED_ROW = false;
+    const BUG_FAULT_WITHOUT_MATERIALIZE = false;
+    const BUG_ABSORB_DROPS_WORKER_QUEUE = false;
+    const BUG_ABA_PREMATURE_STOP = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::alignment_ok, State::front_level_exact, State::conservation_ok, State::fault_materialized_ok, State::no_premature_stop];
+    deadlock = false;
+    expect = invariant(State::front_level_exact);
+}
+
+model bug_pause_loses_aborted_row {
+    const BUG_DROP_LAST_FORGETS_SLOTS = false;
+    const BUG_PUSH_FRONT_WRONG_LEVEL_APPEND = false;
+    const BUG_PAUSE_LOSES_ABORTED_ROW = true;
+    const BUG_FAULT_WITHOUT_MATERIALIZE = false;
+    const BUG_ABSORB_DROPS_WORKER_QUEUE = false;
+    const BUG_ABA_PREMATURE_STOP = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::alignment_ok, State::front_level_exact, State::conservation_ok, State::fault_materialized_ok, State::no_premature_stop];
+    deadlock = false;
+    expect = invariant(State::conservation_ok);
+}
+
+model bug_fault_without_materialize {
+    const BUG_DROP_LAST_FORGETS_SLOTS = false;
+    const BUG_PUSH_FRONT_WRONG_LEVEL_APPEND = false;
+    const BUG_PAUSE_LOSES_ABORTED_ROW = false;
+    const BUG_FAULT_WITHOUT_MATERIALIZE = true;
+    const BUG_ABSORB_DROPS_WORKER_QUEUE = false;
+    const BUG_ABA_PREMATURE_STOP = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::alignment_ok, State::front_level_exact, State::conservation_ok, State::fault_materialized_ok, State::no_premature_stop];
+    deadlock = false;
+    expect = invariant(State::fault_materialized_ok);
+}
+
+model bug_absorb_drops_worker_queue {
+    const BUG_DROP_LAST_FORGETS_SLOTS = false;
+    const BUG_PUSH_FRONT_WRONG_LEVEL_APPEND = false;
+    const BUG_PAUSE_LOSES_ABORTED_ROW = false;
+    const BUG_FAULT_WITHOUT_MATERIALIZE = false;
+    const BUG_ABSORB_DROPS_WORKER_QUEUE = true;
+    const BUG_ABA_PREMATURE_STOP = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::alignment_ok, State::front_level_exact, State::conservation_ok, State::fault_materialized_ok, State::no_premature_stop];
+    deadlock = false;
+    expect = invariant(State::conservation_ok);
+}
+
+model bug_aba_premature_stop {
+    const BUG_DROP_LAST_FORGETS_SLOTS = false;
+    const BUG_PUSH_FRONT_WRONG_LEVEL_APPEND = false;
+    const BUG_PAUSE_LOSES_ABORTED_ROW = false;
+    const BUG_FAULT_WITHOUT_MATERIALIZE = false;
+    const BUG_ABSORB_DROPS_WORKER_QUEUE = false;
+    const BUG_ABA_PREMATURE_STOP = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::alignment_ok, State::front_level_exact, State::conservation_ok, State::fault_materialized_ok, State::no_premature_stop];
+    deadlock = false;
+    expect = invariant(State::no_premature_stop);
+}
+
+model fixed_parallel_flat_queue {
+    const BUG_DROP_LAST_FORGETS_SLOTS = false;
+    const BUG_PUSH_FRONT_WRONG_LEVEL_APPEND = false;
+    const BUG_PAUSE_LOSES_ABORTED_ROW = false;
+    const BUG_FAULT_WITHOUT_MATERIALIZE = false;
+    const BUG_ABSORB_DROPS_WORKER_QUEUE = false;
+    const BUG_ABA_PREMATURE_STOP = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::alignment_ok, State::front_level_exact, State::conservation_ok, State::fault_materialized_ok, State::no_premature_stop];
+    deadlock = false;
+    expect = ok;
+}

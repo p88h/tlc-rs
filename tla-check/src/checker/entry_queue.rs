@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use tla_eval::state::StateMut;
 
+use super::flat_queue::{FlatRowQueue, RowMeta};
 use crate::store::{RamSlabBudget, RawQueueEntry, SideTable, SlabQueue};
 
 #[derive(Clone)]
@@ -28,13 +29,6 @@ impl Entry {
             state: raw.3,
         }
     }
-}
-
-struct RowMeta {
-    loc: usize,
-    fingerprint: u64,
-    level: u32,
-    slots: bool,
 }
 
 struct FlatRows {
@@ -81,6 +75,31 @@ impl EntryQueue {
         }
     }
 
+    pub(crate) fn from_flat_queues(width: usize, queues: Vec<FlatRowQueue>) -> EntryQueue {
+        let mut parts = Vec::new();
+        for q in queues {
+            parts.extend(q.into_level_parts());
+        }
+        parts.sort_by_key(|(level, _, _, _)| *level);
+        let mut meta = VecDeque::new();
+        let mut slots = VecDeque::new();
+        let mut states = VecDeque::new();
+        for (_, qm, qs, qst) in parts {
+            meta.extend(qm);
+            slots.extend(qs);
+            states.extend(qst);
+        }
+        EntryQueue {
+            inner: SlabQueue::default(),
+            rows: Some(FlatRows {
+                width,
+                meta,
+                slots,
+                states,
+            }),
+        }
+    }
+
     pub(crate) fn adopt_rows(&mut self, width: usize) {
         let mut rows = FlatRows {
             width,
@@ -93,7 +112,7 @@ impl EntryQueue {
                 loc: entry.loc,
                 fingerprint: entry.fingerprint,
                 level: entry.level,
-                slots: false,
+                is_slots: false,
             });
             rows.states.push_back(entry.state);
         }
@@ -108,7 +127,7 @@ impl EntryQueue {
             loc,
             fingerprint,
             level,
-            slots: true,
+            is_slots: true,
         });
         rows.slots.extend(row.iter().copied());
     }
@@ -127,7 +146,7 @@ impl EntryQueue {
             loc,
             fingerprint,
             level,
-            slots: true,
+            is_slots: true,
         });
         for &word in row.iter().rev() {
             rows.slots.push_front(word);
@@ -141,7 +160,7 @@ impl EntryQueue {
             loc: entry.loc,
             fingerprint: entry.fingerprint,
             level: entry.level,
-            slots: false,
+            is_slots: false,
         });
         rows.states.push_front(entry.state);
     }
@@ -161,7 +180,7 @@ impl EntryQueue {
                 loc: base_loc + offset,
                 fingerprint,
                 level,
-                slots: true,
+                is_slots: true,
             });
         }
         rows.slots.extend(flat_rows.iter().copied());
@@ -182,7 +201,7 @@ impl EntryQueue {
         if let Some(rows) = self.rows.as_mut() {
             let mut bulk = 0usize;
             for meta in rows.meta.iter() {
-                if bulk >= max || !meta.slots || meta.level != level {
+                if bulk >= max || !meta.is_slots || meta.level != level {
                     break;
                 }
                 parents.push((meta.loc, meta.fingerprint, meta.level));
@@ -238,7 +257,7 @@ impl EntryQueue {
             return self.dequeue().map(Taken::State);
         };
         let meta = rows.meta.pop_front()?;
-        if meta.slots {
+        if meta.is_slots {
             row.clear();
             row.extend(rows.slots.drain(..rows.width));
             return Some(Taken::Row {
@@ -264,7 +283,7 @@ impl EntryQueue {
                     loc: entry.loc,
                     fingerprint: entry.fingerprint,
                     level: entry.level,
-                    slots: false,
+                    is_slots: false,
                 });
                 rows.states.push_back(entry.state);
             }

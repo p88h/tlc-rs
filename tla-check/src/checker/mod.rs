@@ -12,6 +12,7 @@ mod fault;
 mod flat;
 mod flat_level;
 mod flat_plan;
+mod flat_queue;
 mod flat_trace;
 mod init;
 mod liveness;
@@ -22,6 +23,7 @@ mod replay_expansion;
 mod summary;
 mod thrown;
 mod worker;
+mod worker_queues;
 
 use std::path::PathBuf;
 use std::sync::Arc;

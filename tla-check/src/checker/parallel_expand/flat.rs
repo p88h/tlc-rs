@@ -53,6 +53,7 @@ pub(in crate::checker) struct FlatWorker {
     out: Vec<u64>,
     scratch: Vec<u64>,
     model: Vec<bool>,
+    dummy: Arc<StateMut>,
     flat: u64,
     interpreted: u64,
     outside: u64,
@@ -78,11 +79,32 @@ impl FlatWorker {
             out: Vec::new(),
             scratch: vec![0; slots],
             model: Vec::new(),
+            dummy: Arc::new(StateMut::from_values(Vec::new())),
             flat: 0,
             interpreted: 0,
             outside: 0,
             trapped: 0,
         }
+    }
+
+    #[inline]
+    pub(in crate::checker) fn width(&self) -> usize {
+        self.layout.slots()
+    }
+
+    #[inline]
+    pub(in crate::checker) fn row_buf(&mut self) -> &mut Vec<u64> {
+        &mut self.row
+    }
+
+    #[inline]
+    pub(super) fn row(&self) -> &[u64] {
+        &self.row
+    }
+
+    #[inline]
+    pub(super) fn dummy(&self) -> &Arc<StateMut> {
+        &self.dummy
     }
 
     pub(in crate::checker) fn flush(&self) {
@@ -98,7 +120,7 @@ impl FlatWorker {
             .fetch_add(self.trapped, Ordering::Relaxed);
     }
 
-    pub(super) fn prepare(&mut self, entry: &Entry) -> Option<usize> {
+    pub(super) fn prepare_state(&mut self, entry: &Entry) -> Option<usize> {
         let slots = self.layout.slots();
         let mut values = Vec::with_capacity(slots);
         for value in entry.state.values() {
@@ -109,6 +131,11 @@ impl FlatWorker {
             self.interpreted += 1;
             return None;
         }
+        self.prepare_row()
+    }
+
+    pub(super) fn prepare_row(&mut self) -> Option<usize> {
+        let slots = self.layout.slots();
         self.out.clear();
         let count = match self.engine.successors(&self.row, &mut self.out) {
             Ok(count) => count,
@@ -151,7 +178,15 @@ impl FlatWorker {
         true
     }
 
-    fn decode(&self) -> Arc<StateMut> {
+    pub(super) fn decode_row(&self) -> Arc<StateMut> {
+        let values = self
+            .layout
+            .decode(&self.row)
+            .unwrap_or_else(|error| panic!("the flat queue holds a bad row: {error}"));
+        Arc::new(StateMut::from_values(values))
+    }
+
+    fn decode_scratch(&self) -> Arc<StateMut> {
         let values = self
             .layout
             .decode(&self.scratch)
@@ -199,6 +234,9 @@ pub(super) fn successors(
             .extend_from_slice(&worker.out[index * slots..(index + 1) * slots]);
         let inside = worker.model[index];
         let res = successor(worker, adapter, inside);
+        if res.is_err() {
+            adapter.materialize_current(worker);
+        }
         adapter.settle(res)?;
     }
     Ok(())
@@ -206,7 +244,6 @@ pub(super) fn successors(
 
 fn successor(worker: &mut FlatWorker, adapter: &mut Adapter<'_>, inside: bool) -> VResult<()> {
     let mut unseen = true;
-    let mut decoded: Option<Arc<StateMut>> = None;
     if inside {
         let fingerprint = match worker.fingerprint(&adapter.tool.fp64, &worker.scratch) {
             Ok(fp) => fp,
@@ -224,22 +261,21 @@ fn successor(worker: &mut FlatWorker, adapter: &mut Adapter<'_>, inside: bool) -
                     .fetch_max(next_level, Ordering::Relaxed);
             }
             adapter.unseen += 1;
-            let state = worker.decode();
-            adapter.pending.push(Entry {
-                state: Arc::clone(&state),
-                loc: adapter.current.loc,
+            adapter.pending.push_row(
+                adapter.current.loc,
                 fingerprint,
-                level: next_level,
-            });
-            decoded = Some(state);
+                next_level,
+                &worker.scratch,
+            );
         }
         unseen = !seen;
     }
     if unseen {
         let (violated, doubtful) = worker.invariants_fail();
         if violated || doubtful {
+            adapter.materialize_current(worker);
             let pushed = inside && unseen;
-            let state = decoded.unwrap_or_else(|| worker.decode());
+            let state = worker.decode_scratch();
             adapter.last_succ = Some(State::Mut(state));
             let found = adapter.check_invariants(pushed)?;
             if found {
