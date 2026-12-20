@@ -301,6 +301,12 @@ impl Checker {
 
     /// `modelCheckImpl()`.
     fn model_check_impl(&mut self) -> i32 {
+        if self.flat_choice.kind == crate::engine::EngineKind::Metal
+            && self.flat_choice.factory.is_none()
+        {
+            self.flat_refused = Some("Error: Metal needs tlc-rs-jit on macOS aarch64.".into());
+            return ec::NO_ERROR;
+        }
         // `TLC.isBFS()`: com `-dfid` o jar constrói o `DFIDModelChecker`, e o caminho é outro.
         if let Some(max) = self.dfid {
             if let Err(msg) = self.arm_flat() {

@@ -19,6 +19,7 @@ fn native(_args: &[Value]) -> VResult<Value> {
 }
 
 fn mixed_values() -> Vec<Value> {
+    let _gate = tla_intern::exclusive();
     let id = SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("tlcrs-extkind-{}-{id}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("mkdir");

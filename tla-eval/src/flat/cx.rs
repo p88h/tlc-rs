@@ -3,16 +3,15 @@ use std::collections::HashSet;
 use tla_flat::{BinOp, Op, Reg, Region, UnOp};
 use tla_layout::{FiniteType, Kind, StateLayout};
 use tla_sema::ast::*;
-use tla_sema::graph::{Data, Nid};
-use tla_value::error::catch_throwable;
+use tla_sema::graph::Nid;
 use tla_value::Value;
 
 use super::builder::Builder;
 use super::convert::{encode_all, encode_one, encode_opt, partial, plan, Conv, ABSENT};
+use super::fold::is_foldable_value;
 use super::value::{Env, Place, Res, Sv};
 use crate::context::Context;
 use crate::obj::Obj;
-use crate::opcode::eval_control;
 use crate::state::State;
 use crate::tool::ToolInner;
 
@@ -39,8 +38,7 @@ pub(super) struct Cx<'a> {
     pub in_action: bool,
     pub sink: Option<(Reg, u32)>,
     pub label: String,
-    pub purity: std::collections::HashMap<Nid, bool>,
-    pub visiting: HashSet<Nid>,
+    pub purity: super::purity::FoldPurity,
 }
 
 impl<'a> Cx<'a> {
@@ -50,6 +48,7 @@ impl<'a> Cx<'a> {
         vars: Vec<Nid>,
         substituted: HashSet<Nid>,
     ) -> Cx<'a> {
+        let purity = super::purity::FoldPurity::build(tool, &substituted);
         Cx {
             tool,
             layout,
@@ -65,8 +64,7 @@ impl<'a> Cx<'a> {
             in_action: false,
             sink: None,
             label: String::new(),
-            purity: std::collections::HashMap::new(),
-            visiting: HashSet::new(),
+            purity,
         }
     }
 
@@ -111,61 +109,6 @@ impl<'a> Cx<'a> {
         FiniteType::bool()
     }
 
-    pub fn fold(&mut self, node: Nid, env: &Env) -> Option<Value> {
-        if node.is_null() || self.tool.sema.node(node).lvl.level != CONSTANT_LEVEL {
-            return None;
-        }
-        if self.impure(node, 0) {
-            return None;
-        }
-        let runtime = env.runtime();
-        if self.mentions(node, &runtime, 0) {
-            return None;
-        }
-        let mut ctx = self.con.clone();
-        for (sym, value) in env.consts() {
-            ctx = ctx.cons(sym, Obj::Value(value));
-        }
-        let tool = self.tool;
-        let empty = self.empty.clone();
-        let value =
-            catch_throwable(|| tool.eval(node, &ctx, &empty, Some(&empty), eval_control::CLEAR))
-                .ok()?;
-        if matches!(value, Value::Ext(_) | Value::Undef | Value::Null) {
-            return None;
-        }
-        Some(value)
-    }
-
-    fn mentions(&self, node: Nid, runtime: &HashSet<Nid>, depth: usize) -> bool {
-        if node.is_null() {
-            return false;
-        }
-        if depth > MAX_DEPTH {
-            return true;
-        }
-        match &self.tool.sema.node(node).data {
-            Data::At { .. } => true,
-            Data::Label(label) => self.mentions(label.body, runtime, depth + 1),
-            Data::LetIn(let_in) => {
-                let_in
-                    .op_defs
-                    .iter()
-                    .any(|&def| self.mentions(self.tool.sema.op_def(def).body, runtime, depth + 1))
-                    || self.mentions(let_in.body, runtime, depth + 1)
-            }
-            Data::OpAppl(appl) => {
-                runtime.contains(&appl.operator)
-                    || appl
-                        .operands
-                        .iter()
-                        .chain(appl.ranges.iter())
-                        .any(|&child| self.mentions(child, runtime, depth + 1))
-            }
-            _ => false,
-        }
-    }
-
     pub fn resolve(&mut self, op: Nid, env: &Env, primed: bool) -> Res<Resolved> {
         if let Some((node, scope)) = env.lazy(op) {
             return Ok(Resolved::Body(node, scope));
@@ -174,7 +117,7 @@ impl<'a> Cx<'a> {
             return Ok(Resolved::Value(sv.clone()));
         }
         if let Some(Obj::Value(value)) = self.con.lookup_ref(op) {
-            if !matches!(value, Value::Ext(_) | Value::Undef | Value::Null) {
+            if is_foldable_value(value) {
                 return Ok(Resolved::Value(Sv::Const(value.clone())));
             }
         }
@@ -191,9 +134,7 @@ impl<'a> Cx<'a> {
             return Err("the operator sits under an INSTANCE substitution".to_string());
         }
         match self.tool.lookup(op, &Context::empty(), false) {
-            Obj::Value(value) if !matches!(value, Value::Ext(_) | Value::Undef | Value::Null) => {
-                Ok(Resolved::Value(Sv::Const(value)))
-            }
+            Obj::Value(value) if is_foldable_value(&value) => Ok(Resolved::Value(Sv::Const(value))),
             Obj::Node(node) => {
                 let target = if node == op { op } else { node };
                 if self.tool.sema.kind(target) != USER_DEFINED_OP_KIND {

@@ -130,6 +130,10 @@ impl FingerprintKernel {
         Ok(())
     }
 
+    pub(crate) fn errors_buffer(&self) -> &ProtocolObject<dyn MTLBuffer> {
+        &self.errors_buf
+    }
+
     #[allow(dead_code)]
     pub(crate) fn fingerprint_device(
         &mut self,

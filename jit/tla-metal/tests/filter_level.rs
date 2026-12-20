@@ -174,3 +174,41 @@ fn expand_filter_level_detects_gpu_invariant_violation() {
         }
     );
 }
+
+#[test]
+fn expand_filter_level_does_not_mutate_visited_when_fingerprint_traps() {
+    if !available() {
+        return;
+    }
+    let mut next = Program::new(1);
+    next.regs = 1;
+    next.body = vec![
+        Op::Const { dst: 0, value: 99 },
+        Op::Store {
+            addr: Addr::at(Region::Next, 0),
+            src: 0,
+        },
+        Op::Emit,
+    ];
+    let compiled = Compiled {
+        next,
+        predicates: Vec::new(),
+    };
+    let ops = vec![4u32, 0, 1, 0, 4, 0];
+    let blob = [0u8, 0, 0, 0, 0, 0, 0, 0];
+    let fp64 = Fp64::from_index(0).expect("poly");
+    let tables: Vec<u64> = fp64.byte_tables().iter().flatten().copied().collect();
+    let mut metal = Metal::new(compiled).expect("metal");
+    metal
+        .prepare_fp_program(&ops, &blob, 8, 1, fp64.irred_poly(), &tables)
+        .expect("prepare");
+    let mut out = Vec::new();
+    let mut parents = Vec::new();
+    let mut fps = Vec::new();
+    let mut parent_counts = Vec::new();
+    let err = metal.expand_filter_level(&[0], &mut out, &mut parents, &mut fps, &mut parent_counts);
+    assert!(err.is_err(), "expected fingerprint trap, got {err:?}");
+    let mut is_new = Vec::new();
+    metal.filter_new(&[0u64], &mut is_new).expect("filter_new");
+    assert_eq!(is_new, vec![true]);
+}

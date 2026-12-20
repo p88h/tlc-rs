@@ -11,7 +11,7 @@ use tla_value::Value;
 
 use super::support::{eval_error, ppr};
 use crate::opcode::eval_control;
-use crate::values::{OpLambdaValue, OpRcdValue, UserObj, UserValue};
+use crate::values::{UserObj, UserValue};
 
 /// `Sequences` como `UserObj`: `Seq(S)`, o conjunto das sequências sobre `S`, com um limite de
 /// tamanho que as bibliotecas de TLA+ não usam (`Integer.MAX_VALUE`).
@@ -361,7 +361,7 @@ pub fn select_seq(args: &[Value]) -> VResult<Value> {
     if elems.is_empty() {
         return Ok(Value::tuple(Vec::new()));
     }
-    if OpLambdaValue::of(test).is_none() && OpRcdValue::of(test).is_none() {
+    if !test.is_op_value() {
         return Err(eval_error(
             ec::TLC_MODULE_ARGUMENT_ERROR,
             &["second", "SelectSeq", "operator", &ppr(test)?],

@@ -223,7 +223,10 @@ fn process_unlimited(request: &ProcessRequest) -> Outcome {
                 trace_file,
             } = &request.options.mode
             {
-                if request.options.engine.kind == crate::engine::EngineKind::Flat {
+                if matches!(
+                    request.options.engine.kind,
+                    crate::engine::EngineKind::Flat | crate::engine::EngineKind::Metal
+                ) {
                     return Outcome::Refused(
                         "Error: the flat engine cannot check this model: -simulate.".to_string(),
                     );

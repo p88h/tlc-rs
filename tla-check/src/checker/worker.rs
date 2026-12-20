@@ -132,16 +132,16 @@ impl Checker {
                         self.materialize(&mut failed_entry);
                         let _ = self.worker_failed(&failed_entry, cause, error);
                     }
+                    if self.done || tla_eval::modules::stop_requested() || self.queue.is_empty() {
+                        self.done = true;
+                        return;
+                    }
                     progress.maybe_report(
                         self.depth_for_reporting(),
                         self.total_generated(),
                         self.fps.len() as u64,
                         self.queue.len() as u64,
                     );
-                    if self.done || tla_eval::modules::stop_requested() || self.queue.is_empty() {
-                        self.done = true;
-                        return;
-                    }
                     continue;
                 }
             }

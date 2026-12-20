@@ -30,6 +30,7 @@ pub struct VisitedTable {
     flags_buf: Option<(Retained<ProtocolObject<dyn MTLBuffer>>, usize)>,
     args_buf: Retained<ProtocolObject<dyn MTLBuffer>>,
     overflow: Retained<ProtocolObject<dyn MTLBuffer>>,
+    zero_err: Retained<ProtocolObject<dyn MTLBuffer>>,
     len: u64,
 }
 
@@ -65,6 +66,8 @@ impl VisitedTable {
         let args_buf = buffer_u32(&device, 4)?;
         let overflow = buffer_u32(&device, 4)?;
         write_u32s(&overflow, &[0u32, 0u32]);
+        let zero_err = buffer_u32(&device, 4)?;
+        write_u32s(&zero_err, &[0u32]);
         Ok(VisitedTable {
             device,
             queue,
@@ -75,6 +78,7 @@ impl VisitedTable {
             flags_buf: None,
             args_buf,
             overflow,
+            zero_err,
             len: 0,
         })
     }
@@ -130,7 +134,7 @@ impl VisitedTable {
             .queue
             .commandBuffer()
             .ok_or_else(|| MetalError::Device("Metal refused a command buffer".into()))?;
-        self.encode_device(&command, fps, &flags_buf, n)?;
+        self.encode_device(&command, fps, &flags_buf, n, None)?;
         command.commit();
         wait_level(&self.device, &command, level_timeout_ms())?;
         if (read_u32_at(&self.overflow, 0) & 1) != 0 {
@@ -185,10 +189,12 @@ impl VisitedTable {
         fps: &ProtocolObject<dyn MTLBuffer>,
         flags_buf: &ProtocolObject<dyn MTLBuffer>,
         n: usize,
+        fp_errors: Option<&ProtocolObject<dyn MTLBuffer>>,
     ) -> MetalResult<()> {
         if n == 0 {
             return Ok(());
         }
+        let err_buf = fp_errors.unwrap_or(&self.zero_err);
         let encoder = command
             .computeCommandEncoder()
             .ok_or_else(|| MetalError::Device("Metal refused a compute encoder".into()))?;
@@ -199,6 +205,7 @@ impl VisitedTable {
             encoder.setBuffer_offset_atIndex(Some(flags_buf), 0, 2);
             encoder.setBuffer_offset_atIndex(Some(&self.overflow), 0, 3);
             encoder.setBuffer_offset_atIndex(Some(&self.args_buf), 0, 4);
+            encoder.setBuffer_offset_atIndex(Some(err_buf), 0, 5);
         }
         let tg = threadgroup_width(&self.pipeline, n);
         encoder.dispatchThreads_threadsPerThreadgroup(
@@ -375,9 +382,10 @@ kernel void insert_fps(
     device uint* flags [[buffer(2)]],
     device atomic_uint* overflow [[buffer(3)]],
     constant InsertArgs& args [[buffer(4)]],
+    device const uint* fp_errors [[buffer(5)]],
     uint gid [[thread_position_in_grid]]
 ) {
-    if (gid >= args.n) return;
+    if (gid >= args.n || fp_errors[0] != 0u) return;
     ulong key = fps[gid];
     uint klo = (uint)(key & 0xfffffffful);
     uint khi = (uint)(key >> 32);

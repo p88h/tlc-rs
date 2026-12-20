@@ -295,3 +295,21 @@ fn a_wrong_argument_type_is_wrapped_like_method_value_apply_does() {
         .unwrap_err();
     assert_eq!(overflow.class, ErrorClass::Eval);
 }
+
+#[test]
+fn select_seq_accepts_method_value_and_rejects_non_operator() {
+    fn always_true(args: &[Value]) -> tla_value::error::VResult<Value> {
+        assert_eq!(args.len(), 1);
+        Ok(Value::Bool(true))
+    }
+    let method = MethodValue::new(
+        always_true,
+        "public static BoolValue Test.AlwaysTrue(Value)",
+        0,
+    );
+    let seq = ints(&[1, 2]);
+    let selected = sequences::select_seq(&[seq.clone(), method]).expect("method value accepted");
+    assert_eq!(text(&selected), text(&seq));
+    let error = error_of(sequences::select_seq(&[seq, int(1)]));
+    assert_eq!(error.code, ec::TLC_MODULE_ARGUMENT_ERROR);
+}

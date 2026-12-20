@@ -74,3 +74,12 @@ test randomized_ast_fuzzing {
     shrink = true;
     expect = ok;
 }
+
+test adversarial_flat_compiled_parity {
+    ..adversarial_core_parity;
+    args = ["--compiled-flat"];
+    seeds = 12;
+    steps = 9;
+    shrink = true;
+    expect = ok;
+}

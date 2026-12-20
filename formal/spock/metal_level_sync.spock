@@ -1,0 +1,180 @@
+const MAX_TRACE: Nat;
+const BUG_SKIP_WATERMARK_SYNC: Bool;
+const BUG_IGNORE_FP_ERROR_IN_INSERT: Bool;
+const BUG_REPORT_BEFORE_DONE: Bool;
+
+struct State {
+    trace_len: Int,
+    gpu_visited_len: Int,
+    visited_synced_to: Int,
+    queue_len: Int,
+    done: Bool,
+    fp_trapped: Bool,
+    gpu_mutated_on_fp_trap: Bool,
+    stale_fast_dispatch: Bool,
+    trailing_progress: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            trace_len: 1,
+            gpu_visited_len: 0,
+            visited_synced_to: 0,
+            queue_len: 1,
+            done: false,
+            fp_trapped: false,
+            gpu_mutated_on_fp_trap: false,
+            stale_fast_dispatch: false,
+            trailing_progress: false,
+        }
+    }
+
+    action prepare_sync(self) -> State {
+        require !self.done && self.visited_synced_to < self.trace_len;
+        let delta = self.trace_len - self.visited_synced_to;
+        Self {
+            ..self,
+            gpu_visited_len: self.gpu_visited_len + delta,
+            visited_synced_to: self.trace_len,
+        }
+    }
+
+    action fast_level_ok(self, kept: Int) -> State {
+        require !self.done && self.queue_len > 0 && kept >= 0 && self.trace_len + kept <= MAX_TRACE;
+        let stale = self.visited_synced_to < self.trace_len;
+        require BUG_SKIP_WATERMARK_SYNC || !stale;
+        let next_q = if kept > 0 { kept } else { 0 };
+        let next_trace = self.trace_len + kept;
+        let next_sync = if stale { self.visited_synced_to } else { next_trace };
+        Self {
+            ..self,
+            trace_len: next_trace,
+            gpu_visited_len: self.gpu_visited_len + kept,
+            visited_synced_to: next_sync,
+            queue_len: next_q,
+            fp_trapped: false,
+            stale_fast_dispatch: self.stale_fast_dispatch || stale,
+        }
+    }
+
+    action fast_level_fp_trap(self) -> State {
+        require !self.done && self.queue_len > 0;
+        require BUG_SKIP_WATERMARK_SYNC || self.visited_synced_to == self.trace_len;
+        let mutated = BUG_IGNORE_FP_ERROR_IN_INSERT;
+        let next_gpu = if mutated { self.gpu_visited_len + 1 } else { self.gpu_visited_len };
+        Self {
+            ..self,
+            gpu_visited_len: next_gpu,
+            fp_trapped: true,
+            gpu_mutated_on_fp_trap: self.gpu_mutated_on_fp_trap || mutated,
+        }
+    }
+
+    action fallback_step(self, added: Int) -> State {
+        require !self.done && self.queue_len > 0 && added >= 0 && self.trace_len + added <= MAX_TRACE;
+        Self {
+            ..self,
+            trace_len: self.trace_len + added,
+            queue_len: added,
+        }
+    }
+
+    action finish_batch(self) -> State {
+        require !self.done && self.queue_len == 0;
+        let trailing = BUG_REPORT_BEFORE_DONE;
+        Self {
+            ..self,
+            done: true,
+            trailing_progress: self.trailing_progress || trailing,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.prepare_sync(),
+            self.fast_level_ok(0),
+            self.fast_level_ok(1),
+            self.fast_level_fp_trap(),
+            self.fallback_step(0),
+            self.fallback_step(1),
+            self.finish_batch(),
+        }
+    }
+
+    fn sync_inductive(self) -> Bool {
+        self.trace_len >= 1
+            && self.trace_len <= MAX_TRACE
+            && self.visited_synced_to >= 0
+            && self.visited_synced_to <= self.trace_len
+            && self.gpu_visited_len == self.visited_synced_to
+            && self.queue_len >= 0
+            && !self.gpu_mutated_on_fp_trap
+            && !self.stale_fast_dispatch
+            && !self.trailing_progress
+    }
+
+    fn no_gpu_mutation_on_fp_trap(self) -> Bool {
+        !self.gpu_mutated_on_fp_trap
+    }
+
+    fn no_stale_fast_dispatch(self) -> Bool {
+        !self.stale_fast_dispatch
+    }
+
+    fn no_trailing_progress(self) -> Bool {
+        !self.trailing_progress
+    }
+
+    fn visited_bounds(self) -> Bool {
+        self.visited_synced_to <= self.trace_len && self.gpu_visited_len >= 0
+    }
+}
+
+model bug_unsynced_fallback {
+    const MAX_TRACE = 4;
+    const BUG_SKIP_WATERMARK_SYNC = true;
+    const BUG_IGNORE_FP_ERROR_IN_INSERT = false;
+    const BUG_REPORT_BEFORE_DONE = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_stale_fast_dispatch];
+    deadlock = false;
+    expect = invariant(State::no_stale_fast_dispatch);
+}
+
+model bug_fp_trap_mutates_gpu {
+    const MAX_TRACE = 4;
+    const BUG_SKIP_WATERMARK_SYNC = false;
+    const BUG_IGNORE_FP_ERROR_IN_INSERT = true;
+    const BUG_REPORT_BEFORE_DONE = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_gpu_mutation_on_fp_trap];
+    deadlock = false;
+    expect = invariant(State::no_gpu_mutation_on_fp_trap);
+}
+
+model bug_trailing_progress {
+    const MAX_TRACE = 4;
+    const BUG_SKIP_WATERMARK_SYNC = false;
+    const BUG_IGNORE_FP_ERROR_IN_INSERT = false;
+    const BUG_REPORT_BEFORE_DONE = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_trailing_progress];
+    deadlock = false;
+    expect = invariant(State::no_trailing_progress);
+}
+
+model fixed_metal_level_sync {
+    const MAX_TRACE = 4;
+    const BUG_SKIP_WATERMARK_SYNC = false;
+    const BUG_IGNORE_FP_ERROR_IN_INSERT = false;
+    const BUG_REPORT_BEFORE_DONE = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::sync_inductive, State::no_gpu_mutation_on_fp_trap, State::no_stale_fast_dispatch, State::no_trailing_progress, State::visited_bounds];
+    deadlock = false;
+    expect = ok;
+}

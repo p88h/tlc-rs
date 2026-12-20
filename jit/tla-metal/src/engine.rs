@@ -258,8 +258,13 @@ impl Engine for Metal {
                 .encode_device(&command, &level.next, level.count)
                 .map_err(metal_trap)?
         };
+        let fp_errors = self
+            .fingerprint
+            .as_ref()
+            .expect("fingerprint prepared")
+            .errors_buffer();
         self.visited
-            .encode_device(&command, &fps_buf, &flags_buf, level.count)
+            .encode_device(&command, &fps_buf, &flags_buf, level.count, Some(fp_errors))
             .map_err(metal_trap)?;
         if let Some(pred) = &self.predicates_gpu {
             pred.encode_device(&command, &level.next, &flags_buf, level.count)

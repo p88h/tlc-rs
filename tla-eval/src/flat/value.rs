@@ -103,10 +103,11 @@ impl Env {
     }
 
     pub fn runtime(&self) -> HashSet<Nid> {
+        let mut seen = HashSet::new();
         let mut out = HashSet::new();
         let mut at = &self.0;
         while let Some(link) = at {
-            if !matches!(link.entry, Entry::Val(Sv::Const(_))) {
+            if seen.insert(link.sym) && !matches!(link.entry, Entry::Val(Sv::Const(_))) {
                 out.insert(link.sym);
             }
             at = &link.next.0;
@@ -115,11 +116,14 @@ impl Env {
     }
 
     pub fn consts(&self) -> Vec<(Nid, Value)> {
+        let mut seen = HashSet::new();
         let mut out = Vec::new();
         let mut at = &self.0;
         while let Some(link) = at {
-            if let Entry::Val(Sv::Const(value)) = &link.entry {
-                out.push((link.sym, value.clone()));
+            if seen.insert(link.sym) {
+                if let Entry::Val(Sv::Const(value)) = &link.entry {
+                    out.push((link.sym, value.clone()));
+                }
             }
             at = &link.next.0;
         }

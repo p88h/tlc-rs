@@ -1,0 +1,289 @@
+const BUG_BLOCK_CHOOSE: Bool;
+const BUG_SKIP_SCC_PROPAGATION: Bool;
+const BUG_SKIP_IMPURE_CHECKS: Bool;
+const BUG_SKIP_OP_ARG_MENTIONS: Bool;
+const BUG_ALLOW_CON_EXT_FOLD: Bool;
+
+type Kind =
+    | PureConst
+    | PureRecursive
+    | PureChoose
+    | ImpureOp
+    | HigherOrderParam
+    | OpArgImpure
+    | SubstInImpure
+    | OverrideImpure
+    | CachedImpureBody
+    | ConstDeclOverrideImpure
+    | BuiltInImpureOpArg
+    | StateVarOverrideImpure
+    | UnassignedConstDecl
+    | RuntimeOpArgMention
+    | ConExtClosure;
+
+struct State {
+    inspected: Bool,
+    selected: Kind,
+    cyclic: Bool,
+    local_pure_0: Bool,
+    local_pure_2: Bool,
+    node0_pure: Bool,
+    node1_pure: Bool,
+    node2_pure: Bool,
+    folded_node0: Bool,
+    folded_node2: Bool,
+    choose_blocked: Bool,
+    stale_runtime_fold: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            inspected: false,
+            selected: PureConst,
+            cyclic: false,
+            local_pure_0: false,
+            local_pure_2: false,
+            node0_pure: false,
+            node1_pure: false,
+            node2_pure: false,
+            folded_node0: false,
+            folded_node2: false,
+            choose_blocked: false,
+            stale_runtime_fold: false,
+        }
+    }
+
+    action classify(self, k: Kind, cyc: Bool, p0: Bool) -> State {
+        require !self.inspected;
+        let is_local_2 = match k {
+            PureConst => true,
+            PureRecursive => true,
+            PureChoose => !BUG_BLOCK_CHOOSE,
+            ImpureOp => false,
+            HigherOrderParam => false,
+            OpArgImpure => BUG_SKIP_IMPURE_CHECKS,
+            SubstInImpure => BUG_SKIP_IMPURE_CHECKS,
+            OverrideImpure => false,
+            CachedImpureBody => BUG_SKIP_IMPURE_CHECKS,
+            ConstDeclOverrideImpure => BUG_SKIP_IMPURE_CHECKS,
+            BuiltInImpureOpArg => BUG_SKIP_IMPURE_CHECKS,
+            StateVarOverrideImpure => BUG_SKIP_IMPURE_CHECKS,
+            UnassignedConstDecl => BUG_SKIP_IMPURE_CHECKS,
+            RuntimeOpArgMention => true,
+            ConExtClosure => true,
+        };
+        let n0 = if BUG_SKIP_SCC_PROPAGATION {
+            p0
+        } else if cyc {
+            p0 && is_local_2
+        } else {
+            p0 && is_local_2
+        };
+        let n1 = if BUG_SKIP_SCC_PROPAGATION {
+            true
+        } else if cyc {
+            p0 && is_local_2
+        } else {
+            is_local_2
+        };
+        let n2 = if BUG_SKIP_SCC_PROPAGATION {
+            is_local_2
+        } else if cyc {
+            p0 && is_local_2
+        } else {
+            is_local_2
+        };
+        let blocked = k == PureChoose && !is_local_2;
+        let mention = k == RuntimeOpArgMention;
+        let con_ext = k == ConExtClosure;
+        let fold_blocked = (mention && !BUG_SKIP_OP_ARG_MENTIONS) || (con_ext && !BUG_ALLOW_CON_EXT_FOLD);
+        let fold0 = n0 && !fold_blocked;
+        let fold2 = n2 && !fold_blocked;
+        let stale = (mention || con_ext) && (fold0 || fold2);
+        State {
+            inspected: true,
+            selected: k,
+            cyclic: cyc,
+            local_pure_0: p0,
+            local_pure_2: is_local_2,
+            node0_pure: n0,
+            node1_pure: n1,
+            node2_pure: n2,
+            folded_node0: fold0,
+            folded_node2: fold2,
+            choose_blocked: blocked,
+            stale_runtime_fold: stale,
+        }
+    }
+
+    action next(self) -> State {
+        any cyc: Bool {
+            any p0: Bool {
+                any {
+                    self.classify(PureConst, cyc, p0),
+                    self.classify(PureRecursive, cyc, p0),
+                    self.classify(PureChoose, cyc, p0),
+                    self.classify(ImpureOp, cyc, p0),
+                    self.classify(HigherOrderParam, cyc, p0),
+                    self.classify(OpArgImpure, cyc, p0),
+                    self.classify(SubstInImpure, cyc, p0),
+                    self.classify(OverrideImpure, cyc, p0),
+                    self.classify(CachedImpureBody, cyc, p0),
+                    self.classify(ConstDeclOverrideImpure, cyc, p0),
+                    self.classify(BuiltInImpureOpArg, cyc, p0),
+                    self.classify(StateVarOverrideImpure, cyc, p0),
+                    self.classify(UnassignedConstDecl, cyc, p0),
+                    self.classify(RuntimeOpArgMention, cyc, p0),
+                    self.classify(ConExtClosure, cyc, p0),
+                }
+            }
+        }
+    }
+
+    fn is_actually_pure(self) -> Bool {
+        self.selected == PureConst
+            || self.selected == PureRecursive
+            || self.selected == PureChoose
+            || self.selected == RuntimeOpArgMention
+            || self.selected == ConExtClosure
+    }
+
+    fn is_actually_foldable(self) -> Bool {
+        self.selected == PureConst
+            || self.selected == PureRecursive
+            || self.selected == PureChoose
+    }
+
+    fn purity_inductive(self) -> Bool {
+        if !self.inspected {
+            !self.local_pure_0
+                && !self.local_pure_2
+                && !self.node0_pure
+                && !self.node1_pure
+                && !self.node2_pure
+                && !self.folded_node0
+                && !self.folded_node2
+                && !self.choose_blocked
+                && !self.stale_runtime_fold
+        } else {
+            self.local_pure_2 == self.is_actually_pure()
+                && self.node0_pure == (self.local_pure_0 && self.local_pure_2)
+                && self.node1_pure == (if self.cyclic { self.local_pure_0 && self.local_pure_2 } else { self.local_pure_2 })
+                && self.node2_pure == (if self.cyclic { self.local_pure_0 && self.local_pure_2 } else { self.local_pure_2 })
+                && self.folded_node0 == (self.node0_pure && self.is_actually_foldable())
+                && self.folded_node2 == (self.node2_pure && self.is_actually_foldable())
+                && !self.choose_blocked
+                && !self.stale_runtime_fold
+        }
+    }
+
+    fn no_impure_fold(self) -> Bool {
+        (!self.folded_node0 && !self.folded_node2) || self.is_actually_pure()
+    }
+
+    fn choose_and_recursive_foldable(self) -> Bool {
+        !self.choose_blocked && (
+            !self.inspected
+            || !(self.selected == PureRecursive || self.selected == PureChoose)
+            || (
+                (!self.local_pure_0 || self.folded_node0)
+                && ((self.cyclic && !self.local_pure_0) || self.folded_node2)
+            )
+        )
+    }
+
+    fn scc_monotone(self) -> Bool {
+        (!self.node0_pure || (self.local_pure_0 && self.node1_pure))
+            && (!self.node1_pure || self.node2_pure)
+            && (!self.cyclic || !self.node2_pure || self.node0_pure)
+    }
+
+    fn no_stale_runtime_fold(self) -> Bool {
+        !self.stale_runtime_fold
+    }
+}
+
+model bug_block_choose {
+    const BUG_BLOCK_CHOOSE = true;
+    const BUG_SKIP_SCC_PROPAGATION = false;
+    const BUG_SKIP_IMPURE_CHECKS = false;
+    const BUG_SKIP_OP_ARG_MENTIONS = false;
+    const BUG_ALLOW_CON_EXT_FOLD = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::choose_and_recursive_foldable];
+    deadlock = false;
+    expect = invariant(State::choose_and_recursive_foldable);
+}
+
+model bug_skip_scc_propagation {
+    const BUG_BLOCK_CHOOSE = false;
+    const BUG_SKIP_SCC_PROPAGATION = true;
+    const BUG_SKIP_IMPURE_CHECKS = false;
+    const BUG_SKIP_OP_ARG_MENTIONS = false;
+    const BUG_ALLOW_CON_EXT_FOLD = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::scc_monotone];
+    deadlock = false;
+    expect = invariant(State::scc_monotone);
+}
+
+model bug_skip_impure_checks {
+    const BUG_BLOCK_CHOOSE = false;
+    const BUG_SKIP_SCC_PROPAGATION = false;
+    const BUG_SKIP_IMPURE_CHECKS = true;
+    const BUG_SKIP_OP_ARG_MENTIONS = false;
+    const BUG_ALLOW_CON_EXT_FOLD = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_impure_fold];
+    deadlock = false;
+    expect = invariant(State::no_impure_fold);
+}
+
+model bug_stale_runtime_fold {
+    const BUG_BLOCK_CHOOSE = false;
+    const BUG_SKIP_SCC_PROPAGATION = false;
+    const BUG_SKIP_IMPURE_CHECKS = false;
+    const BUG_SKIP_OP_ARG_MENTIONS = true;
+    const BUG_ALLOW_CON_EXT_FOLD = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_stale_runtime_fold];
+    deadlock = false;
+    expect = invariant(State::no_stale_runtime_fold);
+}
+
+model bug_con_ext_fold {
+    const BUG_BLOCK_CHOOSE = false;
+    const BUG_SKIP_SCC_PROPAGATION = false;
+    const BUG_SKIP_IMPURE_CHECKS = false;
+    const BUG_SKIP_OP_ARG_MENTIONS = false;
+    const BUG_ALLOW_CON_EXT_FOLD = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::no_stale_runtime_fold];
+    deadlock = false;
+    expect = invariant(State::no_stale_runtime_fold);
+}
+
+model fixed_flat_fold_purity {
+    const BUG_BLOCK_CHOOSE = false;
+    const BUG_SKIP_SCC_PROPAGATION = false;
+    const BUG_SKIP_IMPURE_CHECKS = false;
+    const BUG_SKIP_OP_ARG_MENTIONS = false;
+    const BUG_ALLOW_CON_EXT_FOLD = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::purity_inductive,
+        State::no_impure_fold,
+        State::choose_and_recursive_foldable,
+        State::scc_monotone,
+        State::no_stale_runtime_fold,
+    ];
+    deadlock = false;
+    expect = ok;
+}

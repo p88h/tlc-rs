@@ -104,6 +104,48 @@ impl Context {
         }))
     }
 
+    pub fn without(&self, exclude: &std::collections::HashSet<Nid>) -> Context {
+        if exclude.is_empty() {
+            return self.clone();
+        }
+        let mut items = Vec::new();
+        let mut cur = self;
+        while let Some(link) = &cur.0 {
+            if !matches!(link.name, Some(name) if exclude.contains(&name)) {
+                items.push((link.name, link.value.clone()));
+            }
+            cur = &link.next;
+        }
+        let mut out = Context::empty();
+        for (name, value) in items.into_iter().rev() {
+            let mask = out.mask() | name.map_or(0, bit);
+            out = Context(Some(alloc_link(name, value, out, mask)));
+        }
+        out
+    }
+
+    pub fn collect_symbols_where(
+        &self,
+        mut pred: impl FnMut(&Obj) -> bool,
+    ) -> std::collections::HashSet<Nid> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = std::collections::HashSet::new();
+        let mut cur = self;
+        while let Some(link) = &cur.0 {
+            if let Some(name) = link.name {
+                if seen.insert(name) {
+                    if let Some(val) = &link.value {
+                        if pred(val) {
+                            out.insert(name);
+                        }
+                    }
+                }
+            }
+            cur = &link.next;
+        }
+        out
+    }
+
     pub fn branch(base: &Context) -> Context {
         Context(Some(alloc_link(None, None, base.clone(), base.mask())))
     }

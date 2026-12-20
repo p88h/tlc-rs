@@ -366,6 +366,39 @@ fn metal_needs_the_jit_binary_or_is_not_ready() {
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
+    let sim_opts = ProcessOptions {
+        mode: tla_check::Mode::Simulate {
+            trace_num: Some(1),
+            trace_file: None,
+        },
+        engine: EngineChoice {
+            kind: EngineKind::Metal,
+            factory: None,
+        },
+        ..ProcessOptions::default()
+    };
+    let spec = "---- MODULE SimMetal ----\nVARIABLE x\nInit == x = 0\nNext == x' = x\n====\n";
+    let sim = run_inline("SimMetal", spec, "INIT Init\nNEXT Next\n", sim_opts);
+    assert!(matches!(sim.outcome, Outcome::Refused(ref msg) if msg.contains("-simulate")));
+    let empty_spec =
+        "---- MODULE EmptyMetal ----\nVARIABLE x\nInit == x \\in {}\nNext == x' = x\n====\n";
+    let empty_opts = ProcessOptions {
+        engine: EngineChoice {
+            kind: EngineKind::Metal,
+            factory: None,
+        },
+        ..ProcessOptions::default()
+    };
+    let empty = run_inline(
+        "EmptyMetal",
+        empty_spec,
+        "INIT Init\nNEXT Next\n",
+        empty_opts,
+    );
+    assert!(matches!(
+        empty.outcome,
+        Outcome::Refused(ref msg) if msg.contains("Metal needs tlc-rs-jit")
+    ));
 }
 
 mod level_mock {

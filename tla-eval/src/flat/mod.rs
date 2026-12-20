@@ -10,6 +10,7 @@ mod enabled;
 mod expr;
 mod fcnconst;
 mod filter;
+mod fold;
 mod logic;
 mod loops;
 mod mult;
