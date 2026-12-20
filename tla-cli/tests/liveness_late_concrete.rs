@@ -51,6 +51,11 @@ fn run(spec: &str, modules: &[&str], fp: u32, case: &str) -> (Vec<String>, i32) 
 }
 
 fn run_with(spec: &str, modules: &[&str], options: &[&str], case: &str) -> (Vec<String>, i32) {
+    let (stdout, code) = output_of(spec, modules, options, case);
+    (verdict(&stdout), code)
+}
+
+fn output_of(spec: &str, modules: &[&str], options: &[&str], case: &str) -> (String, i32) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{case}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create the test folder");
@@ -68,9 +73,32 @@ fn run_with(spec: &str, modules: &[&str], options: &[&str], case: &str) -> (Vec<
         .expect("run tlc-rs");
     let _ = fs::remove_dir_all(&dir);
     (
-        verdict(&String::from_utf8_lossy(&output.stdout)),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
         output.status.code().expect("exit code"),
     )
+}
+
+fn final_run(spec: &str, case: &str) -> (String, i32) {
+    let modules = [format!("{spec}.tla"), format!("{spec}.cfg")];
+    let modules: Vec<&str> = modules.iter().map(String::as_str).collect();
+    let options = [
+        "-workers",
+        "1",
+        "-fp",
+        "0",
+        "-lncheck",
+        "final",
+        "-deadlock",
+    ];
+    output_of(spec, &modules, &options, case)
+}
+
+fn lines_after(text: &str, first: &str) -> Vec<String> {
+    text.lines()
+        .skip_while(|line| *line != first)
+        .filter(|line| !line.starts_with("Finished in ") && !line.starts_with("Finished checking"))
+        .map(str::to_string)
+        .collect()
 }
 
 #[test]
@@ -105,4 +133,67 @@ fn a_late_tableau_node_with_four_workers_ends_in_the_jar_verdict() {
     let (verdict, code) = run_with("SymmetryLivenessTableauMC", &modules, &options, case);
     assert_eq!(code, expected("liveness-symmetry-tableau-trace-fp3").1);
     assert_eq!(verdict.first().map(String::as_str), Some(FIRST));
+}
+
+#[test]
+fn an_evaluation_error_in_a_late_expansion_is_the_unexpected_exception_of_the_jar() {
+    let (stdout, code) = final_run("LateEvaluationError", "liveness-late-evaluation-error");
+    let error = "Error: TLC threw an unexpected exception.";
+    let got = lines_after(&stdout, error);
+    assert_eq!(code, 255, "{stdout}");
+    assert_eq!(
+        got[..6],
+        [
+            error,
+            "This was probably caused by an error in the spec or model.",
+            "See the User Output or TLC Console for clues to what happened.",
+            "The exception was a tlc2.tool.EvalException",
+            ": The first argument of Assert evaluated to FALSE; the second argument was:",
+            "\"boom\"",
+        ]
+    );
+    assert!(got[6].ends_with(" states left on queue."), "{stdout}");
+    assert!(!stdout.contains(FIRST), "{stdout}");
+    assert!(!stdout.contains("Checking 2 branches"), "{stdout}");
+}
+
+#[test]
+fn a_counterexample_state_that_does_not_replay_ends_like_the_jar_with_exit_one() {
+    let case = "liveness-view-unrecoverable-fp0";
+    let (stdout, code) = final_run("LateViewUnrecoverable", case);
+    let jar = fs::read_to_string(fixtures().join("expected").join(format!("{case}.txt")))
+        .expect("read the jar text");
+    assert_eq!(code, 1);
+    let jar: Vec<String> = lines_after(&jar, FIRST)
+        .into_iter()
+        .filter(|line| !line.starts_with("status exit:"))
+        .collect();
+    assert_eq!(lines_after(&stdout, FIRST), jar);
+    assert!(!stdout.contains("Finished in "), "{stdout}");
+}
+
+#[test]
+fn the_count_line_includes_a_late_successor_that_the_search_never_reached() {
+    let (stdout, code) = final_run("LateUnknownSuccessor", "liveness-late-unknown-successor");
+    assert_eq!(code, 13);
+    assert!(
+        stdout.contains("Checking 2 branches of temporal properties for the complete state space with 9 total distinct states"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_cycle_back_to_its_start_stutters_at_the_number_of_the_start_state() {
+    let (stdout, code) = final_run("StutteringCycleState", "liveness-stuttering-cycle-state");
+    assert_eq!(code, 13);
+    let states = stdout
+        .lines()
+        .filter(|line| line.starts_with("State "))
+        .count();
+    assert!(states > 3, "{stdout}");
+    let stutter = stdout
+        .lines()
+        .find(|line| line.ends_with(": Stuttering"))
+        .expect("the trace ends with a stuttering step");
+    assert_eq!(stutter, "State 3: Stuttering");
 }
