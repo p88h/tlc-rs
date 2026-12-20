@@ -270,7 +270,7 @@ impl Checker {
             let periodic = if self.lncheck == crate::run::LnCheck::Default {
                 self.liveness
                     .as_mut()
-                    .and_then(|liveness| liveness.maybe_check(started, periodic_started, 1))
+                    .and_then(|liveness| liveness.maybe_check(&tool, started, periodic_started, 1))
             } else {
                 None
             };

@@ -1,4 +1,6 @@
 mod atoms;
+mod late;
+mod late_slots;
 mod order;
 mod plan;
 mod scratch;
@@ -15,10 +17,12 @@ use tla_value::error::VResult;
 
 use crate::liveness::ast_to_live;
 use crate::liveness::compact_graph::{CompactBehaviorGraph, CompactStep};
+use crate::liveness::late_states::LateStates;
 use crate::liveness::solution::process_liveness;
 use crate::liveness::{Counterexample, LiveExpr, LiveWorker};
 use crate::report;
 
+use self::late::ConcreteLateStates;
 use self::order::graph_grew;
 pub(crate) use self::plan::EvalPlan;
 pub(crate) use self::scratch::{EvalScratch, PreparedLiveStep};
@@ -136,11 +140,15 @@ impl Liveness {
         }
     }
 
-    pub(crate) fn verdict(&self, threads: usize) -> Option<Counterexample> {
+    pub(crate) fn verdict(
+        &self,
+        tool: Option<&ToolInner>,
+        threads: usize,
+    ) -> Option<Counterexample> {
         if std::env::var_os("TLARS_LOCK_STATS").is_some() {
             eprintln!("tlc-rs lock stats: liveness_threads={threads}");
         }
-        self.check_all_solutions(threads, true)
+        self.check_all_solutions(tool, threads, true)
     }
 
     pub(crate) fn check_trace(
@@ -186,17 +194,37 @@ impl Liveness {
             &mut self.scratch,
         )?;
         self.record_prepared_step(step);
-        Ok(self.verdict(1))
+        Ok(self.verdict(None, 1))
     }
 
-    fn check_all_solutions(&self, threads: usize, final_check: bool) -> Option<Counterexample> {
+    fn check_solution(
+        &self,
+        tool: Option<&ToolInner>,
+        index: usize,
+        final_check: bool,
+    ) -> Option<Counterexample> {
+        let mut late = tool
+            .filter(|_| self.needs_concrete_states())
+            .map(|tool| ConcreteLateStates::new(tool, self.plan.unshared_copy()));
+        let late = late.as_mut().map(|late| late as &mut dyn LateStates);
+        self.worker
+            .check_compact_solution_with(index, &self.graph, final_check, late)
+    }
+
+    fn needs_concrete_states(&self) -> bool {
+        self.graph.per_edge_tableau() && self.graph.any_tableau()
+    }
+
+    fn check_all_solutions(
+        &self,
+        tool: Option<&ToolInner>,
+        threads: usize,
+        final_check: bool,
+    ) -> Option<Counterexample> {
         let count = self.worker.solutions().len();
         let par = threads.min(count);
-        if par <= 1 {
-            return (0..count).find_map(|index| {
-                self.worker
-                    .check_compact_solution(index, &self.graph, final_check)
-            });
+        if par <= 1 || (tool.is_some() && self.needs_concrete_states()) {
+            return (0..count).find_map(|index| self.check_solution(tool, index, final_check));
         }
         let next_idx = AtomicUsize::new(0);
         let best_found = AtomicUsize::new(count);
@@ -210,9 +238,7 @@ impl Liveness {
                     if index >= count || index >= best_found.load(Ordering::Relaxed) {
                         break;
                     }
-                    let res = self
-                        .worker
-                        .check_compact_solution(index, &self.graph, final_check);
+                    let res = self.check_solution(None, index, final_check);
                     if res.is_some() {
                         best_found.fetch_min(index, Ordering::Relaxed);
                         *slots[index].lock().unwrap_or_else(|e| e.into_inner()) = res;
@@ -235,6 +261,7 @@ impl Liveness {
 
     pub(crate) fn maybe_check(
         &mut self,
+        tool: &ToolInner,
         started: Instant,
         periodic_started: Instant,
         threads: usize,
@@ -259,7 +286,7 @@ impl Liveness {
         self.nodes_at_last_check = current_nodes;
         report::checking_temporal_props(false, self.node_count(), self.solutions_len());
         let check_started = Instant::now();
-        let found = self.check_all_solutions(threads, false);
+        let found = self.check_all_solutions(Some(tool), threads, false);
         let elapsed = check_started.elapsed();
         self.spent += elapsed;
         match found {

@@ -295,9 +295,12 @@ impl Shared {
             if let Some(live_mutex) = &self.liveness {
                 let mut live = live_mutex.lock().unwrap_or_else(|e| e.into_inner());
                 if live.is_periodic_due(self.periodic_started) {
-                    if let Some(found) =
-                        live.maybe_check(self.search_started, self.periodic_started, threads)
-                    {
+                    if let Some(found) = live.maybe_check(
+                        &self.tool,
+                        self.search_started,
+                        self.periodic_started,
+                        threads,
+                    ) {
                         drop(live);
                         let _guard = self.wait_lock.lock().unwrap_or_else(|e| e.into_inner());
                         let mut slot = self

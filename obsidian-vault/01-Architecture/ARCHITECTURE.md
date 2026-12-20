@@ -74,3 +74,4 @@ updated: 2026-12-08
 - **Lock-free `2`-choice fingerprint shards**: `AtomicFpShard` (`tla-check/src/store/fp_shard.rs`) partitions fingerprints across `1,024` shards by `fp >> 54` using `64 B` cache-line-aligned `2`-choice `8`-way buckets and `4x` tier growth.
 - **Deterministic fault replay**: On any invariant, action-property, or deadlock violation, `fault::replay` (`tla-check/src/checker/fault.rs`) replays the trace sequentially on the main thread.
 - **Temporal liveness**: `tla-check/src/liveness/` constructs the temporal tableau product graph and checks `WF`/`SF` fairness over strongly connected components (`SCC`).
+- **Late tableau nodes**: The port `LateStates` (`liveness/late_states.rs`) gives the concrete state of a late product node. The adapter `ConcreteLateStates` (`checker/liveness/late.rs`) rebuilds that state only under `SYMMETRY` or `VIEW`, and frees it when the product graph is complete. The solutions then run in the calling thread.

@@ -425,7 +425,7 @@ impl Checker {
                             liveness.node_count(),
                             liveness.solutions_len(),
                         );
-                        liveness.verdict(live_threads)
+                        liveness.verdict(Some(&self.tool), live_threads)
                     });
                     if let Some(found) = found {
                         if let Err(error) =

@@ -3,9 +3,10 @@ use std::collections::VecDeque;
 use super::bt_graph::{CheckBits, CheckMask};
 use super::compact_bits::BitVec;
 use super::compact_graph::CompactBehaviorGraph;
-use super::compact_product::{build_compact_from_behavior, build_compact_product};
+use super::compact_product::{build_compact_from_behavior, build_compact_product_with};
 use super::compact_trace::{behavior_path_view, prefix_to};
 use super::compact_view::{CompactProductView, DirectBehaviorView, ProductView};
+use super::late_states::LateStates;
 use super::live_check::Counterexample;
 use super::pem::PossibleErrorModel;
 use super::solution::OrderOfSolution;
@@ -17,9 +18,11 @@ pub(crate) fn check_compact_solution(
     solution: &OrderOfSolution,
     behavior: &CompactBehaviorGraph,
     final_check: bool,
+    late: Option<&mut dyn LateStates>,
 ) -> Option<Counterexample> {
     if let Some(tableau) = solution.tableau() {
-        let product = build_compact_product(behavior, index, tableau, solution.state_bin());
+        let state_bin = solution.state_bin();
+        let product = build_compact_product_with(behavior, index, tableau, state_bin, late);
         let view = CompactProductView::new(behavior, index, &product);
         return check_view_pems(index, solution, &view, final_check);
     }
