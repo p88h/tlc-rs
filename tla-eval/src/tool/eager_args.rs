@@ -22,6 +22,17 @@ pub(super) struct EagerBail<'a> {
     pub strict_mask: u8,
 }
 
+fn decl_is_pure(tool: &ToolInner, op: Nid, okind: i32, s0: &State) -> bool {
+    match okind {
+        VARIABLE_DECL_KIND => s0.all_assigned(),
+        CONSTANT_DECL_KIND => tool
+            .info(op)
+            .and_then(|i| i.tail.as_ref())
+            .is_some_and(|obj| matches!(obj, Obj::Value(v) if !matches!(v, Value::Ext(_)))),
+        _ => false,
+    }
+}
+
 fn lazy_reads_cached(val: &Value, s0: &State, s1: Option<&State>, control: i32) -> Option<bool> {
     LazyValue::of(val).map(|lazy| lazy.lend_for(s0, s1, control).is_some())
 }
@@ -48,14 +59,12 @@ pub(super) fn pure_s0_pred_arg(
                 }
                 return !matches!(val, Value::Ext(_));
             }
-            matches!(
-                okind,
-                VARIABLE_DECL_KIND | CONSTANT_DECL_KIND | BOUND_SYMBOL_KIND
-            ) || (okind == USER_DEFINED_OP_KIND
-                && tool
-                    .info(op)
-                    .and_then(|i| i.tail.as_ref())
-                    .is_some_and(|obj| matches!(obj, Obj::Value(v) if !matches!(v, Value::Ext(_)))))
+            okind == BOUND_SYMBOL_KIND
+                || decl_is_pure(tool, op, okind, s0)
+                || (okind == USER_DEFINED_OP_KIND
+                    && tool.info(op).and_then(|i| i.tail.as_ref()).is_some_and(
+                        |obj| matches!(obj, Obj::Value(v) if !matches!(v, Value::Ext(_))),
+                    ))
         }
         _ => false,
     }
@@ -77,7 +86,12 @@ pub(super) fn pure_argument(
         Data::OpAppl(appl) if appl.operands.is_empty() => {
             let okind = tool.sema.kind(appl.operator);
             if matches!(okind, VARIABLE_DECL_KIND | CONSTANT_DECL_KIND) {
-                return true;
+                return match c.lookup_ref(appl.operator) {
+                    Some(Obj::Value(val)) => lazy_reads_cached(val, s0, s1, control)
+                        .unwrap_or(!matches!(val, Value::Ext(_))),
+                    Some(Obj::Node(_)) => false,
+                    None => decl_is_pure(tool, appl.operator, okind, s0),
+                };
             }
             if matches!(okind, FORMAL_PARAM_KIND | BOUND_SYMBOL_KIND) {
                 return match c.lookup_ref(appl.operator) {
