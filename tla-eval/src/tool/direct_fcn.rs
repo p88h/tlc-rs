@@ -10,9 +10,8 @@ use crate::obj::Obj;
 use crate::opcode::*;
 use crate::state::State;
 use crate::tool::bitset::BitSet64;
-use crate::tool::strict_analysis::{
-    expr_uses_only_mask, is_non_branching_guard, scan_infallible_prefix_u64,
-};
+use crate::tool::let_guards::{expr_uses_only_mask, is_non_branching_guard};
+use crate::tool::strict_analysis::scan_infallible_prefix_u64;
 use crate::tool::ToolInner;
 use crate::values::LazyValue;
 
@@ -89,6 +88,7 @@ pub(super) fn detect_let_plan(
     let_node: Nid,
     pure_mask: u64,
     strict_mask: u64,
+    substituted: &HashSet<Nid>,
 ) -> Option<LetGuardPlan> {
     let Data::LetIn(let_in) = &tool.sema.node(let_node).data else {
         return None;
@@ -128,6 +128,7 @@ pub(super) fn detect_let_plan(
                     defs,
                     eligible | strict_mask,
                     &mut pm,
+                    substituted,
                 );
                 for idx in (0..defs.len()).rev() {
                     if (pm & (1u64 << idx)) != 0 {
@@ -138,6 +139,7 @@ pub(super) fn detect_let_plan(
                             &defs[..idx],
                             eligible | strict_mask,
                             &mut pm,
+                            substituted,
                         );
                     }
                 }

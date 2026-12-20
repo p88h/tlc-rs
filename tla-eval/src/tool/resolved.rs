@@ -91,7 +91,7 @@ impl Resolved {
         let collect_stats = crate::tool::ir_stats::requested();
         let substituted_ops = super::const_fold::collect_substituted_ops(&tool.sema);
         let mut stat_ops: Vec<(u32, String, bool)> = Vec::new();
-        let closed_pure = super::strict_analysis::closed_lazy_nodes(tool, &substituted_ops);
+        let closed_pure = super::closed_pure::closed_lazy_nodes(tool, &substituted_ops);
         for index in 0..tool.sema.node_count() {
             let node = Nid(index as u32);
             let kind = tool.sema.kind(node);
@@ -200,17 +200,23 @@ impl Resolved {
             };
             let has_at = may_use_at(&tool.sema, node);
             let strict_params = if kind == USER_DEFINED_OP_KIND {
-                super::strict_analysis::detect_strict_params(tool, node)
+                super::strict_analysis::detect_strict_params(tool, node, &substituted_ops)
             } else {
                 None
             };
             let (let_pure_mask, let_strict_mask) = if kind == LET_IN_KIND {
-                super::strict_analysis::detect_let_masks(tool, node)
+                super::strict_analysis::detect_let_masks(tool, node, &substituted_ops)
             } else {
                 (0, 0)
             };
             let let_plan = if kind == LET_IN_KIND {
-                super::direct_fcn::detect_let_plan(tool, node, let_pure_mask, let_strict_mask)
+                super::direct_fcn::detect_let_plan(
+                    tool,
+                    node,
+                    let_pure_mask,
+                    let_strict_mask,
+                    &substituted_ops,
+                )
             } else {
                 None
             };
