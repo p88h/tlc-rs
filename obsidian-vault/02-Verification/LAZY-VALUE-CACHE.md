@@ -79,16 +79,27 @@ An eager argument is equal to the lazy argument when all conditions are true:
 
 1. `s1` is not null. Otherwise TLC evaluates the argument at each read.
 2. `s0` has a value for each variable. Otherwise a variable read can fail before the argument.
-3. The strict analysis proves that the body reads the parameter first.
+3. The strict analysis proves that the body reads the parameter before any other read that can fail or have an effect.
+
+For condition 3, `scan_infallible_prefix_u64` (`tla-eval/src/tool/strict_analysis.rs`) accepts only these reads before the parameter:
+
+1. A number or a string.
+2. A variable that no `INSTANCE` replaces.
+3. A constant that no `INSTANCE` replaces and that the `.cfg` gives a value.
+4. An earlier strict parameter, in parameter order.
+
+The scan stops at all other reads. For example, it stops at a parameter of an enclosing operator, because that parameter is a lazy value that can fail or have an effect. It also stops at a variable or constant that an `INSTANCE` replaces with an expression.
 
 | Fast path | Condition now |
 | :--- | :--- |
 | Strict parameters in `eval_appl` | Conditions 1 to 3. |
 | Strict `LET` definitions in `eval_let_in` | Conditions 1 to 3. |
+| Strict `LET` definitions in `get_next_states_let` (`next.rs`) | Conditions 1 to 3. The next-state relation always has a complete `s0` and an `s1`. |
+| Strict `LET` definitions in `bind_let_mask` under `ENABLED` (`enabled_unchanged.rs`) | Conditions 1 to 3. `ENABLED` always has a complete `s0` and an `s1`. |
 | Compiled operator (`eval_compiled`) | Strict arguments need conditions 1 to 3. Other arguments must be pure. |
 | Compiled operator bail | A strict argument is not evaluated again. The body runs with the values already computed. |
 | Borrowed lazy value (`borrow_value`) | The stored entry agrees with `s0`, `s1` and the control flags. |
-| Pure argument check (`pure_argument`) | A lazy argument is pure only when its stored entry agrees. |
+| Pure argument check (`pure_argument`, `pure_s0_pred_arg`) | A lazy argument is pure only when its stored entry agrees. A variable or constant that the context binds to a lazy value is pure only under the same rule. A free variable is pure only when `s0` is complete. A free constant is pure only when the `.cfg` gives it a value. |
 
 ## 5. Goldens and Ledger
 
@@ -99,6 +110,12 @@ An eager argument is equal to the lazy argument when all conditions are true:
 | `LazyArgPrimed` | `check-fixtures`, `tlc18` | `0` | `0` | A primed call reads its argument at each read. |
 | `LazyArgPrimedForward` | `check-fixtures` | `0` | `0` | A primed forwarded call. |
 | `LazyArgInitPartial` | `check-fixtures`, `eval-fixtures` | `75` | `75` | No eager argument before all variables have values. |
+| `LazyArgOuterParam` | `check-fixtures` | `12` | `12` | A parameter of an enclosing operator stops the strict prefix. |
+| `LazyArgOuterParamError` | `check-fixtures`, `eval-fixtures` | `75` | `75` | Same, with the error of the enclosing parameter first. |
+| `LazyArgSubstOrder` | `check-fixtures`, `eval-fixtures` | `0` | `0` | A variable that `INSTANCE` replaces stops the strict prefix. |
+| `LazyArgSubstPass` | `check-fixtures` | `12` | `12` | Same, with an effect in the replaced variable. |
+| `LazyArgSubstUnread` | `check-fixtures` | `12` | `12` | A compiled operator does not read an unused replaced variable. |
+| `LazyArgSubstUnreadError` | `check-fixtures`, `eval-fixtures` | `0` | `0` | Same, with an error in the replaced variable. |
 | `LazyArgCache` | `tlc18` | `0` | `12` | The `1.8.0` cache keeps the value for equal states. |
 | `LazyArgCacheSwap` | `tlc18` | `0` | `12` | Same, with the parameters in the other order. |
 | `LazyArgDisjuncts` | `tlc18` | `3` distinct | `4` distinct | A stored partial next state across disjuncts. |
@@ -106,7 +123,7 @@ An eager argument is equal to the lazy argument when all conditions are true:
 1. The `1.7.4` goldens come from `oracle-run --repeat 2`, `check-oracle` and `eval-oracle`.
 2. The `tlc18` expected texts come from `tlc18-oracle`.
 3. `known.tsv` records only the output differences that are not part of this rule.
-4. Without this change, `check-fixtures` fails `4` cases, `eval-fixtures` fails `1` case, and `tlc18-check` reports `6` changed cases.
+4. On `next`, `check-fixtures` fails `9` of these cases, `eval-fixtures` fails `4`, and `tlc18-check` reports `6` changed cases.
 
 ## 6. Measurements
 
