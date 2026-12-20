@@ -11,8 +11,9 @@ use crate::emit::emit_predicate;
 use crate::error::{MetalError, MetalResult};
 use crate::runtime::{prelude, threadgroup_width, Device};
 
-const MAX_SLOTS: u32 = 64;
-const MAX_SCRATCH: u32 = 256;
+const MAX_SLOTS: u32 = 128;
+const MAX_SCRATCH: u32 = 512;
+const MAX_REGS: u32 = 16384;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -45,7 +46,12 @@ impl PredicateKernel {
             .map(|p| p.scratch_slots)
             .max()
             .unwrap_or(0);
-        if slots > MAX_SLOTS || max_scratch > MAX_SCRATCH {
+        let max_regs = predicates.iter().map(|p| p.regs).max().unwrap_or(0);
+        if slots > MAX_SLOTS
+            || max_scratch > MAX_SCRATCH
+            || max_regs > MAX_REGS
+            || predicates.iter().any(|p| p.state_slots != slots)
+        {
             return Ok(None);
         }
         let Some(source) = build_source(slots, max_scratch, predicates) else {
@@ -198,5 +204,48 @@ fn write_plain<T>(buffer: &ProtocolObject<dyn MTLBuffer>, value: &T) {
             ptr,
             std::mem::size_of::<T>(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tla_flat::{Addr, Op, Region};
+
+    fn simple_pred(slots: u32, scratch: u32, regs: u32) -> Program {
+        let mut p = Program::new(slots);
+        p.scratch_slots = scratch;
+        p.regs = regs.max(1);
+        p.body = vec![Op::Load {
+            dst: 0,
+            addr: Addr::at(Region::State, 0),
+        }];
+        p.result = Some(0);
+        p
+    }
+
+    #[test]
+    fn predicate_kernel_enforces_slots_scratch_and_reg_caps() {
+        let Ok(device) = Device::system() else {
+            return;
+        };
+        let mismatched = [simple_pred(2, 0, 1)];
+        assert!(PredicateKernel::with_device(device.clone(), 4, &mismatched)
+            .expect("mismatched")
+            .is_none());
+        let over_scratch = [simple_pred(1, MAX_SCRATCH + 1, 1)];
+        assert!(
+            PredicateKernel::with_device(device.clone(), 1, &over_scratch)
+                .expect("over scratch")
+                .is_none()
+        );
+        let over_regs = [simple_pred(1, 0, MAX_REGS + 1)];
+        assert!(PredicateKernel::with_device(device.clone(), 1, &over_regs)
+            .expect("over regs")
+            .is_none());
+        let at_cap = [simple_pred(MAX_SLOTS, MAX_SCRATCH, 1)];
+        assert!(PredicateKernel::with_device(device, MAX_SLOTS, &at_cap)
+            .expect("at cap")
+            .is_some());
     }
 }

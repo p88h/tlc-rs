@@ -193,3 +193,47 @@ pub(super) fn domain_matches(domain: &Domain, set: &Value) -> bool {
             .enumerate()
             .all(|(at, value)| domain_position(domain, value) == Some(at))
 }
+
+pub(super) fn canonical_words(ty: &FiniteType) -> Vec<u64> {
+    let out = match ty.kind() {
+        Kind::Bool | Kind::Enum(_) => vec![0u64],
+        Kind::Int { low, .. } => vec![i64::from(*low) as u64],
+        Kind::Subset { .. } | Kind::Seq { .. } => vec![0u64; ty.slots()],
+        Kind::Record(fields) => {
+            let mut words = Vec::with_capacity(ty.slots());
+            for field in fields {
+                words.extend(canonical_words(&field.ty));
+            }
+            words
+        }
+        Kind::Tuple(elems) => {
+            let mut words = Vec::with_capacity(ty.slots());
+            for elem in elems {
+                words.extend(canonical_words(elem));
+            }
+            words
+        }
+        Kind::Fcn { domain, range } => {
+            let elem = canonical_words(range);
+            let mut words = Vec::with_capacity(ty.slots());
+            for _ in 0..domain.len() {
+                words.extend_from_slice(&elem);
+            }
+            words
+        }
+        Kind::Union(variants) => {
+            let mut words = vec![0u64; ty.slots()];
+            if let Some(first) = variants.first() {
+                let inner = canonical_words(first);
+                words[1..1 + inner.len()].copy_from_slice(&inner);
+            }
+            words
+        }
+    };
+    debug_assert_eq!(out.len(), ty.slots());
+    out
+}
+
+pub(super) fn canonical_scalar(ty: &FiniteType) -> i64 {
+    canonical_words(ty).first().copied().unwrap_or(0) as i64
+}

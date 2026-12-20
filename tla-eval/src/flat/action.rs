@@ -25,7 +25,7 @@ impl Cx<'_> {
             node: action.pred,
             env: Env::default(),
         }];
-        let (ops, ()) = self.capture_path(|cx| cx.run(start))?;
+        let (ops, ()) = self.capture_path(|cx| cx.with_scratch_scope(|cx| cx.run(start)))?;
         self.b.push(Op::Branch { body: ops });
         Ok(())
     }
@@ -142,7 +142,7 @@ impl Cx<'_> {
     }
 
     fn guard(&mut self, node: Nid, env: &Env) -> Res<()> {
-        let cond = self.capture_flag(|cx| cx.boolean(node, env))?;
+        let cond = self.with_scratch_scope(|cx| cx.capture_flag(|cx| cx.boolean(node, env)))?;
         self.b.push(Op::Skip { cond });
         Ok(())
     }
@@ -257,7 +257,7 @@ impl Cx<'_> {
                 node: branch,
                 env: env.clone(),
             });
-            let (ops, ()) = self.capture_path(|cx| cx.run(next))?;
+            let (ops, ()) = self.capture_path(|cx| cx.with_scratch_scope(|cx| cx.run(next)))?;
             self.b.push(Op::Branch { body: ops });
         }
         self.assigned = saved;
@@ -278,7 +278,7 @@ impl Cx<'_> {
                 node: arm,
                 env: env.clone(),
             });
-            let (ops, ()) = self.capture_path(|cx| cx.run(next))?;
+            let (ops, ()) = self.capture_path(|cx| cx.with_scratch_scope(|cx| cx.run(next)))?;
             arms.push(ops);
         }
         self.assigned = saved;

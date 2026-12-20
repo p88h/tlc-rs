@@ -8,6 +8,10 @@ use super::value::{Place, Res, Sv};
 
 impl Cx<'_> {
     pub fn composite_eq(&mut self, sa: &Sv, sb: &Sv, negate: bool) -> Res<Option<tla_flat::Reg>> {
+        self.with_scratch_scope(|cx| cx.composite_eq_inner(sa, sb, negate))
+    }
+
+    fn composite_eq_inner(&mut self, sa: &Sv, sb: &Sv, negate: bool) -> Res<Option<tla_flat::Reg>> {
         let union = |sv: &Sv| matches!(sv, Sv::Place(p) if variants_of(&p.ty).is_some());
         let (sa, sb) = if union(sb) && !union(sa) {
             (sb, sa)

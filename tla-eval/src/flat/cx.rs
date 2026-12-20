@@ -7,7 +7,10 @@ use tla_sema::graph::Nid;
 use tla_value::Value;
 
 use super::builder::Builder;
-use super::convert::{encode_all, encode_one, encode_opt, partial, plan, Conv, ABSENT};
+use super::convert::{
+    canonical_scalar, canonical_words, encode_all, encode_one, encode_opt, partial, plan, Conv,
+    ABSENT,
+};
 use super::fold::is_foldable_value;
 use super::value::{Env, Place, Res, Sv};
 use crate::context::Context;
@@ -223,7 +226,8 @@ impl<'a> Cx<'a> {
                         let absent = self.b.konst(ABSENT as i64);
                         let outside = self.b.bin(BinOp::Eq, index, absent);
                         self.soft_violation(outside);
-                        Ok(Some(index))
+                        let fallback = self.b.konst(canonical_scalar(ty));
+                        Ok(Some(self.b.select(outside, fallback, index)))
                     }
                     None => Err(format!("the value of type {from} does not fit {ty}")),
                 }
@@ -253,7 +257,7 @@ impl<'a> Cx<'a> {
                 let above = self.b.bin(BinOp::Gt, reg, hi);
                 let either = self.b.bin(BinOp::Or, below, above);
                 self.soft_violation(either);
-                reg
+                self.b.select(either, lo, reg)
             }
         }
     }
@@ -301,6 +305,7 @@ impl<'a> Cx<'a> {
                 let words = match encode_opt(&dst.ty, value)? {
                     Some(words) => words,
                     None if !self.flags.is_empty() => {
+                        self.write_canonical(dst);
                         let always = self.b.konst(1);
                         self.soft_violation(always);
                         return Ok(());
@@ -369,9 +374,34 @@ impl<'a> Cx<'a> {
         }
     }
 
+    pub fn write_canonical(&mut self, dst: &Place) {
+        let words = canonical_words(&dst.ty);
+        if words.is_empty() {
+            return;
+        }
+        if let [word] = words[..] {
+            let reg = self.b.konst(word as i64);
+            self.b.store(dst.addr(), reg);
+        } else {
+            let base = self.b.table(&words);
+            self.b.copy(
+                dst.addr(),
+                tla_flat::Addr::at(Region::Const, base),
+                words.len() as u32,
+            );
+        }
+    }
+
     pub fn scratch_place(&mut self, ty: &FiniteType) -> Place {
         let base = self.b.scratch(ty.slots());
         Place::new(Region::Scratch, base, ty.clone())
+    }
+
+    pub fn with_scratch_scope<T>(&mut self, body: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let mark = self.b.scratch_mark();
+        let out = body(self);
+        self.b.restore_scratch(mark);
+        out
     }
 
     pub fn not(&mut self, reg: Reg) -> Reg {

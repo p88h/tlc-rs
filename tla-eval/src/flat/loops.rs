@@ -149,11 +149,14 @@ impl Cx<'_> {
                             words.extend(encode_all(&elem, member)?);
                         }
                         let base = self.b.table(&words);
-                        let place = self.scratch_place(&elem);
-                        self.capture_into(|cx| {
-                            let src = Addr::indexed(Region::Const, base, var, elem.slots() as u32);
-                            cx.b.copy(place.addr(), src, elem.slots() as u32);
-                            body(cx, Sv::Place(place.clone()), var)
+                        self.with_scratch_scope(|cx| {
+                            let place = cx.scratch_place(&elem);
+                            cx.capture_into(|cx| {
+                                let src =
+                                    Addr::indexed(Region::Const, base, var, elem.slots() as u32);
+                                cx.b.copy(place.addr(), src, elem.slots() as u32);
+                                body(cx, Sv::Place(place.clone()), var)
+                            })
                         })?
                     }
                     None => {

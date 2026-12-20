@@ -225,8 +225,10 @@ impl Cx<'_> {
     }
 
     pub fn boolean(&mut self, node: Nid, env: &Env) -> Res<Reg> {
-        let sv = self.val(node, env, Some(&Self::bool_ty()))?;
-        self.bool_reg(&sv)
+        self.with_scratch_scope(|cx| {
+            let sv = cx.val(node, env, Some(&Self::bool_ty()))?;
+            cx.bool_reg(&sv)
+        })
     }
 
     fn chain(&mut self, args: &[Nid], at: usize, and: bool, env: &Env) -> Res<Reg> {

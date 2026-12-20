@@ -101,10 +101,12 @@ impl Cx<'_> {
 
     fn probe_set_type(&mut self, bound: &Bound, sym: Nid, body: Nid, env: &Env) -> Res<FiniteType> {
         let mut found: Option<Sv> = None;
-        let (_, ()) = self.capture_into(|cx| {
-            cx.looped(bound, sym, env, |cx, inner, _| {
-                found = Some(cx.val(body, inner, None)?);
-                Ok(())
+        let (_, ()) = self.with_scratch_scope(|cx| {
+            cx.capture_into(|cx| {
+                cx.looped(bound, sym, env, |cx, inner, _| {
+                    found = Some(cx.val(body, inner, None)?);
+                    Ok(())
+                })
             })
         })?;
         let sv = found.ok_or_else(|| "a set map over a set that is always empty".to_string())?;

@@ -170,3 +170,93 @@ fn metal_expand_handles_i64_min_and_for_range_at_i64_max() {
     let got = k.expand(&[0], 4).expect("range expand");
     assert_eq!(got.successors, vec![i64::MAX as u64]);
 }
+
+#[test]
+fn metal_expand_supports_large_state_and_scratch_within_caps() {
+    if !available() {
+        return;
+    }
+    let slots: u32 = 128;
+    let scratch: u32 = 512;
+    let mut next = Program::new(slots);
+    next.regs = 2;
+    next.scratch_slots = scratch;
+    next.body = vec![
+        Op::Load {
+            dst: 0,
+            addr: Addr::at(Region::State, slots - 1),
+        },
+        Op::Const { dst: 1, value: 7 },
+        Op::Bin {
+            op: BinOp::AddW,
+            dst: 0,
+            a: 0,
+            b: 1,
+        },
+        Op::Store {
+            addr: Addr::at(Region::Scratch, scratch - 1),
+            src: 0,
+        },
+        Op::Load {
+            dst: 0,
+            addr: Addr::at(Region::Scratch, scratch - 1),
+        },
+        Op::Store {
+            addr: Addr::at(Region::Next, slots - 1),
+            src: 0,
+        },
+        Op::Emit,
+    ];
+    let compiled = Compiled {
+        next,
+        predicates: Vec::new(),
+    };
+    let mut state = vec![0u64; slots as usize];
+    state[0] = 42;
+    state[(slots - 1) as usize] = 100;
+    let mut reference = Reference::new(compiled.clone());
+    let mut expected = Vec::new();
+    let count = reference.successors(&state, &mut expected).unwrap();
+    assert_eq!(count, 1);
+    let mut kernel = ExpandKernel::new(&compiled).expect("large kernel");
+    let got = kernel.expand(&state, 4).expect("large expand");
+    assert_eq!(got.successors, expected);
+}
+
+#[test]
+fn metal_expand_rejects_state_and_scratch_above_caps() {
+    if !available() {
+        return;
+    }
+    let mut over_slots = Program::new(129);
+    over_slots.body = vec![Op::Emit];
+    let err = ExpandKernel::new(&Compiled {
+        next: over_slots,
+        predicates: Vec::new(),
+    })
+    .err()
+    .expect("over slots must fail");
+    assert!(matches!(err, tla_metal::MetalError::Emit(_)), "{err:?}");
+
+    let mut over_scratch = Program::new(1);
+    over_scratch.scratch_slots = 513;
+    over_scratch.body = vec![Op::Emit];
+    let err = ExpandKernel::new(&Compiled {
+        next: over_scratch,
+        predicates: Vec::new(),
+    })
+    .err()
+    .expect("over scratch must fail");
+    assert!(matches!(err, tla_metal::MetalError::Emit(_)), "{err:?}");
+
+    let mut over_regs = Program::new(1);
+    over_regs.regs = 16385;
+    over_regs.body = vec![Op::Emit];
+    let err = ExpandKernel::new(&Compiled {
+        next: over_regs,
+        predicates: Vec::new(),
+    })
+    .err()
+    .expect("over regs must fail");
+    assert!(matches!(err, tla_metal::MetalError::Emit(_)), "{err:?}");
+}

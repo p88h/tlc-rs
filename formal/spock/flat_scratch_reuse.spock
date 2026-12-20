@@ -1,0 +1,355 @@
+const BUG_UNDERREPORT_MAX_SCRATCH: Bool;
+const BUG_OVERWRITE_LIVE_OUTER: Bool;
+const BUG_ZERO_ON_SOFT_VIOLATION: Bool;
+const BUG_UNRESTORED_DISJOINT_BRANCH: Bool;
+
+fn max2(a: Int, b: Int) -> Int {
+    if a >= b { a } else { b }
+}
+
+fn in_int_1_2(v: Int) -> Bool {
+    v == 1 || v == 2
+}
+
+struct State {
+    cursor: Int,
+    allocated_hi: Int,
+    reported_max: Int,
+    depth: Int,
+    mark1: Int,
+    live_outer_hi: Int,
+    branch_phase: Int,
+    branch_base: Int,
+    branch_peak: Int,
+    active_temp_slot: Int,
+    slot0_val: Int,
+    slot1_val: Int,
+    oob_access: Bool,
+    outer_clobbered: Bool,
+    invalid_domain_read: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            cursor: 0,
+            allocated_hi: 0,
+            reported_max: 0,
+            depth: 0,
+            mark1: 0,
+            live_outer_hi: 0,
+            branch_phase: 0,
+            branch_base: 0,
+            branch_peak: 0,
+            active_temp_slot: -1,
+            slot0_val: 9,
+            slot1_val: 9,
+            oob_access: false,
+            outer_clobbered: false,
+            invalid_domain_read: false,
+        }
+    }
+
+    action enter_outer_scope(self) -> State {
+        require self.depth == 0 && self.branch_phase == 0;
+        Self {
+            ..self,
+            depth: 1,
+            mark1: self.cursor,
+        }
+    }
+
+    action alloc_live_outer(self) -> State {
+        require self.depth == 1 && self.branch_phase == 0 && self.live_outer_hi == 0 && self.cursor == 0;
+        let next_hi = max2(self.allocated_hi, 1);
+        let next_rep = max2(self.reported_max, 1);
+        Self {
+            ..self,
+            cursor: 1,
+            allocated_hi: next_hi,
+            reported_max: next_rep,
+            live_outer_hi: 1,
+            slot0_val: 2,
+        }
+    }
+
+    action exit_outer_scope(self) -> State {
+        require self.depth == 1 && self.branch_phase == 0 && self.active_temp_slot == -1;
+        let next_cursor = self.mark1;
+        let next_rep = if BUG_UNDERREPORT_MAX_SCRATCH {
+            next_cursor
+        } else {
+            self.reported_max
+        };
+        Self {
+            ..self,
+            depth: 0,
+            cursor: next_cursor,
+            reported_max: next_rep,
+            mark1: 0,
+            live_outer_hi: 0,
+        }
+    }
+
+    action enter_branch_a(self) -> State {
+        require self.branch_phase == 0 && self.cursor <= 1;
+        let base = self.cursor;
+        let end = base + 1;
+        let next_hi = max2(self.allocated_hi, end);
+        let next_rep = max2(self.reported_max, end);
+        let next_s0 = if base == 0 { 1 } else { self.slot0_val };
+        let next_s1 = if base == 1 { 1 } else { self.slot1_val };
+        let clobbered = self.outer_clobbered || base < self.live_outer_hi;
+        Self {
+            ..self,
+            cursor: end,
+            allocated_hi: next_hi,
+            reported_max: next_rep,
+            branch_phase: 1,
+            branch_base: base,
+            branch_peak: max2(self.branch_peak, end - base),
+            active_temp_slot: base,
+            slot0_val: next_s0,
+            slot1_val: next_s1,
+            outer_clobbered: clobbered,
+        }
+    }
+
+    action soft_violation_in_branch_a(self) -> State {
+        require self.branch_phase == 1 && self.active_temp_slot >= 0;
+        let written = if BUG_ZERO_ON_SOFT_VIOLATION { 0 } else { 1 };
+        let next_s0 = if self.active_temp_slot == 0 { written } else { self.slot0_val };
+        let next_s1 = if self.active_temp_slot == 1 { written } else { self.slot1_val };
+        Self {
+            ..self,
+            slot0_val: next_s0,
+            slot1_val: next_s1,
+        }
+    }
+
+    action read_active_temp(self) -> State {
+        require self.branch_phase >= 1 && self.active_temp_slot >= 0;
+        let v = if self.active_temp_slot == 0 {
+            self.slot0_val
+        } else {
+            self.slot1_val
+        };
+        Self {
+            ..self,
+            invalid_domain_read: self.invalid_domain_read || !in_int_1_2(v),
+        }
+    }
+
+    action switch_to_branch_b(self) -> State {
+        require self.branch_phase == 1;
+        let restored = if BUG_UNRESTORED_DISJOINT_BRANCH {
+            self.cursor
+        } else if BUG_OVERWRITE_LIVE_OUTER && self.live_outer_hi > 0 {
+            0
+        } else {
+            self.branch_base
+        };
+        let end = restored + 1;
+        let next_hi = max2(self.allocated_hi, end);
+        let next_rep = if BUG_UNDERREPORT_MAX_SCRATCH {
+            restored
+        } else {
+            max2(self.reported_max, end)
+        };
+        let next_s0 = if restored == 0 { 2 } else { self.slot0_val };
+        let next_s1 = if restored == 1 { 2 } else { self.slot1_val };
+        let clobbered = self.outer_clobbered || restored < self.live_outer_hi;
+        Self {
+            ..self,
+            cursor: end,
+            allocated_hi: next_hi,
+            reported_max: next_rep,
+            branch_phase: 2,
+            branch_peak: max2(self.branch_peak, end - self.branch_base),
+            active_temp_slot: restored,
+            slot0_val: next_s0,
+            slot1_val: next_s1,
+            outer_clobbered: clobbered,
+        }
+    }
+
+    action finish_branch_b(self) -> State {
+        require self.branch_phase == 2;
+        let next_cursor = if BUG_UNRESTORED_DISJOINT_BRANCH {
+            self.cursor
+        } else {
+            self.branch_base
+        };
+        let next_rep = if BUG_UNDERREPORT_MAX_SCRATCH {
+            next_cursor
+        } else {
+            self.reported_max
+        };
+        Self {
+            ..self,
+            cursor: next_cursor,
+            reported_max: next_rep,
+            branch_phase: 0,
+            branch_base: 0,
+            active_temp_slot: -1,
+        }
+    }
+
+    action access_emitted_slot(self) -> State {
+        require self.allocated_hi > 0;
+        Self {
+            ..self,
+            oob_access: self.oob_access || self.allocated_hi > self.reported_max,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.enter_outer_scope(),
+            self.alloc_live_outer(),
+            self.exit_outer_scope(),
+            self.enter_branch_a(),
+            self.soft_violation_in_branch_a(),
+            self.read_active_temp(),
+            self.switch_to_branch_b(),
+            self.finish_branch_b(),
+            self.access_emitted_slot(),
+        }
+    }
+
+    fn inv_cursor_bounds(self) -> Bool {
+        0 <= self.cursor
+            && self.cursor <= 3
+            && 0 <= self.allocated_hi
+            && self.allocated_hi <= 3
+            && 0 <= self.reported_max
+            && self.reported_max <= 3
+            && 0 <= self.depth
+            && self.depth <= 1
+            && 0 <= self.mark1
+            && self.mark1 <= 1
+            && 0 <= self.live_outer_hi
+            && self.live_outer_hi <= 1
+            && 0 <= self.branch_phase
+            && self.branch_phase <= 2
+            && 0 <= self.branch_base
+            && self.branch_base <= 1
+            && -1 <= self.active_temp_slot
+            && self.active_temp_slot <= 1
+            && (self.depth != 0 || (self.mark1 == 0 && self.live_outer_hi == 0))
+            && (self.depth != 1 || self.mark1 == 0)
+            && (self.live_outer_hi == 0 || (self.depth == 1 && self.slot0_val == 2))
+            && (self.branch_phase != 0 || self.active_temp_slot == -1)
+            && (self.branch_phase == 0 || (self.active_temp_slot >= 0 && self.branch_base <= self.active_temp_slot))
+            && (self.branch_phase == 0 || self.branch_base == self.live_outer_hi)
+            && (self.branch_phase != 0 || (self.cursor == self.live_outer_hi && self.branch_base == 0))
+            && (self.branch_phase != 1 || self.cursor == self.branch_base + 1)
+            && (self.branch_phase != 2 || (self.cursor == self.active_temp_slot + 1 && self.cursor >= self.branch_base + 1))
+            && (self.active_temp_slot != 0 || in_int_1_2(self.slot0_val))
+            && (self.active_temp_slot != 1 || in_int_1_2(self.slot1_val))
+            && self.allocated_hi <= self.reported_max
+            && self.cursor <= self.allocated_hi
+    }
+
+    fn inv_no_oob(self) -> Bool {
+        !self.oob_access
+    }
+
+    fn inv_no_live_overwrite(self) -> Bool {
+        !self.outer_clobbered
+    }
+
+    fn inv_valid_domain_read(self) -> Bool {
+        !self.invalid_domain_read
+    }
+
+    fn inv_disjoint_branch_reuses(self) -> Bool {
+        self.branch_peak <= 1
+    }
+}
+
+model bug_underreport_max_scratch {
+    const BUG_UNDERREPORT_MAX_SCRATCH = true;
+    const BUG_OVERWRITE_LIVE_OUTER = false;
+    const BUG_ZERO_ON_SOFT_VIOLATION = false;
+    const BUG_UNRESTORED_DISJOINT_BRANCH = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_no_oob,
+        State::inv_no_live_overwrite,
+        State::inv_valid_domain_read,
+        State::inv_disjoint_branch_reuses,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_no_oob);
+}
+
+model bug_overwrite_live_outer {
+    const BUG_UNDERREPORT_MAX_SCRATCH = false;
+    const BUG_OVERWRITE_LIVE_OUTER = true;
+    const BUG_ZERO_ON_SOFT_VIOLATION = false;
+    const BUG_UNRESTORED_DISJOINT_BRANCH = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_no_oob,
+        State::inv_no_live_overwrite,
+        State::inv_valid_domain_read,
+        State::inv_disjoint_branch_reuses,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_no_live_overwrite);
+}
+
+model bug_zero_on_soft_violation {
+    const BUG_UNDERREPORT_MAX_SCRATCH = false;
+    const BUG_OVERWRITE_LIVE_OUTER = false;
+    const BUG_ZERO_ON_SOFT_VIOLATION = true;
+    const BUG_UNRESTORED_DISJOINT_BRANCH = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_no_oob,
+        State::inv_no_live_overwrite,
+        State::inv_valid_domain_read,
+        State::inv_disjoint_branch_reuses,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_valid_domain_read);
+}
+
+model bug_unrestored_disjoint_branch {
+    const BUG_UNDERREPORT_MAX_SCRATCH = false;
+    const BUG_OVERWRITE_LIVE_OUTER = false;
+    const BUG_ZERO_ON_SOFT_VIOLATION = false;
+    const BUG_UNRESTORED_DISJOINT_BRANCH = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_no_oob,
+        State::inv_no_live_overwrite,
+        State::inv_valid_domain_read,
+        State::inv_disjoint_branch_reuses,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_disjoint_branch_reuses);
+}
+
+model fixed_flat_scratch_reuse {
+    const BUG_UNDERREPORT_MAX_SCRATCH = false;
+    const BUG_OVERWRITE_LIVE_OUTER = false;
+    const BUG_ZERO_ON_SOFT_VIOLATION = false;
+    const BUG_UNRESTORED_DISJOINT_BRANCH = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_cursor_bounds,
+        State::inv_no_oob,
+        State::inv_no_live_overwrite,
+        State::inv_valid_domain_read,
+        State::inv_disjoint_branch_reuses,
+    ];
+    deadlock = false;
+    expect = ok;
+}

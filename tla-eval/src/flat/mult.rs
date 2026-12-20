@@ -7,7 +7,8 @@ use crate::opcode::*;
 
 impl Cx<'_> {
     pub(super) fn ways_guard(&mut self, node: Nid, env: &Env) -> Res<()> {
-        let (count, multi) = self.capture_flag(|cx| cx.ways(node, env))?;
+        let (count, multi) =
+            self.with_scratch_scope(|cx| cx.capture_flag(|cx| cx.ways(node, env)))?;
         let zero = self.b.konst(0);
         let live = self.b.bin(BinOp::Ne, count, zero);
         self.b.push(Op::Skip { cond: live });
@@ -22,7 +23,7 @@ impl Cx<'_> {
 
     fn ways(&mut self, node: Nid, env: &Env) -> Res<(Reg, bool)> {
         self.deeper()?;
-        let out = self.ways_node(node, env);
+        let out = self.with_scratch_scope(|cx| cx.ways_node(node, env));
         self.shallower();
         out
     }

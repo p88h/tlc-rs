@@ -5,6 +5,7 @@ pub(super) struct Builder {
     regs: u32,
     consts: Vec<u64>,
     scratch: u32,
+    max_scratch: u32,
     traps: Vec<String>,
 }
 
@@ -15,6 +16,7 @@ impl Builder {
             regs: 0,
             consts: Vec::new(),
             scratch: 0,
+            max_scratch: 0,
             traps: Vec::new(),
         }
     }
@@ -72,6 +74,17 @@ impl Builder {
         dst
     }
 
+    pub fn select(&mut self, cond: Reg, then: Reg, els: Reg) -> Reg {
+        let dst = self.reg();
+        self.push(Op::Select {
+            dst,
+            cond,
+            then,
+            els,
+        });
+        dst
+    }
+
     pub fn assign(&mut self, dst: Reg, src: Reg) {
         let zero = self.konst(0);
         self.push(Op::Bin {
@@ -96,9 +109,26 @@ impl Builder {
         base
     }
 
+    pub fn scratch_mark(&self) -> u32 {
+        self.scratch
+    }
+
+    pub fn restore_scratch(&mut self, mark: u32) {
+        debug_assert!(mark <= self.scratch);
+        self.scratch = mark;
+    }
+
     pub fn scratch(&mut self, slots: usize) -> u32 {
         let base = self.scratch;
-        self.scratch += slots as u32;
+        let delta = u32::try_from(slots).expect("scratch slot count overflow");
+        let next = self
+            .scratch
+            .checked_add(delta)
+            .expect("scratch slot count overflow");
+        self.scratch = next;
+        if next > self.max_scratch {
+            self.max_scratch = next;
+        }
         base
     }
 
@@ -119,7 +149,7 @@ impl Builder {
         let mut program = Program::new(state_slots);
         program.regs = self.regs;
         program.consts = self.consts;
-        program.scratch_slots = self.scratch;
+        program.scratch_slots = self.max_scratch;
         program.traps = self.traps;
         program.result = result;
         program.body = self.stack.pop().unwrap_or_default();

@@ -15,7 +15,7 @@ fn same_place(a: &Place, b: &Place) -> bool {
 impl Cx<'_> {
     pub fn write_into(&mut self, node: Nid, env: &Env, dst: &Place) -> Res<()> {
         self.deeper()?;
-        let out = self.write_node(node, env, dst);
+        let out = self.with_scratch_scope(|cx| cx.write_node(node, env, dst));
         self.shallower();
         out
     }
@@ -71,30 +71,38 @@ impl Cx<'_> {
     }
 
     pub fn except_into(&mut self, args: &[Nid], env: &Env, dst: &Place) -> Res<()> {
-        let base = self.val(args[0], env, Some(&dst.ty))?;
-        match &base {
-            Sv::Place(place) if same_place(place, dst) => {}
-            other => self.store_sv(dst, other)?,
-        }
-        for &pair in &args[1..] {
-            let operands = self.tool.sema.op_appl(pair).operands.clone();
-            let selectors = self.tool.sema.op_appl(operands[0]).operands.clone();
-            let mut place = dst.clone();
-            for &selector in &selectors {
-                if matches!(place.ty.kind(), Kind::Union(_)) {
-                    return Err("an EXCEPT selector through a union value".to_string());
-                }
-                let key = self.val(selector, env, None)?;
-                match self.apply(&Sv::Place(place), &key)? {
-                    Sv::Place(next) => place = next,
-                    _ => return Err("an EXCEPT selector that leaves the stored value".to_string()),
-                }
+        self.with_scratch_scope(|cx| {
+            let base = cx.val(args[0], env, Some(&dst.ty))?;
+            match &base {
+                Sv::Place(place) if same_place(place, dst) => {}
+                other => cx.store_sv(dst, other)?,
             }
-            let snapshot = self.scratch_place(&place.ty);
-            self.b
-                .copy(snapshot.addr(), place.addr(), place.ty.slots() as u32);
-            let inner = env.bind(AT, Sv::Place(snapshot));
-            self.write_into(operands[1], &inner, &place)?;
+            Ok(())
+        })?;
+        for &pair in &args[1..] {
+            self.with_scratch_scope(|cx| {
+                let operands = cx.tool.sema.op_appl(pair).operands.clone();
+                let selectors = cx.tool.sema.op_appl(operands[0]).operands.clone();
+                let mut place = dst.clone();
+                for &selector in &selectors {
+                    if matches!(place.ty.kind(), Kind::Union(_)) {
+                        return Err("an EXCEPT selector through a union value".to_string());
+                    }
+                    let key = cx.val(selector, env, None)?;
+                    match cx.apply(&Sv::Place(place), &key)? {
+                        Sv::Place(next) => place = next,
+                        _ => {
+                            return Err(
+                                "an EXCEPT selector that leaves the stored value".to_string()
+                            )
+                        }
+                    }
+                }
+                let snapshot = cx.scratch_place(&place.ty);
+                cx.b.copy(snapshot.addr(), place.addr(), place.ty.slots() as u32);
+                let inner = env.bind(AT, Sv::Place(snapshot));
+                cx.write_into(operands[1], &inner, &place)
+            })?;
         }
         Ok(())
     }
