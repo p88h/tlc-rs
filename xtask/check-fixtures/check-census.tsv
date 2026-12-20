@@ -24,8 +24,14 @@ InvariantLater	compare
 LazyArgForward	compare	
 LazyArgInitPartial	compare	
 LazyArgLiveness	compare	
+LazyArgOuterParam	compare	
+LazyArgOuterParamError	compare	
 LazyArgPrimed	compare	
 LazyArgPrimedForward	compare	
+LazyArgSubstOrder	compare	
+LazyArgSubstPass	compare	
+LazyArgSubstUnread	compare	
+LazyArgSubstUnreadError	compare	
 LetShadowModuleOp	compare	
 ManyActions	compare	
 MultiInit	compare	
