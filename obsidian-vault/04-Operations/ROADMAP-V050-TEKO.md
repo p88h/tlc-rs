@@ -51,7 +51,7 @@ Existing `v1.7.4` Tier 2 goldens stay intact until a dedicated parity transition
 | **Pinned jar** | Landed (`#70`) | `.refs/tla2tools-1.8.0.jar` fetched with `--with-tlc18`. |
 | **Fixture ruler** | Landed (`#82`, `#86`) | `tlc18-check` runs inside `.github/workflows/oracle.yml` `rulers` job. |
 | **CLI flags** | Landed (`#68`, `#84`) | `POSTCONDITION`, `TLCGet("stats")`, `-noGenerateSpecTE`, `-noTE`, `-noTEBin`. |
-| **Known ledger** | Open (`20` cases) | Resolve `xtask/tlc18-fixtures/known.tsv` entries incrementally and remove stale rows. |
+| **Known ledger** | Open (`26` cases) | Resolve `xtask/tlc18-fixtures/known.tsv` entries incrementally and remove stale rows. |
 
 ## 4. Track C — Teko Formal Orchestrator (`Wave 1` to `Wave 3`)
 
