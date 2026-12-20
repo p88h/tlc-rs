@@ -52,7 +52,7 @@ impl Cx<'_> {
                     env,
                 }),
                 Data::LetIn(let_in) => {
-                    let inner = self.bind_lets(&let_in.op_defs, &env)?;
+                    let inner = self.bind_lets(let_in, &env)?;
                     work.push(Pend {
                         node: let_in.body,
                         env: inner,
@@ -115,7 +115,7 @@ impl Cx<'_> {
                         }
                         0 if self.std_method(appl.operator).is_some() => self.guard(node, &env)?,
                         0 => {
-                            if self.is_state_level(node, &env) {
+                            if self.is_state_level(node, &env) && !env.has(appl.operator) {
                                 self.guard(node, &env)?;
                             } else {
                                 let (body, callee) =

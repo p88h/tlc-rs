@@ -37,7 +37,7 @@ impl Cx<'_> {
         match &tool.sema.node(node).data {
             Data::Label(label) => self.ways(label.body, env),
             Data::LetIn(let_in) => {
-                let inner = self.bind_lets(&let_in.op_defs, env)?;
+                let inner = self.bind_lets(let_in, env)?;
                 self.ways(let_in.body, &inner)
             }
             Data::OpAppl(appl) => {

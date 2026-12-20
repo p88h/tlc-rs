@@ -1,6 +1,7 @@
 use tla_flat::{BinOp, Op, Reg, UnOp};
 use tla_layout::{Domain, FiniteType, Kind};
-use tla_sema::graph::{Data, Nid};
+use tla_sema::ast::USER_DEFINED_OP_KIND;
+use tla_sema::graph::{Data, LetIn, Nid};
 use tla_value::Value;
 
 use super::convert::{domain_position, int_lookup, subset_parts, Conv, ABSENT};
@@ -24,7 +25,7 @@ impl Cx<'_> {
         match &tool.sema.node(node).data {
             Data::Label(label) => self.val(label.body, env, want),
             Data::LetIn(let_in) => {
-                let inner = self.bind_lets(&let_in.op_defs, env)?;
+                let inner = self.bind_lets(let_in, env)?;
                 self.val(let_in.body, &inner, want)
             }
             Data::At { .. } => {
@@ -38,14 +39,32 @@ impl Cx<'_> {
         }
     }
 
-    pub fn bind_lets(&mut self, defs: &[Nid], env: &Env) -> Res<Env> {
+    pub fn bind_lets(&mut self, let_in: &LetIn, env: &Env) -> Res<Env> {
+        if !let_in.insts.is_empty() {
+            return Err("a LET INSTANCE is not compiled yet".to_string());
+        }
         let mut inner = env.clone();
-        for &def in defs {
-            if self.tool.sema.arity(def) != 0 {
-                return Err("a LET operator with parameters".to_string());
+        for &def in &let_in.op_defs {
+            if self.tool.sema.kind(def) != USER_DEFINED_OP_KIND {
+                return Err("a LET definition is not an operator".to_string());
             }
-            let body = self.tool.sema.op_def(def).body;
-            inner = inner.bind_lazy(def, body, inner.clone());
+            let op_def = self.tool.sema.op_def(def);
+            if op_def.in_recursive || op_def.in_recursive_section {
+                return Err("a recursive LET operator is not compiled yet".to_string());
+            }
+            let body = op_def.body;
+            if body.is_null() {
+                return Err("a LET operator has no body".to_string());
+            }
+            let params = op_def.params.clone().unwrap_or_default();
+            if params.is_empty() {
+                inner = inner.bind_lazy(def, body, inner.clone());
+            } else {
+                if params.iter().any(|&p| self.tool.sema.arity(p) != 0) {
+                    return Err("a LET operator takes operator arguments".to_string());
+                }
+                inner = inner.bind_op(def, params, body, inner.clone());
+            }
         }
         Ok(inner)
     }
@@ -340,6 +359,18 @@ impl Cx<'_> {
                     at += field.ty.slots();
                 }
                 Err("a record selection of a field the layout does not have".to_string())
+            }
+            (Kind::Tuple(elems), Sv::Const(Value::Int(number))) => {
+                let target = usize::try_from(*number)
+                    .ok()
+                    .filter(|at| (1..=elems.len()).contains(at))
+                    .ok_or_else(|| "a constant index outside the tuple layout".to_string())?;
+                let mut at = 0usize;
+                for elem in &elems[..target - 1] {
+                    at += elem.slots();
+                }
+                let ty = elems[target - 1].clone();
+                Ok(Sv::Place(self.place_at(place, Index::Static(at), 1, ty)))
             }
             (Kind::Seq { .. }, key) => self.seq_index(place, key),
             (Kind::Union(_), key) => self.union_apply(place, key),

@@ -1,0 +1,366 @@
+const BUG_DYNAMIC_SCOPE: Bool;
+const BUG_CALLER_ARG_IN_DEF_ENV: Bool;
+const BUG_LET_ACTION_TO_GUARD: Bool;
+const BUG_UNION_WRONG_TAG_DISPATCH: Bool;
+const BUG_TABLE_SCRATCH_LEAK: Bool;
+const BUG_RECURSIVE_LET_ESCAPE: Bool;
+
+struct State {
+    let_phase: Int,
+    def_a: Int,
+    caller_a: Int,
+    free_a: Int,
+    arg_x: Int,
+    let_result: Int,
+    rec_let_state: Int,
+    action_let_state: Int,
+    union_tag: Int,
+    union_read_val: Int,
+    union_done: Bool,
+    table_depth: Int,
+    table_cursor: Int,
+    table_outer_mark: Int,
+    table_done: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            let_phase: 0,
+            def_a: 1,
+            caller_a: 2,
+            free_a: -1,
+            arg_x: -1,
+            let_result: -1,
+            rec_let_state: 0,
+            action_let_state: 0,
+            union_tag: 0,
+            union_read_val: -1,
+            union_done: false,
+            table_depth: 0,
+            table_cursor: 0,
+            table_outer_mark: 0,
+            table_done: false,
+        }
+    }
+
+    action bind_let_call(self) -> State {
+        require self.let_phase == 0;
+        let bound_free = if BUG_DYNAMIC_SCOPE {
+            self.caller_a
+        } else {
+            self.def_a
+        };
+        let bound_arg = if BUG_CALLER_ARG_IN_DEF_ENV {
+            self.def_a
+        } else {
+            self.caller_a
+        };
+        Self {
+            ..self,
+            let_phase: 1,
+            free_a: bound_free,
+            arg_x: bound_arg,
+        }
+    }
+
+    action eval_let_body(self) -> State {
+        require self.let_phase == 1;
+        Self {
+            ..self,
+            let_phase: 2,
+            let_result: self.free_a + self.arg_x,
+        }
+    }
+
+    action check_recursive_let(self) -> State {
+        require self.rec_let_state == 0;
+        let next_state = if BUG_RECURSIVE_LET_ESCAPE { 2 } else { 1 };
+        Self {
+            ..self,
+            rec_let_state: next_state,
+        }
+    }
+
+    action route_action_let(self) -> State {
+        require self.action_let_state == 0;
+        let next_state = if BUG_LET_ACTION_TO_GUARD { 2 } else { 1 };
+        Self {
+            ..self,
+            action_let_state: next_state,
+        }
+    }
+
+    action choose_union_tag(self) -> State {
+        require !self.union_done && self.union_read_val == -1;
+        any {
+            Self { ..self, union_tag: 0, union_read_val: -2 },
+            Self { ..self, union_tag: 1, union_read_val: -2 },
+            Self { ..self, union_tag: 2, union_read_val: -2 },
+        }
+    }
+
+    action dispatch_union_tag(self) -> State {
+        require !self.union_done && self.union_read_val == -2;
+        let read_val = if BUG_UNION_WRONG_TAG_DISPATCH {
+            11
+        } else {
+            if self.union_tag == 0 {
+                10
+            } else if self.union_tag == 1 {
+                11
+            } else {
+                99
+            }
+        };
+        Self {
+            ..self,
+            union_read_val: read_val,
+            union_done: true,
+        }
+    }
+
+    action enter_table_outer(self) -> State {
+        require !self.table_done && self.table_depth == 0;
+        Self {
+            ..self,
+            table_depth: 1,
+            table_outer_mark: self.table_cursor,
+            table_cursor: self.table_cursor + 2,
+        }
+    }
+
+    action enter_table_inner(self) -> State {
+        require !self.table_done && self.table_depth == 1;
+        Self {
+            ..self,
+            table_depth: 2,
+            table_cursor: self.table_cursor + 3,
+        }
+    }
+
+    action exit_table_inner(self) -> State {
+        require !self.table_done && self.table_depth == 2;
+        let restored = if BUG_TABLE_SCRATCH_LEAK {
+            self.table_cursor
+        } else {
+            self.table_outer_mark + 2
+        };
+        Self {
+            ..self,
+            table_depth: 1,
+            table_cursor: restored,
+        }
+    }
+
+    action exit_table_outer(self) -> State {
+        require !self.table_done && self.table_depth == 1;
+        Self {
+            ..self,
+            table_depth: 0,
+            table_cursor: if BUG_TABLE_SCRATCH_LEAK { self.table_cursor } else { self.table_outer_mark },
+            table_done: true,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.bind_let_call(),
+            self.eval_let_body(),
+            self.check_recursive_let(),
+            self.route_action_let(),
+            self.choose_union_tag(),
+            self.dispatch_union_tag(),
+            self.enter_table_outer(),
+            self.enter_table_inner(),
+            self.exit_table_inner(),
+            self.exit_table_outer(),
+        }
+    }
+
+    fn inv_state_shape(self) -> Bool {
+        self.def_a == 1
+            && self.caller_a == 2
+            && 0 <= self.let_phase
+            && self.let_phase <= 2
+            && (self.let_phase != 0 || (self.free_a == -1 && self.arg_x == -1 && self.let_result == -1))
+            && (self.let_phase != 1 || (self.free_a == 1 && self.arg_x == 2 && self.let_result == -1))
+            && (self.let_phase != 2 || (self.free_a == 1 && self.arg_x == 2 && self.let_result == 3))
+            && 0 <= self.rec_let_state
+            && self.rec_let_state <= 1
+            && 0 <= self.action_let_state
+            && self.action_let_state <= 1
+            && 0 <= self.union_tag
+            && self.union_tag <= 2
+            && 0 <= self.table_depth
+            && self.table_depth <= 2
+            && self.table_outer_mark == 0
+            && (self.table_depth != 0 || self.table_cursor == 0)
+            && (self.table_depth != 1 || self.table_cursor == 2)
+            && (self.table_depth != 2 || self.table_cursor == 5)
+    }
+
+    fn inv_lexical_let_result(self) -> Bool {
+        self.let_phase != 2 || self.let_result == 3
+    }
+
+    fn inv_recursive_let_refused(self) -> Bool {
+        self.rec_let_state != 2
+    }
+
+    fn inv_action_let_not_guarded(self) -> Bool {
+        self.action_let_state != 2
+    }
+
+    fn inv_union_tag_exact(self) -> Bool {
+        !self.union_done
+            || (self.union_tag == 0 && self.union_read_val == 10)
+            || (self.union_tag == 1 && self.union_read_val == 11)
+            || (self.union_tag == 2 && self.union_read_val == 99)
+    }
+
+    fn inv_table_scratch_restored(self) -> Bool {
+        !self.table_done || (self.table_depth == 0 && self.table_cursor == self.table_outer_mark)
+    }
+}
+
+model bug_dynamic_scope {
+    const BUG_DYNAMIC_SCOPE = true;
+    const BUG_CALLER_ARG_IN_DEF_ENV = false;
+    const BUG_LET_ACTION_TO_GUARD = false;
+    const BUG_UNION_WRONG_TAG_DISPATCH = false;
+    const BUG_TABLE_SCRATCH_LEAK = false;
+    const BUG_RECURSIVE_LET_ESCAPE = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_lexical_let_result,
+        State::inv_recursive_let_refused,
+        State::inv_action_let_not_guarded,
+        State::inv_union_tag_exact,
+        State::inv_table_scratch_restored,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_lexical_let_result);
+}
+
+model bug_caller_arg_in_def_env {
+    const BUG_DYNAMIC_SCOPE = false;
+    const BUG_CALLER_ARG_IN_DEF_ENV = true;
+    const BUG_LET_ACTION_TO_GUARD = false;
+    const BUG_UNION_WRONG_TAG_DISPATCH = false;
+    const BUG_TABLE_SCRATCH_LEAK = false;
+    const BUG_RECURSIVE_LET_ESCAPE = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_lexical_let_result,
+        State::inv_recursive_let_refused,
+        State::inv_action_let_not_guarded,
+        State::inv_union_tag_exact,
+        State::inv_table_scratch_restored,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_lexical_let_result);
+}
+
+model bug_let_action_to_guard {
+    const BUG_DYNAMIC_SCOPE = false;
+    const BUG_CALLER_ARG_IN_DEF_ENV = false;
+    const BUG_LET_ACTION_TO_GUARD = true;
+    const BUG_UNION_WRONG_TAG_DISPATCH = false;
+    const BUG_TABLE_SCRATCH_LEAK = false;
+    const BUG_RECURSIVE_LET_ESCAPE = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_lexical_let_result,
+        State::inv_recursive_let_refused,
+        State::inv_action_let_not_guarded,
+        State::inv_union_tag_exact,
+        State::inv_table_scratch_restored,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_action_let_not_guarded);
+}
+
+model bug_union_wrong_tag_dispatch {
+    const BUG_DYNAMIC_SCOPE = false;
+    const BUG_CALLER_ARG_IN_DEF_ENV = false;
+    const BUG_LET_ACTION_TO_GUARD = false;
+    const BUG_UNION_WRONG_TAG_DISPATCH = true;
+    const BUG_TABLE_SCRATCH_LEAK = false;
+    const BUG_RECURSIVE_LET_ESCAPE = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_lexical_let_result,
+        State::inv_recursive_let_refused,
+        State::inv_action_let_not_guarded,
+        State::inv_union_tag_exact,
+        State::inv_table_scratch_restored,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_union_tag_exact);
+}
+
+model bug_table_scratch_leak {
+    const BUG_DYNAMIC_SCOPE = false;
+    const BUG_CALLER_ARG_IN_DEF_ENV = false;
+    const BUG_LET_ACTION_TO_GUARD = false;
+    const BUG_UNION_WRONG_TAG_DISPATCH = false;
+    const BUG_TABLE_SCRATCH_LEAK = true;
+    const BUG_RECURSIVE_LET_ESCAPE = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_lexical_let_result,
+        State::inv_recursive_let_refused,
+        State::inv_action_let_not_guarded,
+        State::inv_union_tag_exact,
+        State::inv_table_scratch_restored,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_table_scratch_restored);
+}
+
+model bug_recursive_let_escape {
+    const BUG_DYNAMIC_SCOPE = false;
+    const BUG_CALLER_ARG_IN_DEF_ENV = false;
+    const BUG_LET_ACTION_TO_GUARD = false;
+    const BUG_UNION_WRONG_TAG_DISPATCH = false;
+    const BUG_TABLE_SCRATCH_LEAK = false;
+    const BUG_RECURSIVE_LET_ESCAPE = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_lexical_let_result,
+        State::inv_recursive_let_refused,
+        State::inv_action_let_not_guarded,
+        State::inv_union_tag_exact,
+        State::inv_table_scratch_restored,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_recursive_let_refused);
+}
+
+model fixed_flat_construct_lowering {
+    const BUG_DYNAMIC_SCOPE = false;
+    const BUG_CALLER_ARG_IN_DEF_ENV = false;
+    const BUG_LET_ACTION_TO_GUARD = false;
+    const BUG_UNION_WRONG_TAG_DISPATCH = false;
+    const BUG_TABLE_SCRATCH_LEAK = false;
+    const BUG_RECURSIVE_LET_ESCAPE = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_state_shape,
+        State::inv_lexical_let_result,
+        State::inv_recursive_let_refused,
+        State::inv_action_let_not_guarded,
+        State::inv_union_tag_exact,
+        State::inv_table_scratch_restored,
+    ];
+    deadlock = false;
+    expect = ok;
+}

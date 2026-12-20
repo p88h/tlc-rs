@@ -162,6 +162,22 @@ impl Cx<'_> {
                 return Ok(self.flag(true));
             }
         }
+        if let (Some(ty), Value::Subset(inner)) = (type_of(sx), set) {
+            if matches!(ty.kind(), Kind::Subset { .. }) && ty.slots() == 1 {
+                let (mask, ty) = self.reg_of(sx)?;
+                let (_, members) = Self::subset_members(&ty)?;
+                let mut allow = 0u64;
+                for (i, member) in members.iter().enumerate() {
+                    if inner.set.member(member).map_err(|e| e.message.clone())? {
+                        allow |= 1u64 << i;
+                    }
+                }
+                let disallow = self.b.konst((!allow) as i64);
+                let spill = self.b.bin(BinOp::And, mask, disallow);
+                let zero = self.b.konst(0);
+                return Ok(self.b.bin(BinOp::Eq, spill, zero));
+            }
+        }
         if let Sv::Place(place) = sx {
             if place.ty.slots() > 1 {
                 return self.composite_in(place, set);

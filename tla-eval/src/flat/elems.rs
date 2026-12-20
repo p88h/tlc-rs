@@ -3,7 +3,7 @@ use tla_layout::{FiniteType, Kind};
 use tla_value::Value;
 
 use super::convert::{int_lookup, ABSENT};
-use super::cx::Cx;
+use super::cx::{Cx, Index};
 use super::value::{Place, Res, Sv};
 
 const MAX_KEYS: usize = 65536;
@@ -148,13 +148,13 @@ impl Cx<'_> {
     }
 
     fn composite_bit(&mut self, place: &Place, members: &[Value]) -> Res<Option<Reg>> {
-        self.composite_lookup(place, |value| position_of(members, value))
+        self.place_lookup(place, ABSENT, &mut |value| position_of(members, value))
             .map(Some)
     }
 
     pub fn composite_in(&mut self, place: &Place, set: &Value) -> Res<Reg> {
         let mut failure: Option<String> = None;
-        let reg = self.composite_lookup(place, |value| match set.member(value) {
+        let reg = self.place_lookup(place, 0, &mut |value| match set.member(value) {
             Ok(hit) => u64::from(hit),
             Err(error) => {
                 failure = Some(error.message.clone());
@@ -167,10 +167,66 @@ impl Cx<'_> {
         }
     }
 
+    fn place_lookup(
+        &mut self,
+        place: &Place,
+        default_word: u64,
+        word_of: &mut impl FnMut(&Value) -> u64,
+    ) -> Res<Reg> {
+        if let Kind::Union(variants) = place.ty.kind() {
+            let tag = self.b.load(place.addr());
+            let out = self.b.konst(default_word as i64);
+            for (at, variant) in variants.iter().enumerate() {
+                let payload = self.place_at(place, Index::Static(1), 1, variant.clone());
+                let ops = self.with_scratch_scope(|cx| {
+                    let (ops, ()) = cx.capture_into(|cx| {
+                        let got = cx.place_lookup(&payload, default_word, word_of)?;
+                        cx.b.assign(out, got);
+                        Ok(())
+                    })?;
+                    Ok(ops)
+                })?;
+                let want = self.b.konst(at as i64);
+                let hit = self.b.bin(BinOp::Eq, tag, want);
+                self.push_if(hit, ops, Vec::new());
+            }
+            return Ok(out);
+        }
+        if place.ty.slots() == 1 && !matches!(place.ty.kind(), Kind::Record(_) | Kind::Tuple(_)) {
+            let reg = self.b.load(place.addr());
+            let (index, words) = match place.ty.kind() {
+                Kind::Bool => (
+                    reg,
+                    [false, true]
+                        .iter()
+                        .map(|flag| word_of(&Value::Bool(*flag)))
+                        .collect::<Vec<u64>>(),
+                ),
+                Kind::Enum(universe) => (
+                    reg,
+                    universe
+                        .elems()
+                        .iter()
+                        .map(&mut *word_of)
+                        .collect::<Vec<u64>>(),
+                ),
+                Kind::Int { low, high } if i64::from(*high) - i64::from(*low) < MAX_KEYS as i64 => {
+                    let words: Vec<u64> = (*low..=*high).map(|n| word_of(&Value::Int(n))).collect();
+                    let shift = self.b.konst(-i64::from(*low));
+                    (self.b.bin(BinOp::AddW, reg, shift), words)
+                }
+                _ => return Err("an element whose type has no key form".to_string()),
+            };
+            let base = self.b.table(&words);
+            return Ok(self.b.load(Addr::indexed(Region::Const, base, index, 1)));
+        }
+        self.composite_lookup(place, word_of)
+    }
+
     fn composite_lookup(
         &mut self,
         place: &Place,
-        mut word_of: impl FnMut(&Value) -> u64,
+        word_of: &mut impl FnMut(&Value) -> u64,
     ) -> Res<Reg> {
         let mut parts = Vec::new();
         leaves(&place.ty, 0, &mut parts)?;

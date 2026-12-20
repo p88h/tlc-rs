@@ -45,6 +45,7 @@ pub(super) enum Sv {
 enum Entry {
     Val(Sv),
     Lazy(Nid, Env),
+    Op(Vec<Nid>, Nid, Env),
 }
 
 struct Link {
@@ -63,6 +64,10 @@ impl Env {
 
     pub fn bind_lazy(&self, sym: Nid, node: Nid, scope: Env) -> Env {
         self.link(sym, Entry::Lazy(node, scope))
+    }
+
+    pub fn bind_op(&self, sym: Nid, params: Vec<Nid>, body: Nid, scope: Env) -> Env {
+        self.link(sym, Entry::Op(params, body, scope))
     }
 
     fn link(&self, sym: Nid, entry: Entry) -> Env {
@@ -94,6 +99,13 @@ impl Env {
     pub fn lazy(&self, sym: Nid) -> Option<(Nid, Env)> {
         match self.entry(sym) {
             Some(Entry::Lazy(node, scope)) => Some((*node, scope.clone())),
+            _ => None,
+        }
+    }
+
+    pub fn op(&self, sym: Nid) -> Option<(Vec<Nid>, Nid, Env)> {
+        match self.entry(sym) {
+            Some(Entry::Op(params, body, scope)) => Some((params.clone(), *body, scope.clone())),
             _ => None,
         }
     }

@@ -28,7 +28,7 @@ impl Cx<'_> {
         match &tool.sema.node(node).data {
             Data::Label(label) => self.write_into(label.body, env, dst),
             Data::LetIn(let_in) => {
-                let inner = self.bind_lets(&let_in.op_defs, env)?;
+                let inner = self.bind_lets(let_in, env)?;
                 self.write_into(let_in.body, &inner, dst)
             }
             Data::OpAppl(appl) => {

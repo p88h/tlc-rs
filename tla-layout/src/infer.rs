@@ -1,6 +1,7 @@
 use tla_value::Value;
 
 use crate::error::{unsupported, LayoutError};
+use crate::observe::Shape;
 use crate::types::{Domain, Field, FiniteType};
 use crate::universe::{key_of, Universe};
 
@@ -34,6 +35,17 @@ impl FiniteType {
             }
             _ => scalar_set(set),
         }
+    }
+
+    pub fn from_values(values: &[Value]) -> Result<FiniteType, LayoutError> {
+        if values.is_empty() {
+            return Err(unsupported("the type set is empty"));
+        }
+        let mut shape = Shape::Empty;
+        for value in values {
+            shape.join(Shape::of(value)?)?;
+        }
+        shape.into_type()
     }
 }
 

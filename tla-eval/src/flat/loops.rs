@@ -4,7 +4,7 @@ use tla_sema::graph::Nid;
 use tla_value::Value;
 
 use super::convert::{bit_to_elem, encode_all, Conv};
-use super::cx::Cx;
+use super::cx::{scalar_kind, Cx};
 use super::value::{Env, Res, Sv};
 
 pub(super) enum Bound {
@@ -70,13 +70,59 @@ impl Cx<'_> {
         env: &Env,
         body: impl FnOnce(&mut Self, &Env, Reg) -> Res<()>,
     ) -> Res<()> {
-        if matches!(bound, Bound::Table { .. }) {
-            return Err("a bound symbol over a set of composite constants".to_string());
+        if let Bound::Table { members } = bound {
+            return self.looped_table(members, sym, env, body);
         }
         self.each(bound, |cx, sv, bit| {
             let inner = env.bind(sym, sv);
             body(cx, &inner, bit)
         })
+    }
+
+    fn looped_table(
+        &mut self,
+        members: &[Value],
+        sym: Nid,
+        env: &Env,
+        body: impl FnOnce(&mut Self, &Env, Reg) -> Res<()>,
+    ) -> Res<()> {
+        let elem_ty = FiniteType::from_values(members).map_err(|e| e.to_string())?;
+        let mut words = Vec::new();
+        for member in members {
+            words.extend(encode_all(&elem_ty, member)?);
+        }
+        let base = self.b.table(&words);
+        let var = self.b.reg();
+        let (lo, hi) = (self.b.konst(0), self.b.konst(members.len() as i64 - 1));
+        let ops = if elem_ty.slots() == 1 && scalar_kind(&elem_ty) {
+            let (ops, ()) = self.capture_into(|cx| {
+                let word = cx.b.load(Addr::indexed(Region::Const, base, var, 1));
+                let inner = env.bind(sym, Sv::Reg(word, elem_ty.clone()));
+                body(cx, &inner, var)
+            })?;
+            ops
+        } else {
+            self.with_scratch_scope(|cx| {
+                let place = cx.scratch_place(&elem_ty);
+                let (ops, ()) = cx.capture_into(|cx| {
+                    let stride = elem_ty.slots() as u32;
+                    if stride > 0 {
+                        let src = Addr::indexed(Region::Const, base, var, stride);
+                        cx.b.copy(place.addr(), src, stride);
+                    }
+                    let inner = env.bind(sym, Sv::Place(place.clone()));
+                    body(cx, &inner, var)
+                })?;
+                Ok(ops)
+            })?
+        };
+        self.b.push(Op::ForRange {
+            var,
+            low: lo,
+            high: hi,
+            body: ops,
+        });
+        Ok(())
     }
 
     pub fn each(
