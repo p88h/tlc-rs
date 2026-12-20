@@ -150,7 +150,7 @@ Les `17` modèles Slow-17 de `tlaplus/Examples` correspondent à `jar v1.7.4` su
 |---|---|---|
 | `check-check` | **`267 / 267`** | Totaux d'états BFS de sûreté, profondeurs et contre-exemples |
 | `eval-check` | **`297 / 297`** (`1` exclu) | Évaluateur BFS borné (`1,000` états) et ordre des successeurs |
-| `cli-check` | **`295 / 295`**, décisions **`294 / 294`**, dirigés **`94 / 0`** | Options CLI du processus, stdout/stderr et codes de sortie |
+| `cli-check` | **`295 / 295`**, décisions **`294 / 294`**, dirigés **`98 / 0`** | Options CLI du processus, stdout/stderr et codes de sortie |
 | `liveness-check` | **`108 / 108`** exécutions à `-fp 0,3,12,46` (`1` spec exclue) | Propriétés temporelles, équité `WF`/`SF` et traces en lasso |
 | `pcal-*` (`5` règles) | **`89/89`**, **`93/93`**, **`89/89`**, **`88/88`**, **`10/10`** | AST de l'analyseur PlusCal, `-reportLabels`, TLA+ généré et CRC-32 SANY |
 | `help-check` / `limits-check` | **`285 / 285`** · **`18 / 18`** (`0` diff) | Rubriques `--help-llm` scellées par SHA-256 et limites mémoire/temps/sortie/disque/signaux |

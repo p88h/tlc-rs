@@ -22,7 +22,7 @@ Every benchmark in this chapter compares TLA+ model-checking speed and RAM usage
 | `sema-check` / `intern-check` | `tla-sema` SANY graph & intern table | Full SANY semantic reference corpus | `100%` match (`0` diffs) |
 | `eval-check` | `tla-eval` expression & `ENABLED` engine | `297` spec/config pairs | `297 / 297` identical |
 | `check-check` | `tla-check` BFS & DFID state search | `267` model-checking pairs | `267 / 267` identical |
-| `cli-check` | `tlc-rs` process CLI & exit codes | `295` corpus + `94` directed + `10` help | `399 / 399` identical |
+| `cli-check` | `tlc-rs` process CLI & exit codes | `295` corpus + `98` directed + `10` help | `403 / 403` identical |
 | `liveness-check` | `tla-check` temporal tableau & Tarjan SCC | `27` temporal `WF`/`SF` specifications at `-fp 0,3,12,46` | `108 / 108` runs identical |
 | `pcal-*` (`5` rulers) | `tla-pcal` PlusCal AST, labels, TLA+, CRC | `93` PlusCal algorithms | `100%` match (`0` regressions) |
 | `bench-check` | Community industrial TLA+ specifications | `tlaplus-examples` (`Paxos`, `Raft`, `Flash`, `EWD998`) | `139 / 139` comparable match |

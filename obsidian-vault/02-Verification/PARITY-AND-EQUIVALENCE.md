@@ -66,7 +66,7 @@ Do not use the `v1.8.0` jar as the oracle of the `v1.7.4` rulers. The single sou
 |---|---|---|---|
 | `check-check` | Golden + `.refs/` (`golden/check-corpus.tsv`) | `267 / 267` | Safety BFS state totals, depths, exit codes, and error traces |
 | `eval-check` | Golden + `.refs/` (`golden/eval-corpus.tsv`) | `297 / 297` (`1` excluded) | Bounded BFS (`1,000` states) fingerprints and successor order |
-| `cli-check` | Golden + `.refs/` (`golden/cli-corpus.tsv`, `0` JVMs) | `295 / 295`, decisions `294 / 294`, directed `94 / 0` | Full `tlc-rs` process CLI output and exit codes |
+| `cli-check` | Golden + `.refs/` (`golden/cli-corpus.tsv`, `0` JVMs) | `295 / 295`, decisions `294 / 294`, directed `98 / 0` | Full `tlc-rs` process CLI output and exit codes |
 | `pcal-port` | Golden (`corpus/pcal-test-model`) | `89 / 89` comparable | PlusCal parser AST parity |
 | `pcal-labels` | Golden (`corpus/pcal-test-model`) | `93 / 93` | `-reportLabels` output and symbol rename reports |
 | `pcal-ast-raw` | Golden (`corpus/pcal-test-model`) | `89 / 89` | `AST.toString()` byte-for-byte comparison |

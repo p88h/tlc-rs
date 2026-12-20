@@ -22,7 +22,7 @@ HOW_MUCH=tla_case_states=10800,tla_case_vars=37,tla_case_invariants=12,tla_case_
 | `xtask sema-check` / `intern-check` / `value-check` | SANY semantic graph + intern + values | `0` diffs |
 | `xtask eval-check` | `297` evaluator & `ENABLED` pairs | `297/297` identical |
 | `xtask check-check` | `267` BFS/DFID search summaries | `267/267` identical |
-| `xtask cli-check --binary target/release/tlc-rs` | `295` corpus + `94` directed + `10` help | `399/399` identical |
+| `xtask cli-check --binary target/release/tlc-rs` | `295` corpus + `98` directed + `10` help | `403/403` identical |
 | `xtask liveness-check --jar .refs/tla2tools.jar` | `27` temporal `WF`/`SF` tableau specs at `-fp 0,3,12,46` | `108/108` runs identical |
 | `xtask pcal-port` / `pcal-labels` / `pcal-ast-raw` / `pcal-gen` / `pcal-crc` | `93` PlusCal specs | `0` regressions |
 | `xtask bench-check --jar .refs/tla2tools.jar --classes same` | `139` `tlaplus-examples` industrial specs | `139/139` identical |
