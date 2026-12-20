@@ -1,0 +1,351 @@
+const BUG_RFS_READ_UNREADY: Bool;
+const BUG_RFS_NO_CYCLE_TRAP: Bool;
+const BUG_RFS_FLAG_LEAK_ON_SKIP: Bool;
+const BUG_HYBRID_DROPS_INFERRED: Bool;
+const BUG_FOLD_UNBOUNDED_SET_PRED: Bool;
+const BUG_FCN_MEMBER_SKIPS_DOMAIN: Bool;
+
+struct State {
+    rfs_pass: Int,
+    rfs_needed0: Bool,
+    rfs_needed1: Bool,
+    rfs_ready0: Bool,
+    rfs_ready1: Bool,
+    rfs_val0: Int,
+    rfs_val1: Int,
+    rfs_done: Bool,
+    rfs_trapped: Bool,
+    outer_soft_flag: Bool,
+    rfs_skip_tested: Bool,
+    hybrid_done: Bool,
+    hybrid_inv_covers: Bool,
+    hybrid_v0_from_inv: Bool,
+    fold_done: Bool,
+    fold_base_size: Int,
+    fold_materialized: Bool,
+    fcn_done: Bool,
+    fcn_dom_match: Bool,
+    fcn_accepted: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            rfs_pass: 0,
+            rfs_needed0: false,
+            rfs_needed1: true,
+            rfs_ready0: false,
+            rfs_ready1: false,
+            rfs_val0: -1,
+            rfs_val1: -1,
+            rfs_done: false,
+            rfs_trapped: false,
+            outer_soft_flag: false,
+            rfs_skip_tested: false,
+            hybrid_done: false,
+            hybrid_inv_covers: true,
+            hybrid_v0_from_inv: false,
+            fold_done: false,
+            fold_base_size: 4096,
+            fold_materialized: false,
+            fcn_done: false,
+            fcn_dom_match: false,
+            fcn_accepted: false,
+        }
+    }
+
+    action rfs_demand_dep(self) -> State {
+        require !self.rfs_done && self.rfs_needed1 && !self.rfs_needed0;
+        Self {
+            ..self,
+            rfs_needed0: true,
+            rfs_pass: 1,
+        }
+    }
+
+    action rfs_step_base(self) -> State {
+        require !self.rfs_done && self.rfs_needed0 && !self.rfs_ready0;
+        Self {
+            ..self,
+            rfs_ready0: true,
+            rfs_val0: 10,
+        }
+    }
+
+    action rfs_step_dep(self) -> State {
+        require !self.rfs_done && !self.rfs_ready1 && (self.rfs_ready0 || BUG_RFS_READ_UNREADY);
+        let read_val = if self.rfs_ready0 { self.rfs_val0 } else { 0 };
+        Self {
+            ..self,
+            rfs_ready1: true,
+            rfs_val1: read_val + 1,
+            rfs_done: true,
+            rfs_trapped: false,
+        }
+    }
+
+    action rfs_skip_with_flag(self) -> State {
+        require !self.rfs_skip_tested && !self.rfs_ready0;
+        let leaked = if BUG_RFS_FLAG_LEAK_ON_SKIP { true } else { false };
+        Self {
+            ..self,
+            outer_soft_flag: leaked,
+            rfs_skip_tested: true,
+        }
+    }
+
+    action rfs_finish_cycle(self) -> State {
+        require !self.rfs_done && !self.rfs_ready1 && self.rfs_pass == 1;
+        let trapped = if BUG_RFS_NO_CYCLE_TRAP { false } else { true };
+        Self {
+            ..self,
+            rfs_done: true,
+            rfs_trapped: trapped,
+        }
+    }
+
+    action merge_hybrid_layout(self) -> State {
+        require !self.hybrid_done;
+        let chosen_inv = if BUG_HYBRID_DROPS_INFERRED {
+            false
+        } else {
+            self.hybrid_inv_covers
+        };
+        Self {
+            ..self,
+            hybrid_done: true,
+            hybrid_v0_from_inv: chosen_inv,
+        }
+    }
+
+    action fold_set_pred(self) -> State {
+        require !self.fold_done;
+        let candidate = if BUG_FOLD_UNBOUNDED_SET_PRED { 4097 } else { 4096 };
+        let allowed = candidate <= 4096 || BUG_FOLD_UNBOUNDED_SET_PRED;
+        Self {
+            ..self,
+            fold_done: true,
+            fold_base_size: candidate,
+            fold_materialized: allowed,
+        }
+    }
+
+    action check_fcn_member(self) -> State {
+        require !self.fcn_done;
+        any {
+            Self {
+                ..self,
+                fcn_done: true,
+                fcn_dom_match: true,
+                fcn_accepted: true,
+            },
+            Self {
+                ..self,
+                fcn_done: true,
+                fcn_dom_match: false,
+                fcn_accepted: BUG_FCN_MEMBER_SKIPS_DOMAIN,
+            },
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.rfs_demand_dep(),
+            self.rfs_step_base(),
+            self.rfs_step_dep(),
+            self.rfs_skip_with_flag(),
+            self.rfs_finish_cycle(),
+            self.merge_hybrid_layout(),
+            self.fold_set_pred(),
+            self.check_fcn_member(),
+        }
+    }
+
+    fn inv_state_shape(self) -> Bool {
+        0 <= self.rfs_pass
+            && self.rfs_pass <= 1
+            && self.rfs_needed1
+            && (self.rfs_needed0 == (self.rfs_pass == 1))
+            && (!self.rfs_ready0 || self.rfs_needed0)
+            && (!self.rfs_ready0 || self.rfs_val0 == 10)
+            && (!self.rfs_ready1 || self.rfs_val1 == 11)
+            && (!self.rfs_trapped || (self.rfs_done && !self.rfs_ready1))
+            && (!self.rfs_done || self.rfs_ready1 || self.rfs_trapped)
+            && self.hybrid_inv_covers
+            && (!self.hybrid_done || self.hybrid_v0_from_inv)
+            && (!self.fold_done || (self.fold_materialized && self.fold_base_size <= 4096))
+            && (!self.fcn_done || self.fcn_accepted == self.fcn_dom_match)
+    }
+
+    fn inv_rfs_exact_value(self) -> Bool {
+        !self.rfs_ready1 || self.rfs_val1 == 11
+    }
+
+    fn inv_rfs_cycle_traps(self) -> Bool {
+        !self.rfs_done || self.rfs_ready1 || self.rfs_trapped
+    }
+
+    fn inv_rfs_skip_no_flag_leak(self) -> Bool {
+        !self.outer_soft_flag
+    }
+
+    fn inv_hybrid_preserves_inferred(self) -> Bool {
+        !self.hybrid_done || !self.hybrid_inv_covers || self.hybrid_v0_from_inv
+    }
+
+    fn inv_fold_bounded(self) -> Bool {
+        !self.fold_materialized || self.fold_base_size <= 4096
+    }
+
+    fn inv_fcn_member_sound(self) -> Bool {
+        !self.fcn_done || !self.fcn_accepted || self.fcn_dom_match
+    }
+}
+
+model bug_rfs_read_unready {
+    const BUG_RFS_READ_UNREADY = true;
+    const BUG_RFS_NO_CYCLE_TRAP = false;
+    const BUG_RFS_FLAG_LEAK_ON_SKIP = false;
+    const BUG_HYBRID_DROPS_INFERRED = false;
+    const BUG_FOLD_UNBOUNDED_SET_PRED = false;
+    const BUG_FCN_MEMBER_SKIPS_DOMAIN = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_rfs_exact_value,
+        State::inv_rfs_cycle_traps,
+        State::inv_rfs_skip_no_flag_leak,
+        State::inv_hybrid_preserves_inferred,
+        State::inv_fold_bounded,
+        State::inv_fcn_member_sound,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_rfs_exact_value);
+}
+
+model bug_rfs_no_cycle_trap {
+    const BUG_RFS_READ_UNREADY = false;
+    const BUG_RFS_NO_CYCLE_TRAP = true;
+    const BUG_RFS_FLAG_LEAK_ON_SKIP = false;
+    const BUG_HYBRID_DROPS_INFERRED = false;
+    const BUG_FOLD_UNBOUNDED_SET_PRED = false;
+    const BUG_FCN_MEMBER_SKIPS_DOMAIN = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_rfs_exact_value,
+        State::inv_rfs_cycle_traps,
+        State::inv_rfs_skip_no_flag_leak,
+        State::inv_hybrid_preserves_inferred,
+        State::inv_fold_bounded,
+        State::inv_fcn_member_sound,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_rfs_cycle_traps);
+}
+
+model bug_rfs_flag_leak_on_skip {
+    const BUG_RFS_READ_UNREADY = false;
+    const BUG_RFS_NO_CYCLE_TRAP = false;
+    const BUG_RFS_FLAG_LEAK_ON_SKIP = true;
+    const BUG_HYBRID_DROPS_INFERRED = false;
+    const BUG_FOLD_UNBOUNDED_SET_PRED = false;
+    const BUG_FCN_MEMBER_SKIPS_DOMAIN = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_rfs_exact_value,
+        State::inv_rfs_cycle_traps,
+        State::inv_rfs_skip_no_flag_leak,
+        State::inv_hybrid_preserves_inferred,
+        State::inv_fold_bounded,
+        State::inv_fcn_member_sound,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_rfs_skip_no_flag_leak);
+}
+
+model bug_hybrid_drops_inferred {
+    const BUG_RFS_READ_UNREADY = false;
+    const BUG_RFS_NO_CYCLE_TRAP = false;
+    const BUG_RFS_FLAG_LEAK_ON_SKIP = false;
+    const BUG_HYBRID_DROPS_INFERRED = true;
+    const BUG_FOLD_UNBOUNDED_SET_PRED = false;
+    const BUG_FCN_MEMBER_SKIPS_DOMAIN = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_rfs_exact_value,
+        State::inv_rfs_cycle_traps,
+        State::inv_rfs_skip_no_flag_leak,
+        State::inv_hybrid_preserves_inferred,
+        State::inv_fold_bounded,
+        State::inv_fcn_member_sound,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_hybrid_preserves_inferred);
+}
+
+model bug_fold_unbounded_set_pred {
+    const BUG_RFS_READ_UNREADY = false;
+    const BUG_RFS_NO_CYCLE_TRAP = false;
+    const BUG_RFS_FLAG_LEAK_ON_SKIP = false;
+    const BUG_HYBRID_DROPS_INFERRED = false;
+    const BUG_FOLD_UNBOUNDED_SET_PRED = true;
+    const BUG_FCN_MEMBER_SKIPS_DOMAIN = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_rfs_exact_value,
+        State::inv_rfs_cycle_traps,
+        State::inv_rfs_skip_no_flag_leak,
+        State::inv_hybrid_preserves_inferred,
+        State::inv_fold_bounded,
+        State::inv_fcn_member_sound,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_fold_bounded);
+}
+
+model bug_fcn_member_skips_domain {
+    const BUG_RFS_READ_UNREADY = false;
+    const BUG_RFS_NO_CYCLE_TRAP = false;
+    const BUG_RFS_FLAG_LEAK_ON_SKIP = false;
+    const BUG_HYBRID_DROPS_INFERRED = false;
+    const BUG_FOLD_UNBOUNDED_SET_PRED = false;
+    const BUG_FCN_MEMBER_SKIPS_DOMAIN = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_rfs_exact_value,
+        State::inv_rfs_cycle_traps,
+        State::inv_rfs_skip_no_flag_leak,
+        State::inv_hybrid_preserves_inferred,
+        State::inv_fold_bounded,
+        State::inv_fcn_member_sound,
+    ];
+    deadlock = false;
+    expect = invariant(State::inv_fcn_member_sound);
+}
+
+model fixed_flat_rfs_and_hybrid_layout {
+    const BUG_RFS_READ_UNREADY = false;
+    const BUG_RFS_NO_CYCLE_TRAP = false;
+    const BUG_RFS_FLAG_LEAK_ON_SKIP = false;
+    const BUG_HYBRID_DROPS_INFERRED = false;
+    const BUG_FOLD_UNBOUNDED_SET_PRED = false;
+    const BUG_FCN_MEMBER_SKIPS_DOMAIN = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_state_shape,
+        State::inv_rfs_exact_value,
+        State::inv_rfs_cycle_traps,
+        State::inv_rfs_skip_no_flag_leak,
+        State::inv_hybrid_preserves_inferred,
+        State::inv_fold_bounded,
+        State::inv_fcn_member_sound,
+    ];
+    deadlock = false;
+    expect = ok;
+}

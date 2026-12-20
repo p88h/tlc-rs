@@ -117,6 +117,7 @@ fn walk(
     (engine, bench): (Option<EngineFactory>, usize),
 ) -> LayoutProbe {
     let inferred = tool.infer_layout();
+    let partial = inferred.partial;
     let (layout, shape) = match inferred.layout {
         Some(layout) => (Some(layout), None),
         None if learn > 0 => (None, Some(StateShape::new(tool.variable_toks()))),
@@ -127,6 +128,7 @@ fn walk(
         tool,
         layout,
         shape,
+        partial,
         learn,
         sample: Vec::new(),
         conflict: None,
@@ -210,6 +212,7 @@ struct Probe<'a> {
     tool: &'a Tool,
     layout: Option<StateLayout>,
     shape: Option<StateShape>,
+    partial: Vec<(tla_intern::Tok, Option<tla_layout::FiniteType>)>,
     learn: usize,
     sample: Vec<(Vec<Value>, u64)>,
     conflict: Option<String>,
@@ -302,7 +305,8 @@ impl Probe<'_> {
             return;
         };
         match shape.into_layout() {
-            Ok(layout) => {
+            Ok(learned) => {
+                let layout = crate::tool::merge_partial_layout(&self.partial, learned);
                 self.flat.arm(self.tool, &layout);
                 self.layout = Some(layout);
                 for (values, fp) in std::mem::take(&mut self.sample) {

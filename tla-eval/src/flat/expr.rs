@@ -92,6 +92,13 @@ impl Cx<'_> {
             }
             OPCODE_PRIME if args.len() == 1 => self.primed(args[0]),
             OPCODE_FA if args.len() == 2 => {
+                if let Data::OpAppl(head) = &self.tool.sema.node(args[0]).data {
+                    if head.operands.is_empty() && self.tool.op_code_of(head.operator) == 0 {
+                        if let Some(binding) = env.rfs(head.operator) {
+                            return self.rfs_self_call(&binding, args[1], env);
+                        }
+                    }
+                }
                 if let Some(sv) = self.fcn_call(args[0], args[1], env, want)? {
                     return Ok(sv);
                 }
@@ -194,20 +201,28 @@ impl Cx<'_> {
         };
         if !head.operands.is_empty()
             || self.tool.op_code_of(head.operator) != 0
-            || env.has(head.operator)
+            || env.find(head.operator).is_some()
+            || env.op(head.operator).is_some()
+            || env.rfs(head.operator).is_some()
             || self.var_index(head.operator).is_some()
         {
             return Ok(None);
         }
-        let def = match self.resolve(head.operator, env, false)? {
-            Resolved::Body(def, _) => def,
+        let (def, def_env) = match self.resolve(head.operator, env, false)? {
+            Resolved::Body(def, def_env) => (def, def_env),
             Resolved::Value(Sv::Const(fcn)) => return self.const_fcn_call(&fcn, arg, env),
             Resolved::Value(_) => return Ok(None),
         };
         let Data::OpAppl(shape) = &self.tool.sema.node(def).data else {
             return Ok(None);
         };
-        if self.tool.op_code_of(shape.operator) != OPCODE_NRFS {
+        let opcode = self.tool.op_code_of(shape.operator);
+        if opcode == OPCODE_RFS {
+            return self
+                .rfs_call(def, head.operator, &def_env, arg, env, want)
+                .map(Some);
+        }
+        if opcode != OPCODE_NRFS {
             return Ok(None);
         }
         let (pairs, body) = self.bound_pairs(def)?;
@@ -224,7 +239,7 @@ impl Cx<'_> {
                 _ => return Err("a function call with the wrong number of arguments".to_string()),
             }
         };
-        let mut callee = Env::default();
+        let mut callee = def_env;
         for (&(sym, range), &actual) in pairs.iter().zip(&actuals) {
             let sv = self.val(actual, env, None)?;
             let inside = self.member_sv(&sv, range, &callee)?;
@@ -474,6 +489,18 @@ pub(super) fn join_ty(
             elems.extend(y.elems().iter().cloned());
             let universe = tla_layout::Universe::new(elems).map_err(|error| error.to_string())?;
             Ok(FiniteType::enumeration(universe))
+        }
+        (Kind::Subset { members: a, .. }, Kind::Subset { members: b, .. }) => {
+            let mut merged = a.as_ref().clone();
+            merged.extend(b.iter().cloned());
+            let merged = tla_layout::enumerate(&Value::set(merged, false))
+                .map_err(|error| error.to_string())?;
+            if merged.len() <= 64 {
+                let elem = FiniteType::from_values(&merged).map_err(|error| error.to_string())?;
+                FiniteType::subset(elem, merged).map_err(|error| error.to_string())
+            } else {
+                Ok(want.cloned().unwrap_or_else(|| left.clone()))
+            }
         }
         _ if left.same_as(right) => Ok(left.clone()),
         _ => Ok(want.cloned().unwrap_or_else(|| left.clone())),

@@ -70,6 +70,17 @@ impl Cx<'_> {
         }
     }
 
+    pub fn subset_fits(from: &FiniteType, to: &FiniteType) -> bool {
+        let (Ok((_, source)), Ok((_, target))) =
+            (Self::subset_members(from), Self::subset_members(to))
+        else {
+            return false;
+        };
+        source
+            .iter()
+            .all(|member| target.iter().any(|t| t.equals(member).unwrap_or(false)))
+    }
+
     pub fn remap_mask(&mut self, mask: Reg, from: &FiniteType, to: &FiniteType) -> Res<Reg> {
         let (_, source) = Self::subset_members(from)?;
         let (_, target) = Self::subset_members(to)?;

@@ -11,7 +11,7 @@ use super::convert::{
     canonical_scalar, canonical_words, encode_all, encode_one, encode_opt, partial, plan, Conv,
     ABSENT,
 };
-use super::fold::is_foldable_value;
+use super::fold::{is_foldable_value, materialize_foldable};
 use super::value::{Env, Place, Res, Sv};
 use crate::context::Context;
 use crate::obj::Obj;
@@ -41,6 +41,7 @@ pub(super) struct Cx<'a> {
     pub in_action: bool,
     pub sink: Option<(Reg, u32)>,
     pub label: String,
+    pub loop_depth: usize,
     pub purity: super::purity::FoldPurity,
 }
 
@@ -67,6 +68,7 @@ impl<'a> Cx<'a> {
             in_action: false,
             sink: None,
             label: String::new(),
+            loop_depth: 0,
             purity,
         }
     }
@@ -143,7 +145,21 @@ impl<'a> Cx<'a> {
             return Err("the operator sits under an INSTANCE substitution".to_string());
         }
         match self.tool.lookup(op, &Context::empty(), false) {
-            Obj::Value(value) if is_foldable_value(&value) => Ok(Resolved::Value(Sv::Const(value))),
+            Obj::Value(value) => {
+                let impure_sp =
+                    crate::values::SetPredValue::of(&value).is_some() && !self.purity.is_pure(op);
+                if !impure_sp {
+                    if let Some(value) = materialize_foldable(value) {
+                        if is_foldable_value(&value) {
+                            return Ok(Resolved::Value(Sv::Const(value)));
+                        }
+                    }
+                }
+                Err(format!(
+                    "the symbol {} has no value",
+                    self.tool.node_text(op)
+                ))
+            }
             Obj::Node(node) => {
                 let target = if node == op { op } else { node };
                 if self.tool.sema.kind(target) != USER_DEFINED_OP_KIND {
@@ -164,10 +180,6 @@ impl<'a> Cx<'a> {
                 }
                 Ok(Resolved::Body(def.body, Env::default()))
             }
-            Obj::Value(_) => Err(format!(
-                "the symbol {} has no value",
-                self.tool.node_text(op)
-            )),
         }
     }
 
@@ -247,6 +259,12 @@ impl<'a> Cx<'a> {
                 let (reg, from) = self.reg_of(other)?;
                 match plan(&from, ty) {
                     Some(conv) => Ok(Some(self.convert(reg, conv))),
+                    None if matches!(from.kind(), Kind::Subset { .. })
+                        && matches!(ty.kind(), Kind::Subset { .. })
+                        && (Self::subset_fits(&from, ty) || !self.flags.is_empty()) =>
+                    {
+                        Ok(Some(self.remap_mask(reg, &from, ty)?))
+                    }
                     None if !self.flags.is_empty() => {
                         let conv = partial(&from, ty)
                             .ok_or_else(|| format!("the value of type {from} does not fit {ty}"))?;

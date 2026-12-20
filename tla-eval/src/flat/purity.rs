@@ -167,7 +167,7 @@ fn resolve_op_purity(
     match tool.lookup(op, &Context::empty(), false) {
         Obj::Value(val) => {
             MethodValue::of(&val).is_none()
-                && is_foldable_value(&val)
+                && (is_foldable_value(&val) || crate::values::SetPredValue::of(&val).is_some())
                 && walk_expr(tool, substituted, tool.sema.op_def(op).body, callees)
         }
         Obj::Node(target) if target != op => {
@@ -221,10 +221,13 @@ fn check_op_ref(
             }
             match tool.lookup(op, &Context::empty(), false) {
                 Obj::Value(val) => {
-                    MethodValue::of(&val).is_none() && is_foldable_value(&val) && {
-                        callees.push(op);
-                        true
-                    }
+                    MethodValue::of(&val).is_none()
+                        && (is_foldable_value(&val)
+                            || crate::values::SetPredValue::of(&val).is_some())
+                        && {
+                            callees.push(op);
+                            true
+                        }
                 }
                 Obj::Node(target) => {
                     !substituted.contains(&target)

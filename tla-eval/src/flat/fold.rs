@@ -11,6 +11,78 @@ use crate::context::Context;
 use crate::obj::Obj;
 use crate::opcode::{eval_control, OPCODE_EXC};
 use crate::tool::ToolInner;
+use crate::values::SetPredValue;
+
+const MAX_FOLD_SET_PRED: usize = 4096;
+
+pub(super) fn bounded_set_size(value: &Value, budget: usize) -> Option<usize> {
+    match value {
+        Value::Set(set) => (set.raw_len() <= budget).then_some(set.raw_len()),
+        Value::Interval(interval) => {
+            let count = (i64::from(interval.high) - i64::from(interval.low) + 1).max(0);
+            usize::try_from(count).ok().filter(|&n| n <= budget)
+        }
+        Value::Cup(cup) => {
+            let a = bounded_set_size(&cup.set1, budget)?;
+            let b = bounded_set_size(&cup.set2, budget)?;
+            a.checked_add(b).filter(|&n| n <= budget)
+        }
+        Value::Diff(diff) => bounded_set_size(&diff.set1, budget),
+        Value::Cap(cap) => {
+            if cap.set1.is_enumerable() {
+                bounded_set_size(&cap.set1, budget)
+            } else {
+                bounded_set_size(&cap.set2, budget)
+            }
+        }
+        Value::Subset(subset) => {
+            let n = bounded_set_size(&subset.set, 12)?;
+            1usize.checked_shl(n as u32).filter(|&p| p <= budget)
+        }
+        Value::SetOfTuples(tuples) => tuples.sets.iter().try_fold(1usize, |acc, set| {
+            let n = bounded_set_size(set, budget)?;
+            acc.checked_mul(n).filter(|&p| p <= budget)
+        }),
+        Value::SetOfRcds(rcds) => rcds.values.iter().try_fold(1usize, |acc, set| {
+            let n = bounded_set_size(set, budget)?;
+            acc.checked_mul(n).filter(|&p| p <= budget)
+        }),
+        Value::SetOfFcns(fcns) => {
+            let dom = bounded_set_size(&fcns.domain, budget)?;
+            let rng = bounded_set_size(&fcns.range, budget)?;
+            let mut acc = 1usize;
+            for _ in 0..dom {
+                acc = acc.checked_mul(rng).filter(|&p| p <= budget)?;
+            }
+            Some(acc)
+        }
+        Value::Ext(_) => {
+            SetPredValue::of(value).and_then(|sp| bounded_set_size(&sp.base_set(), budget))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn safe_for_from_set(value: &Value) -> bool {
+    match value {
+        Value::SetOfFcns(fcns) => {
+            bounded_set_size(&fcns.domain, 4096).is_some() && safe_for_from_set(&fcns.range)
+        }
+        Value::SetOfRcds(rcds) => rcds.values.iter().all(safe_for_from_set),
+        Value::SetOfTuples(tuples) => tuples.sets.iter().all(safe_for_from_set),
+        Value::Subset(subset) => bounded_set_size(&subset.set, 65536).is_some(),
+        _ => bounded_set_size(value, 65536).is_some(),
+    }
+}
+
+pub(super) fn materialize_foldable(value: Value) -> Option<Value> {
+    let Some(sp) = SetPredValue::of(&value) else {
+        return Some(value);
+    };
+    bounded_set_size(&sp.base_set(), MAX_FOLD_SET_PRED)?;
+    let materialized = catch_throwable(|| value.to_set_enum()).ok()??;
+    Some(materialized)
+}
 
 pub(super) fn is_foldable_value(root: &Value) -> bool {
     let mut work = vec![root.clone()];
@@ -181,6 +253,7 @@ impl<'a> Cx<'a> {
         let value =
             catch_throwable(|| tool.eval(node, &ctx, &empty, Some(&empty), eval_control::CLEAR))
                 .ok()?;
+        let value = materialize_foldable(value)?;
         if !is_foldable_value(&value) {
             return None;
         }

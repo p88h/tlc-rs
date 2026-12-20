@@ -80,6 +80,10 @@ impl SetPredValue {
         crate::lock::lock(&self.in_val).clone()
     }
 
+    pub fn base_set(&self) -> Value {
+        self.in_val()
+    }
+
     /// O contexto do predicado para o elemento: liga a variável (ou as variáveis da tupla).
     fn bind_element(&self, elem: &Value) -> VResult<Context> {
         let mut con1 = self.con.clone();

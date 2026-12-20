@@ -3,7 +3,7 @@ use tla_layout::{FiniteType, Kind};
 use tla_sema::graph::Nid;
 use tla_value::Value;
 
-use super::cx::Cx;
+use super::cx::{scalar_kind, Cx};
 use super::loops::Bound;
 use super::value::{Env, Res, Sv};
 
@@ -131,6 +131,49 @@ impl Cx<'_> {
         let bound = self.bound_of(range, env)?;
         if matches!(bound, Bound::Empty) {
             return Err("CHOOSE over a set that is always empty".to_string());
+        }
+        let composite_ty = match &bound {
+            Bound::Table { members } => {
+                let ty = FiniteType::from_values(members).map_err(|e| e.to_string())?;
+                (ty.slots() > 1 || !scalar_kind(&ty)).then_some(ty)
+            }
+            Bound::Bits { ty, .. } => match ty.kind() {
+                Kind::Subset { elem, .. } if elem.slots() > 1 || !scalar_kind(elem) => {
+                    Some((**elem).clone())
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(elem_ty) = composite_ty {
+            let dst = self.scratch_place(&elem_ty);
+            let found = self.b.konst(0);
+            let stride = elem_ty.slots() as u32;
+            self.looped(&bound, sym, env, |cx, inner, _| {
+                let hit = cx.boolean(body, inner)?;
+                let value = inner
+                    .find(sym)
+                    .cloned()
+                    .ok_or_else(|| "the bound symbol vanished".to_string())?;
+                let Sv::Place(place) = value else {
+                    return Err("CHOOSE expected a composite element".to_string());
+                };
+                let (ops, ()) = cx.capture_into(|cx| {
+                    cx.b.copy(dst.addr(), place.addr(), stride);
+                    let one = cx.b.konst(1);
+                    cx.b.assign(found, one);
+                    cx.b.push(Op::Break { cond: one });
+                    Ok(())
+                })?;
+                cx.push_if(hit, ops, Vec::new());
+                Ok(())
+            })?;
+            let missing = self.b.un(tla_flat::UnOp::Not, found);
+            self.b.trap_if(
+                missing,
+                "CHOOSE found no element of the set that satisfies the predicate",
+            );
+            return Ok(Sv::Place(dst));
         }
         let result = self.b.reg();
         let found = self.b.konst(0);

@@ -20,6 +20,7 @@ pub struct Refusal {
 #[derive(Debug)]
 pub struct InferredLayout {
     pub layout: Option<StateLayout>,
+    pub partial: Vec<(tla_intern::Tok, Option<FiniteType>)>,
     pub refusals: Vec<Refusal>,
 }
 
@@ -46,6 +47,7 @@ impl ToolInner {
         }
         let empty = self.empty_state();
         let mut typed: Vec<(tla_intern::Tok, FiniteType)> = Vec::new();
+        let mut partial: Vec<(tla_intern::Tok, Option<FiniteType>)> = Vec::new();
         let mut refusals = Vec::new();
         for &variable in &variables {
             let name = self.name_tok(variable);
@@ -57,6 +59,7 @@ impl ToolInner {
                 ..
             }) = found.iter().find(|entry| entry.variable == variable)
             else {
+                partial.push((name, None));
                 refusals.push(Refusal {
                     variable: label,
                     reason: "no invariant of the form `var \\in Set` gives it a type".to_string(),
@@ -75,26 +78,35 @@ impl ToolInner {
                 })
                 .and_then(|value| FiniteType::from_set(&value).map_err(|error| error.to_string()));
             match outcome {
-                Ok(ty) => typed.push((name, ty)),
-                Err(reason) => refusals.push(Refusal {
-                    variable: label,
-                    reason,
-                }),
+                Ok(ty) => {
+                    partial.push((name, Some(ty.clone())));
+                    typed.push((name, ty));
+                }
+                Err(reason) => {
+                    partial.push((name, None));
+                    refusals.push(Refusal {
+                        variable: label,
+                        reason,
+                    });
+                }
             }
         }
         if !refusals.is_empty() {
             return InferredLayout {
                 layout: None,
+                partial,
                 refusals,
             };
         }
         match StateLayout::new(typed) {
             Ok(layout) => InferredLayout {
                 layout: Some(layout),
+                partial,
                 refusals,
             },
             Err(error) => InferredLayout {
                 layout: None,
+                partial,
                 refusals: vec![Refusal {
                     variable: "<state>".to_string(),
                     reason: error.to_string(),

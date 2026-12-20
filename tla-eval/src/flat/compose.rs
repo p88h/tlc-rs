@@ -164,7 +164,10 @@ impl Cx<'_> {
             };
             let inner = env.bind(sym, key);
             let elem = cx.place_at(dst, Index::Dynamic(var), stride, (**range).clone());
-            cx.write_into(body, &inner, &elem)
+            cx.loop_depth += 1;
+            let out = cx.write_into(body, &inner, &elem);
+            cx.loop_depth -= 1;
+            out
         })?;
         self.b.push(Op::ForRange {
             var,

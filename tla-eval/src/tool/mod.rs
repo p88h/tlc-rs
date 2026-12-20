@@ -28,6 +28,7 @@ mod eval_sso;
 mod init;
 pub mod ir_stats;
 mod layout_learn;
+pub use layout_learn::merge_partial_layout;
 mod lookup;
 mod next;
 mod next_appl;

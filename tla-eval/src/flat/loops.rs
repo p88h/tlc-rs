@@ -98,7 +98,10 @@ impl Cx<'_> {
             let (ops, ()) = self.capture_into(|cx| {
                 let word = cx.b.load(Addr::indexed(Region::Const, base, var, 1));
                 let inner = env.bind(sym, Sv::Reg(word, elem_ty.clone()));
-                body(cx, &inner, var)
+                cx.loop_depth += 1;
+                let out = body(cx, &inner, var);
+                cx.loop_depth -= 1;
+                out
             })?;
             ops
         } else {
@@ -111,7 +114,10 @@ impl Cx<'_> {
                         cx.b.copy(place.addr(), src, stride);
                     }
                     let inner = env.bind(sym, Sv::Place(place.clone()));
-                    body(cx, &inner, var)
+                    cx.loop_depth += 1;
+                    let out = body(cx, &inner, var);
+                    cx.loop_depth -= 1;
+                    out
                 })?;
                 Ok(ops)
             })?
@@ -126,6 +132,20 @@ impl Cx<'_> {
     }
 
     pub fn each(
+        &mut self,
+        bound: &Bound,
+        body: impl FnOnce(&mut Self, Sv, Reg) -> Res<()>,
+    ) -> Res<()> {
+        if matches!(bound, Bound::Empty) {
+            return Ok(());
+        }
+        self.loop_depth += 1;
+        let out = self.each_inner(bound, body);
+        self.loop_depth -= 1;
+        out
+    }
+
+    fn each_inner(
         &mut self,
         bound: &Bound,
         body: impl FnOnce(&mut Self, Sv, Reg) -> Res<()>,

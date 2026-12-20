@@ -17,6 +17,7 @@ mod mult;
 mod nondet;
 mod purity;
 mod records;
+mod rfs;
 mod seqs;
 mod unions;
 mod value;

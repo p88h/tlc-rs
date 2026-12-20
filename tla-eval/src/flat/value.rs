@@ -42,10 +42,39 @@ pub(super) enum Sv {
     Place(Place),
 }
 
+#[derive(Clone)]
+pub(super) enum RfsDomain {
+    Subset {
+        mask: Reg,
+        ty: FiniteType,
+        count: usize,
+    },
+    Range {
+        low: i32,
+        high: i32,
+    },
+    Values {
+        ty: FiniteType,
+        members: Vec<Value>,
+    },
+}
+
+pub(super) struct RfsBinding {
+    pub domain: RfsDomain,
+    pub vals_base: u32,
+    pub val_ty: Option<FiniteType>,
+    pub ready: Reg,
+    pub needed: Reg,
+    pub changed: Reg,
+    pub assumed_int: std::cell::Cell<bool>,
+    pub base_loop_depth: usize,
+}
+
 enum Entry {
     Val(Sv),
     Lazy(Nid, Env),
     Op(Vec<Nid>, Nid, Env),
+    Rfs(Rc<RfsBinding>),
 }
 
 struct Link {
@@ -68,6 +97,10 @@ impl Env {
 
     pub fn bind_op(&self, sym: Nid, params: Vec<Nid>, body: Nid, scope: Env) -> Env {
         self.link(sym, Entry::Op(params, body, scope))
+    }
+
+    pub fn bind_rfs(&self, sym: Nid, binding: Rc<RfsBinding>) -> Env {
+        self.link(sym, Entry::Rfs(binding))
     }
 
     fn link(&self, sym: Nid, entry: Entry) -> Env {
@@ -106,6 +139,13 @@ impl Env {
     pub fn op(&self, sym: Nid) -> Option<(Vec<Nid>, Nid, Env)> {
         match self.entry(sym) {
             Some(Entry::Op(params, body, scope)) => Some((params.clone(), *body, scope.clone())),
+            _ => None,
+        }
+    }
+
+    pub fn rfs(&self, sym: Nid) -> Option<Rc<RfsBinding>> {
+        match self.entry(sym) {
+            Some(Entry::Rfs(binding)) => Some(Rc::clone(binding)),
             _ => None,
         }
     }

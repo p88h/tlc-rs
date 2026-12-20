@@ -72,6 +72,20 @@ fn scalar_set(set: &Value) -> Result<FiniteType, LayoutError> {
         Some(_) if elems.iter().all(|e| key_of(e).is_some()) => {
             Ok(FiniteType::enumeration(Universe::new(elems)?))
         }
+        Some(_)
+            if elems.iter().all(|e| {
+                matches!(
+                    e,
+                    Value::Record(_)
+                        | Value::Tuple(_)
+                        | Value::Fcn(_)
+                        | Value::Set(_)
+                        | Value::Interval(_)
+                )
+            }) =>
+        {
+            FiniteType::from_values(&elems)
+        }
         Some(_) => Err(unsupported("the type set is not a set of one scalar kind")),
     }
 }

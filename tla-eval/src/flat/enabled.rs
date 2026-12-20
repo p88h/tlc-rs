@@ -28,7 +28,9 @@ impl Cx<'_> {
                 node: arg,
                 env: env.clone(),
             }];
+            cx.loop_depth += 1;
             let outcome = cx.capture_path(|cx| cx.run(work));
+            cx.loop_depth -= 1;
             cx.sink = None;
             cx.assigned = saved.0;
             cx.flags = saved.1;

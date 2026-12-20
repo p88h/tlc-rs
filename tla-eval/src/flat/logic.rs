@@ -1,11 +1,11 @@
 use tla_flat::{BinOp, Reg, Region, UnOp};
-use tla_layout::{FiniteType, Kind};
+use tla_layout::{Domain, FiniteType, Kind};
 use tla_sema::graph::{Data, Nid};
 use tla_value::Value;
 
 use super::convert::{const_mask, encode_one, int_lookup, plan, Conv};
-use super::cx::Cx;
-use super::value::{Env, Res, Sv};
+use super::cx::{Cx, Index};
+use super::value::{Env, Place, Res, Sv};
 use crate::opcode::*;
 
 pub(super) fn type_of(sv: &Sv) -> Option<FiniteType> {
@@ -143,6 +143,9 @@ impl Cx<'_> {
             return Ok(out);
         }
         let ss = self.val(set, env, None)?;
+        if let Sv::Const(set_val) = &ss {
+            return self.member_const(sx, set_val);
+        }
         let ss = self.pick(&ss, |ty| matches!(ty.kind(), Kind::Subset { .. }))?;
         let (mask, ty) = self.reg_of(&ss)?;
         let (_, members) = Self::subset_members(&ty)?;
@@ -152,14 +155,135 @@ impl Cx<'_> {
         }
     }
 
+    fn domain_matches(domain: &Domain, set: &Value) -> Res<bool> {
+        let budget = domain.len().max(4096);
+        if super::fold::bounded_set_size(set, budget).is_none() {
+            return Err("domain set is too large or not enumerable".to_string());
+        }
+        let elems = tla_layout::enumerate(set).map_err(|e| e.to_string())?;
+        if elems.len() != domain.len() {
+            return Ok(false);
+        }
+        match domain {
+            Domain::Interval { low, high } => {
+                for (elem, num) in elems.iter().zip(*low..=*high) {
+                    if !elem
+                        .equals(&Value::Int(num))
+                        .map_err(|e| e.message.clone())?
+                    {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            Domain::Keys(universe) => {
+                for (elem, key) in elems.iter().zip(universe.elems()) {
+                    if !elem.equals(key).map_err(|e| e.message.clone())? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    fn member_structural(&mut self, place: &Place, set: &Value) -> Res<Option<Reg>> {
+        match (place.ty.kind(), set) {
+            (Kind::Fcn { domain, range }, Value::SetOfFcns(lazy)) => {
+                if !Self::domain_matches(domain, &lazy.domain)? {
+                    return Ok(Some(self.flag(false)));
+                }
+                let stride = range.slots();
+                let mut acc = self.flag(true);
+                for index in 0..domain.len() {
+                    let elem =
+                        self.place_at(place, Index::Static(index), stride, (**range).clone());
+                    let ok = self.member_const(&Sv::Place(elem), &lazy.range)?;
+                    acc = self.b.bin(BinOp::And, acc, ok);
+                }
+                Ok(Some(acc))
+            }
+            (Kind::Record(fields), Value::SetOfRcds(lazy)) => {
+                let names = lazy.names.to_vec();
+                if fields.len() != names.len() {
+                    return Ok(Some(self.flag(false)));
+                }
+                let mut pairs: Vec<_> = names.into_iter().zip(lazy.values.iter()).collect();
+                pairs.sort_by_key(|(name, _)| name.get());
+                if !fields
+                    .iter()
+                    .zip(&pairs)
+                    .all(|(field, (name, _))| field.name == *name)
+                {
+                    return Ok(Some(self.flag(false)));
+                }
+                let mut cursor = 0usize;
+                let mut acc = self.flag(true);
+                for (field, (_, member_set)) in fields.iter().zip(pairs) {
+                    let stride = field.ty.slots();
+                    let child = self.place_at(place, Index::Static(cursor), 1, field.ty.clone());
+                    let ok = self.member_const(&Sv::Place(child), member_set)?;
+                    acc = self.b.bin(BinOp::And, acc, ok);
+                    cursor += stride;
+                }
+                Ok(Some(acc))
+            }
+            (Kind::Tuple(elems), Value::SetOfTuples(lazy)) => {
+                if elems.len() != lazy.sets.len() {
+                    return Ok(Some(self.flag(false)));
+                }
+                let mut cursor = 0usize;
+                let mut acc = self.flag(true);
+                for (elem_ty, member_set) in elems.iter().zip(lazy.sets.iter()) {
+                    let stride = elem_ty.slots();
+                    let child = self.place_at(place, Index::Static(cursor), 1, elem_ty.clone());
+                    let ok = self.member_const(&Sv::Place(child), member_set)?;
+                    acc = self.b.bin(BinOp::And, acc, ok);
+                    cursor += stride;
+                }
+                Ok(Some(acc))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn is_exact_carrier(set: &Value) -> bool {
+        match set {
+            Value::Interval(_) => true,
+            Value::Subset(subset) => Self::is_exact_carrier(&subset.set),
+            Value::SetOfFcns(fcns) => {
+                Self::is_exact_carrier(&fcns.domain) && Self::is_exact_carrier(&fcns.range)
+            }
+            Value::SetOfRcds(rcds) => rcds.values.iter().all(Self::is_exact_carrier),
+            Value::SetOfTuples(tuples) => tuples.sets.iter().all(Self::is_exact_carrier),
+            Value::Set(listed) => {
+                let Ok(elems) = listed.normalized_elems() else {
+                    return false;
+                };
+                match elems.first() {
+                    Some(Value::Bool(_)) => {
+                        elems.len() == 2 && elems.iter().all(|e| matches!(e, Value::Bool(_)))
+                    }
+                    Some(Value::Str(_)) | Some(Value::Model(_)) => elems
+                        .iter()
+                        .all(|e| matches!(e, Value::Str(_) | Value::Model(_))),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
     fn member_const(&mut self, sx: &Sv, set: &Value) -> Res<Reg> {
         if let Sv::Const(value) = sx {
             let hit = set.member(value).map_err(|e| e.message.clone())?;
             return Ok(self.flag(hit));
         }
-        if let (Some(ty), Ok(from)) = (type_of(sx), FiniteType::from_set(set)) {
-            if from.same_as(&ty) {
-                return Ok(self.flag(true));
+        if Self::is_exact_carrier(set) && super::fold::safe_for_from_set(set) {
+            if let (Some(ty), Ok(from)) = (type_of(sx), FiniteType::from_set(set)) {
+                if from.same_as(&ty) {
+                    return Ok(self.flag(true));
+                }
             }
         }
         if let (Some(ty), Value::Subset(inner)) = (type_of(sx), set) {
@@ -179,6 +303,9 @@ impl Cx<'_> {
             }
         }
         if let Sv::Place(place) = sx {
+            if let Some(hit) = self.member_structural(place, set)? {
+                return Ok(hit);
+            }
             if place.ty.slots() > 1 {
                 return self.composite_in(place, set);
             }

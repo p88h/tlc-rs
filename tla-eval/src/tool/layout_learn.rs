@@ -67,6 +67,93 @@ impl NextStateFunctor for Sampler<'_> {
     }
 }
 
+fn domain_same(a: &tla_layout::Domain, b: &tla_layout::Domain) -> bool {
+    match (a, b) {
+        (
+            tla_layout::Domain::Interval { low: al, high: ah },
+            tla_layout::Domain::Interval { low: bl, high: bh },
+        ) => al == bl && ah == bh,
+        (tla_layout::Domain::Keys(ak), tla_layout::Domain::Keys(bk)) => {
+            ak.len() == bk.len()
+                && ak
+                    .elems()
+                    .iter()
+                    .zip(bk.elems())
+                    .all(|(x, y)| x.equals(y).unwrap_or(false))
+        }
+        _ => false,
+    }
+}
+
+fn type_subsumes(wider: &tla_layout::FiniteType, narrower: &tla_layout::FiniteType) -> bool {
+    use tla_layout::Kind;
+    if wider.same_as(narrower) {
+        return true;
+    }
+    match (wider.kind(), narrower.kind()) {
+        (Kind::Bool, Kind::Bool) => true,
+        (Kind::Int { low: wl, high: wh }, Kind::Int { low: nl, high: nh }) => {
+            *wl <= *nl && *nh <= *wh
+        }
+        (Kind::Enum(w), Kind::Enum(n)) => n
+            .elems()
+            .iter()
+            .all(|x| w.elems().iter().any(|y| x.equals(y).unwrap_or(false))),
+        (Kind::Subset { members: w, .. }, Kind::Subset { members: n, .. }) => n
+            .iter()
+            .all(|x| w.iter().any(|y| x.equals(y).unwrap_or(false))),
+        (Kind::Record(wf), Kind::Record(nf)) => {
+            wf.len() == nf.len()
+                && wf
+                    .iter()
+                    .zip(nf)
+                    .all(|(w, n)| w.name == n.name && type_subsumes(&w.ty, &n.ty))
+        }
+        (Kind::Tuple(we), Kind::Tuple(ne)) => {
+            we.len() == ne.len() && we.iter().zip(ne).all(|(w, n)| type_subsumes(w, n))
+        }
+        (
+            Kind::Fcn {
+                domain: wd,
+                range: wr,
+            },
+            Kind::Fcn {
+                domain: nd,
+                range: nr,
+            },
+        ) => domain_same(wd, nd) && type_subsumes(wr, nr),
+        (Kind::Union(wv), Kind::Union(nv)) => {
+            nv.iter().all(|n| wv.iter().any(|w| type_subsumes(w, n)))
+        }
+        (Kind::Union(wv), _) => wv.iter().any(|w| type_subsumes(w, narrower)),
+        _ => false,
+    }
+}
+
+pub fn merge_partial_layout(
+    partial: &[(tla_intern::Tok, Option<tla_layout::FiniteType>)],
+    learned: StateLayout,
+) -> StateLayout {
+    if partial.iter().all(|(_, ty)| ty.is_none()) {
+        return learned;
+    }
+    let merged: Vec<(tla_intern::Tok, tla_layout::FiniteType)> = learned
+        .vars()
+        .iter()
+        .map(|var| {
+            let ty = partial
+                .iter()
+                .find(|(tok, _)| *tok == var.name)
+                .and_then(|(_, inferred)| inferred.as_ref())
+                .filter(|inferred| type_subsumes(inferred, &var.ty))
+                .cloned()
+                .unwrap_or_else(|| var.ty.clone());
+            (var.name, ty)
+        })
+        .collect();
+    StateLayout::new(merged).unwrap_or(learned)
+}
+
 impl ToolInner {
     pub fn flat_blockers(&self) -> Vec<String> {
         let spec = crate::lock::lock(&self.spec);
@@ -100,6 +187,7 @@ impl ToolInner {
                 tla_msg::sink::silenced(|| self.learn_layout(sample))
             })
         })
+        .map(|learned| merge_partial_layout(&inferred.partial, learned))
         .map_err(|reason| {
             let mut reasons: Vec<String> = inferred
                 .refusals
