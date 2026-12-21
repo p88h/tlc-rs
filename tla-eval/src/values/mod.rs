@@ -14,6 +14,8 @@ pub mod method;
 pub mod op_lambda;
 pub mod op_rcd;
 pub mod set_pred;
+#[cfg(test)]
+mod strict_shape_bench;
 pub mod user_value;
 
 pub use fcn_lambda::FcnLambdaValue;
