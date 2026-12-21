@@ -1,5 +1,5 @@
 use tla_flat::BinOp;
-use tla_layout::{FiniteType, Kind};
+use tla_layout::{Domain, FiniteType, Kind};
 use tla_value::Value;
 
 use super::convert::{domain_position, plan, Conv};
@@ -26,6 +26,8 @@ fn class(kind: &Kind) -> u8 {
 
 fn overlaps(a: &FiniteType, b: &FiniteType) -> bool {
     match (a.kind(), b.kind()) {
+        (Kind::Union(va), _) => va.iter().any(|v| overlaps(v, b)),
+        (_, Kind::Union(vb)) => vb.iter().any(|v| overlaps(a, v)),
         (Kind::Bool, Kind::Bool) => true,
         (Kind::Int { low: a, high: b }, Kind::Int { low: c, high: d }) => a <= d && c <= b,
         (Kind::Enum(x), Kind::Enum(y)) => x.elems().iter().any(|v| y.index_of(v).is_some()),
@@ -56,14 +58,108 @@ fn fits(from: &FiniteType, to: &FiniteType) -> bool {
             ))
 }
 
+fn can_hold_str(ty: &FiniteType) -> bool {
+    match ty.kind() {
+        Kind::Enum(u) => u.elems().iter().any(|v| matches!(v, Value::Str(_))),
+        Kind::Union(vs) => vs.iter().any(can_hold_str),
+        _ => false,
+    }
+}
+
+fn can_hold_int(ty: &FiniteType) -> bool {
+    match ty.kind() {
+        Kind::Int { .. } => true,
+        Kind::Enum(u) => u.elems().iter().any(|v| matches!(v, Value::Int(_))),
+        Kind::Union(vs) => vs.iter().any(can_hold_int),
+        _ => false,
+    }
+}
+
+pub(super) fn is_bool_variant(ty: &FiniteType) -> bool {
+    match ty.kind() {
+        Kind::Bool | Kind::Union(_) => true,
+        Kind::Enum(u) => u.elems().iter().any(|v| matches!(v, Value::Bool(_))),
+        _ => false,
+    }
+}
+
+pub(super) fn is_int_variant(ty: &FiniteType) -> bool {
+    match ty.kind() {
+        Kind::Int { .. } | Kind::Union(_) => true,
+        Kind::Enum(u) => u.elems().iter().any(|v| matches!(v, Value::Int(_))),
+        _ => false,
+    }
+}
+
+pub(super) fn is_set_variant(ty: &FiniteType) -> bool {
+    match ty.kind() {
+        Kind::Subset { .. } | Kind::Union(_) => true,
+        Kind::Enum(u) => u.elems().iter().any(super::set_lit::is_set_value),
+        _ => false,
+    }
+}
+
+pub(super) fn domain_accepts_variant(domain: &Domain, ty: &FiniteType) -> bool {
+    match (domain, ty.kind()) {
+        (Domain::Interval { low, high }, Kind::Int { low: lo, high: hi }) => {
+            lo <= high && low <= hi
+        }
+        (Domain::Interval { low, high }, Kind::Enum(u)) => u
+            .elems()
+            .iter()
+            .any(|v| matches!(v, Value::Int(n) if n >= low && n <= high)),
+        (Domain::Interval { .. }, Kind::Union(_)) => true,
+        (Domain::Interval { .. }, _) => false,
+        (Domain::Keys(_), Kind::Enum(u)) => u
+            .elems()
+            .iter()
+            .any(|v| domain_position(domain, v).is_some()),
+        (Domain::Keys(keys), Kind::Int { low, high }) => keys
+            .elems()
+            .iter()
+            .any(|v| matches!(v, Value::Int(n) if n >= low && n <= high)),
+        (Domain::Keys(keys), Kind::Bool) => {
+            keys.elems().iter().any(|v| matches!(v, Value::Bool(_)))
+        }
+        (Domain::Keys(keys), Kind::Subset { .. }) => {
+            keys.elems().iter().any(super::set_lit::is_set_value)
+        }
+        (Domain::Keys(keys), Kind::Record(_)) => keys
+            .elems()
+            .iter()
+            .any(|v| matches!(v, Value::Record(_) | Value::Fcn(_))),
+        (Domain::Keys(keys), Kind::Tuple(_) | Kind::Seq { .. }) => keys
+            .elems()
+            .iter()
+            .any(|v| matches!(v, Value::Tuple(_) | Value::Fcn(_) | Value::Str(_))),
+        (Domain::Keys(keys), Kind::Fcn { .. }) => keys.elems().iter().any(|v| {
+            matches!(
+                v,
+                Value::Record(_) | Value::Tuple(_) | Value::Fcn(_) | Value::Str(_)
+            )
+        }),
+        (Domain::Keys(_), Kind::Union(_)) => true,
+    }
+}
+
 fn applies(ty: &FiniteType, key: &Sv) -> bool {
     match (ty.kind(), key) {
         (Kind::Record(fields), Sv::Const(Value::Str(name))) => {
             fields.iter().any(|field| field.name == *name)
         }
+        (Kind::Tuple(elems), Sv::Const(Value::Int(number))) => {
+            usize::try_from(*number).is_ok_and(|at| (1..=elems.len()).contains(&at))
+        }
         (Kind::Fcn { domain, .. }, Sv::Const(value)) => domain_position(domain, value).is_some(),
         (Kind::Seq { .. }, Sv::Const(Value::Int(number))) => *number >= 1,
+        (Kind::Record(_), Sv::Reg(_, kt) | Sv::Place(Place { ty: kt, .. })) => can_hold_str(kt),
+        (Kind::Tuple(_), Sv::Reg(_, kt) | Sv::Place(Place { ty: kt, .. })) => can_hold_int(kt),
         (Kind::Fcn { .. } | Kind::Seq { .. }, Sv::Reg(..) | Sv::Place(_)) => true,
+        (Kind::Enum(u), _) => u
+            .elems()
+            .iter()
+            .any(|v| matches!(v, Value::Record(_) | Value::Tuple(_) | Value::Fcn(_))),
+        (Kind::Union(vs), _) => vs.iter().any(|v| applies(v, key)),
         _ => false,
     }
 }
@@ -115,6 +211,9 @@ impl Cx<'_> {
         let Some(variants) = variants_of(&place.ty) else {
             return Ok(sv.clone());
         };
+        if variants.iter().any(|v| matches!(v.kind(), Kind::Union(_))) {
+            return Err("nested union value is not compiled".to_string());
+        }
         let hits: Vec<usize> = (0..variants.len())
             .filter(|&at| accept(&variants[at]))
             .collect();
@@ -145,6 +244,9 @@ impl Cx<'_> {
         let variants = variants_of(&place.ty)
             .ok_or_else(|| "internal: union type".to_string())?
             .to_vec();
+        if variants.iter().any(|v| matches!(v.kind(), Kind::Union(_))) {
+            return Err("nested union value is not compiled".to_string());
+        }
         let live: Vec<usize> = (0..variants.len())
             .filter(|&at| applies(&variants[at], key))
             .collect();

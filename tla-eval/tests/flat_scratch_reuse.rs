@@ -122,9 +122,10 @@ Init ==
     /\ out = [x |-> 1, y |-> 1]
 Step ==
     \E v \in s :
-        \/ /\ out' = [x |-> ([f EXCEPT ![([r EXCEPT !.a = r.a - 1]).a] = 2])[1], y |-> 1]
+        \/ /\ r' = [r EXCEPT !.a = r.a - 1]
+           /\ out' = [x |-> 1, y |-> 1]
            /\ FALSE
-           /\ UNCHANGED <<s, f, r>>
+           /\ UNCHANGED <<s, f>>
         \/ /\ out' = v
            /\ UNCHANGED <<s, f, r>>
 Next == Step
@@ -146,9 +147,10 @@ Init ==
     /\ r = [a |-> 5, b |-> 5]
     /\ b = FALSE
 Step ==
-    \/ /\ b' = (([f EXCEPT ![1] = [a |-> 99, b |-> r.b]][1]) \in {[a |-> 5, b |-> 5]})
+    \/ /\ f' = [f EXCEPT ![1] = [a |-> 99, b |-> r.b]]
+       /\ b' = FALSE
        /\ FALSE
-       /\ UNCHANGED <<f, r>>
+       /\ UNCHANGED r
     \/ /\ b' = ~b
        /\ UNCHANGED <<f, r>>
 Next == Step
@@ -174,10 +176,11 @@ Init ==
     /\ s2 = {}
     /\ b = FALSE
 Step ==
-    \/ /\ b' = (([er EXCEPT !.e = src]) \in {[e |-> "a", y |-> 1]})
+    \/ /\ er' = [er EXCEPT !.e = src]
        /\ s2' = {999}
+       /\ b' = FALSE
        /\ FALSE
-       /\ UNCHANGED <<er, src, f>>
+       /\ UNCHANGED <<src, f>>
     \/ /\ b' = ~b
        /\ UNCHANGED <<er, src, f, s2>>
 Next == Step

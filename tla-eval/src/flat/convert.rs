@@ -5,7 +5,9 @@ use tla_value::Value;
 
 use super::value::Res;
 
-pub(super) const ABSENT: u64 = 64;
+pub(super) const ABSENT: u64 = 1 << 40;
+pub(super) const MAX_FLAT_SUBSET_BITS: usize = 65536;
+pub(super) const MAX_COMPREHENSION_BITS: usize = 4096;
 const MAX_TABLE: i64 = 65536;
 
 pub(super) enum Conv {
@@ -36,8 +38,17 @@ pub(super) fn total(conv: &Conv) -> bool {
     }
 }
 
-pub(super) fn members_equal(a: &[Value], b: &[Value]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.equals(y).unwrap_or(false))
+pub(super) fn members_equal(a: &[Value], b: &[Value]) -> Res<bool> {
+    if a.len() != b.len() {
+        return Ok(false);
+    }
+    for (x, y) in a.iter().zip(b) {
+        super::cmp_check::values_comparable(x, y)?;
+        if !x.equals(y).map_err(|e| e.message.clone())? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 pub(super) fn plan(from: &FiniteType, to: &FiniteType) -> Option<Conv> {
@@ -72,7 +83,7 @@ pub(super) fn plan(from: &FiniteType, to: &FiniteType) -> Option<Conv> {
             }
         }
         (Kind::Subset { members: a, .. }, Kind::Subset { members: b, .. }) => {
-            members_equal(a, b).then_some(Conv::Id)
+            members_equal(a, b).ok().filter(|&eq| eq).map(|_| Conv::Id)
         }
         _ => None,
     }
@@ -98,7 +109,10 @@ pub(super) fn encode_one(ty: &FiniteType, value: &Value) -> Res<Option<u64>> {
     }
     let mut out = [0u64; 1];
     match ty.encode(value, &mut out) {
-        Ok(()) => Ok(Some(out[0])),
+        Ok(()) => {
+            super::cmp_guard::check_encoded_subsets_comparable(ty, value)?;
+            Ok(Some(out[0]))
+        }
         Err(LayoutError::Outside(_)) => Ok(None),
         Err(other) => Err(other.to_string()),
     }
@@ -107,7 +121,10 @@ pub(super) fn encode_one(ty: &FiniteType, value: &Value) -> Res<Option<u64>> {
 pub(super) fn encode_opt(ty: &FiniteType, value: &Value) -> Res<Option<Vec<u64>>> {
     let mut out = vec![0u64; ty.slots()];
     match ty.encode(value, &mut out) {
-        Ok(()) => Ok(Some(out)),
+        Ok(()) => {
+            super::cmp_guard::check_encoded_subsets_comparable(ty, value)?;
+            Ok(Some(out))
+        }
         Err(LayoutError::Outside(_)) => Ok(None),
         Err(other) => Err(other.to_string()),
     }
@@ -117,6 +134,7 @@ pub(super) fn encode_all(ty: &FiniteType, value: &Value) -> Res<Vec<u64>> {
     let mut out = vec![0u64; ty.slots()];
     ty.encode(value, &mut out)
         .map_err(|error| error.to_string())?;
+    super::cmp_guard::check_encoded_subsets_comparable(ty, value)?;
     Ok(out)
 }
 
@@ -127,14 +145,51 @@ pub(super) fn subset_parts(ty: &FiniteType) -> Option<(&FiniteType, &Arc<Vec<Val
     }
 }
 
+pub(super) fn subset_parts_any(ty: &FiniteType) -> Option<(&FiniteType, &Arc<Vec<Value>>)> {
+    match ty.kind() {
+        Kind::Subset { elem, members }
+            if ty.slots() >= 1 && members.len() <= MAX_FLAT_SUBSET_BITS =>
+        {
+            Some((elem, members))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn const_words(members: &[Value], value: &Value) -> Res<(Vec<u64>, bool)> {
+    let elems = enumerate(value).map_err(|error| error.to_string())?;
+    let mut words = vec![0u64; members.len().div_ceil(64)];
+    let mut hits = 0usize;
+    for (bit, member) in members.iter().enumerate() {
+        let mut present = false;
+        for elem in &elems {
+            super::cmp_check::values_comparable(elem, member)?;
+            if elem.equals(member).map_err(|e| e.message.clone())? {
+                present = true;
+                break;
+            }
+        }
+        if present {
+            words[bit / 64] |= 1u64 << (bit % 64);
+            hits += 1;
+        }
+    }
+    Ok((words, hits == elems.len()))
+}
+
 pub(super) fn const_mask(members: &[Value], value: &Value) -> Res<(u64, bool)> {
     let elems = enumerate(value).map_err(|error| error.to_string())?;
     let mut mask = 0u64;
     let mut hits = 0usize;
     for (bit, member) in members.iter().enumerate() {
-        let present = elems
-            .iter()
-            .any(|elem| elem.equals(member).unwrap_or(false));
+        let mut present = false;
+        for elem in &elems {
+            super::cmp_check::values_comparable(elem, member)?;
+            if elem.equals(member).map_err(|e| e.message.clone())? {
+                present = true;
+                break;
+            }
+        }
         if present {
             mask |= 1u64 << bit;
             hits += 1;

@@ -11,8 +11,39 @@ fn infer(sv: &Sv) -> Res<FiniteType> {
     match sv {
         Sv::Reg(_, ty) => Ok(ty.clone()),
         Sv::Place(place) => Ok(place.ty.clone()),
-        Sv::Const(value) => FiniteType::from_set(&Value::set(vec![value.clone()], true))
-            .map_err(|error| error.to_string()),
+        Sv::Const(value) => {
+            let ty = FiniteType::from_set(&Value::set(vec![value.clone()], true))
+                .map_err(|error| error.to_string())?;
+            super::cmp_guard::validate_type_self_comparable(&ty)?;
+            Ok(ty)
+        }
+    }
+}
+
+fn ty_fits_ty(from: &FiniteType, target: &FiniteType) -> bool {
+    if from.same_as(target) {
+        return true;
+    }
+    if matches!(target.kind(), Kind::Union(vs) if vs.iter().any(|v| ty_fits_ty(from, v))) {
+        return true;
+    }
+    if matches!(from.kind(), Kind::Subset { .. }) && matches!(target.kind(), Kind::Subset { .. }) {
+        return Cx::subset_fits(from, target);
+    }
+    matches!(
+        super::convert::plan(from, target),
+        Some(
+            super::convert::Conv::Id
+                | super::convert::Conv::Table(_)
+                | super::convert::Conv::Shifted(..)
+        )
+    )
+}
+
+fn sv_fits_ty(sv: &Sv, target: &FiniteType) -> Res<bool> {
+    match sv {
+        Sv::Const(v) => Ok(super::convert::encode_opt(target, v)?.is_some()),
+        Sv::Reg(_, from) | Sv::Place(Place { ty: from, .. }) => Ok(ty_fits_ty(from, target)),
     }
 }
 
@@ -60,21 +91,50 @@ impl Cx<'_> {
                     .map(|field| field.ty.clone()),
                 _ => None,
             };
-            let sv = self.val(value, env, hint.as_ref())?;
+            let sv = if hint.as_ref().is_some_and(super::cmp_check::contains_subset) {
+                self.with_no_flags(|cx| cx.val(value, env, hint.as_ref()))?
+            } else {
+                self.val(value, env, hint.as_ref())?
+            };
             named.push((name, sv));
         }
-        let ty = match want {
-            Some(ty) if matches!(ty.kind(), Kind::Record(_)) => ty.clone(),
-            _ => {
-                let mut fields = Vec::with_capacity(named.len());
-                for (name, sv) in &named {
-                    fields.push(Field {
-                        name: *name,
-                        ty: infer(sv)?,
-                    });
+        let want_fits = match want {
+            Some(ty) => match ty.kind() {
+                Kind::Record(fields) if fields.len() == named.len() => {
+                    let mut ok = true;
+                    for field in fields {
+                        let Some((_, sv)) = named.iter().find(|(n, _)| *n == field.name) else {
+                            ok = false;
+                            break;
+                        };
+                        if !sv_fits_ty(sv, &field.ty)? {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    ok
                 }
-                FiniteType::record(fields).map_err(|error| error.to_string())?
+                _ => false,
+            },
+            None => false,
+        };
+        let use_want = want_fits
+            || (self.allows_soft()
+                && want.is_some_and(|ty| {
+                    matches!(ty.kind(), Kind::Record(_)) && !super::cmp_check::contains_subset(ty)
+                }));
+        let ty = if use_want {
+            want.cloned()
+                .ok_or_else(|| "internal: record type".to_string())?
+        } else {
+            let mut fields = Vec::with_capacity(named.len());
+            for (name, sv) in &named {
+                fields.push(Field {
+                    name: *name,
+                    ty: infer(sv)?,
+                });
             }
+            FiniteType::record(fields).map_err(|error| error.to_string())?
         };
         let Kind::Record(fields) = ty.kind() else {
             return Err("a record built for a type that is not a record".to_string());
@@ -114,14 +174,40 @@ impl Cx<'_> {
                 Some(Kind::Tuple(elems)) => elems.get(at).cloned(),
                 _ => None,
             };
-            parts.push(self.val(arg, env, hint.as_ref())?);
+            let part = if hint.as_ref().is_some_and(super::cmp_check::contains_subset) {
+                self.with_no_flags(|cx| cx.val(arg, env, hint.as_ref()))?
+            } else {
+                self.val(arg, env, hint.as_ref())?
+            };
+            parts.push(part);
         }
-        let ty = match want {
-            Some(ty) if matches!(ty.kind(), Kind::Tuple(_)) => ty.clone(),
-            _ => {
-                let elems: Res<Vec<FiniteType>> = parts.iter().map(infer).collect();
-                FiniteType::tuple(elems?).map_err(|error| error.to_string())?
-            }
+        let want_fits = match want {
+            Some(ty) => match ty.kind() {
+                Kind::Tuple(elems) if elems.len() == parts.len() => {
+                    let mut ok = true;
+                    for (elem, sv) in elems.iter().zip(&parts) {
+                        if !sv_fits_ty(sv, elem)? {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    ok
+                }
+                _ => false,
+            },
+            None => false,
+        };
+        let use_want = want_fits
+            || (self.allows_soft()
+                && want.is_some_and(|ty| {
+                    matches!(ty.kind(), Kind::Tuple(_)) && !super::cmp_check::contains_subset(ty)
+                }));
+        let ty = if use_want {
+            want.cloned()
+                .ok_or_else(|| "internal: tuple type".to_string())?
+        } else {
+            let elems: Res<Vec<FiniteType>> = parts.iter().map(infer).collect();
+            FiniteType::tuple(elems?).map_err(|error| error.to_string())?
         };
         let Kind::Tuple(elems) = ty.kind() else {
             return Err("a tuple built for a type that is not a tuple".to_string());

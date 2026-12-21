@@ -3,19 +3,18 @@ use tla_layout::{FiniteType, Kind};
 use tla_sema::graph::Nid;
 use tla_value::Value;
 
+use super::convert::MAX_COMPREHENSION_BITS;
 use super::cx::{scalar_kind, Cx};
 use super::loops::Bound;
 use super::value::{Env, Res, Sv};
-
-const WORD: usize = 64;
 
 impl Cx<'_> {
     fn set_type(bound: &Bound) -> Res<Option<FiniteType>> {
         let (elem, members): (FiniteType, Vec<Value>) = match bound {
             Bound::Empty => return Ok(None),
             Bound::Range { low, high } => {
-                if i64::from(*high) - i64::from(*low) >= WORD as i64 {
-                    return Err("a set that does not fit one machine word".to_string());
+                if i64::from(*high) - i64::from(*low) >= MAX_COMPREHENSION_BITS as i64 {
+                    return Err("a set that exceeds the supported comprehension limit".to_string());
                 }
                 (
                     FiniteType::int(*low, *high),
@@ -23,13 +22,19 @@ impl Cx<'_> {
                 )
             }
             Bound::Values { ty, count, members } => {
-                if *count > WORD {
-                    return Err("a set that does not fit one machine word".to_string());
+                if *count > MAX_COMPREHENSION_BITS {
+                    return Err("a set that exceeds the supported comprehension limit".to_string());
                 }
                 (ty.clone(), members.clone())
             }
-            Bound::Table { .. } => return Err("a set built over composite constants".to_string()),
-            Bound::Bits { ty, .. } => return Ok(Some(ty.clone())),
+            Bound::Table { members } => {
+                if members.len() > MAX_COMPREHENSION_BITS {
+                    return Err("a set that exceeds the supported comprehension limit".to_string());
+                }
+                let ty = super::cmp_guard::checked_from_values(members)?;
+                (ty, members.clone())
+            }
+            Bound::Bits { ty, .. } | Bound::WordBits { ty, .. } => return Ok(Some(ty.clone())),
         };
         FiniteType::subset(elem, members)
             .map(Some)
@@ -46,10 +51,19 @@ impl Cx<'_> {
 
     pub fn set_filter(&mut self, node: Nid, env: &Env) -> Res<Sv> {
         let (sym, range, body) = self.single(node)?;
-        let bound = self.bound_of(range, env)?;
+        let bound = self.bound_of_mode(range, env, true)?;
         let Some(ty) = Self::set_type(&bound)? else {
             return Ok(Sv::Const(Value::set(Vec::new(), true)));
         };
+        if ty.slots() > 1 {
+            let dst = self.scratch_place(&ty);
+            self.zeroed(&dst, 0, ty.slots());
+            self.looped(&bound, sym, env, |cx, inner, bit| {
+                let keep = cx.boolean(body, inner)?;
+                cx.bitset_set_bit_if(&dst, bit, keep)
+            })?;
+            return Ok(Sv::Place(dst));
+        }
         let out = self.b.konst(0);
         self.looped(&bound, sym, env, |cx, inner, bit| {
             let keep = cx.boolean(body, inner)?;
@@ -71,27 +85,91 @@ impl Cx<'_> {
     }
 
     pub fn set_map(&mut self, node: Nid, env: &Env, want: Option<&FiniteType>) -> Res<Sv> {
+        let lenient = self.lenient_set;
+        let strict = !lenient;
         let (sym, range, body) = self.single(node)?;
-        let bound = self.bound_of(range, env)?;
+        let bound = self.with_lenient_set(false, |cx| cx.bound_of(range, env))?;
         let natural;
-        let ty = match want {
-            Some(ty) if matches!(ty.kind(), Kind::Subset { .. }) => ty,
-            _ => {
-                natural = self.probe_set_type(&bound, sym, body, env)?;
-                &natural
+        let ty = if lenient {
+            match want {
+                Some(ty) if matches!(ty.kind(), Kind::Subset { .. }) => ty,
+                _ => {
+                    natural = self
+                        .with_lenient_set(false, |cx| cx.probe_set_type(&bound, sym, body, env))?;
+                    &natural
+                }
+            }
+        } else {
+            match self.with_lenient_set(false, |cx| cx.probe_set_type(&bound, sym, body, env)) {
+                Ok(found) => {
+                    natural = found;
+                    &natural
+                }
+                Err(err) => match want {
+                    Some(ty) if matches!(ty.kind(), Kind::Subset { .. }) && self.allows_soft() => {
+                        ty
+                    }
+                    _ => return Err(err),
+                },
             }
         };
-        let (_, members) = Self::subset_members(ty)?;
+        let (_, members) = Self::subset_members_any(ty)?;
+        if ty.slots() > 1 {
+            let dst = self.scratch_place(ty);
+            self.zeroed(&dst, 0, ty.slots());
+            let one = self.b.konst(1);
+            self.looped(&bound, sym, env, |cx, inner, _| {
+                let element = cx.with_lenient_set(false, |cx| cx.val(body, inner, None))?;
+                super::cmp_check::sv_comparable(&element, &element)?;
+                match cx.bit_of(&element, &members)? {
+                    Some(bit) if strict => {
+                        if !cx.allows_soft() && !Self::sv_fits_members(&element, &members)? {
+                            return Err(
+                                "set map element may lie outside the typed universe".to_string()
+                            );
+                        }
+                        cx.bitset_set_bit(&dst, bit)
+                    }
+                    Some(bit) => cx.bitset_set_bit_if(&dst, bit, one),
+                    None if strict => {
+                        if !cx.allows_soft() {
+                            return Err(
+                                "set map element may lie outside the typed universe".to_string()
+                            );
+                        }
+                        cx.soft_violation(one);
+                        Ok(())
+                    }
+                    None => Ok(()),
+                }
+            })?;
+            return Ok(Sv::Place(dst));
+        }
         let out = self.b.konst(0);
         self.looped(&bound, sym, env, |cx, inner, _| {
-            let element = cx.val(body, inner, None)?;
+            let element = cx.with_lenient_set(false, |cx| cx.val(body, inner, None))?;
+            super::cmp_check::sv_comparable(&element, &element)?;
             let merged = match cx.bit_of(&element, &members)? {
-                Some(bit) => cx.bit_set(out, bit),
-                None => {
+                Some(bit) if strict && !cx.allows_soft() => {
+                    if !Self::sv_fits_members(&element, &members)? {
+                        return Err(
+                            "set map element may lie outside the typed universe".to_string()
+                        );
+                    }
+                    cx.bit_set_mode(out, bit, true)
+                }
+                Some(bit) => cx.bit_set_mode(out, bit, strict),
+                None if strict => {
+                    if !cx.allows_soft() {
+                        return Err(
+                            "set map element may lie outside the typed universe".to_string()
+                        );
+                    }
                     let always = cx.b.konst(1);
                     cx.soft_violation(always);
                     out
                 }
+                None => out,
             };
             cx.b.assign(out, merged);
             Ok(())
@@ -115,15 +193,12 @@ impl Cx<'_> {
             Sv::Place(place) => place.ty.clone(),
             Sv::Const(_) => return Err("a set map without a typed context".to_string()),
         };
-        let members: Vec<Value> = match ty.kind() {
-            Kind::Int { low, high } if i64::from(*high) - i64::from(*low) < WORD as i64 => {
-                (*low..=*high).map(Value::Int).collect()
-            }
-            Kind::Enum(universe) if universe.len() <= WORD => universe.elems().to_vec(),
-            Kind::Bool => vec![Value::Bool(false), Value::Bool(true)],
-            _ => return Err("a set map whose elements have no small universe".to_string()),
+        let Some(raw) = Self::ty_domain_values(&ty, MAX_COMPREHENSION_BITS) else {
+            return Err("a set map whose elements have no small universe".to_string());
         };
-        FiniteType::subset(ty, members).map_err(|error| error.to_string())
+        let members = tla_layout::enumerate(&Value::set(raw, false)).map_err(|e| e.to_string())?;
+        let elem_ty = super::cmp_guard::checked_from_values(&members)?;
+        FiniteType::subset(elem_ty, members).map_err(|error| error.to_string())
     }
 
     pub fn choose(&mut self, node: Nid, env: &Env, want: Option<&FiniteType>) -> Res<Sv> {
@@ -134,10 +209,10 @@ impl Cx<'_> {
         }
         let composite_ty = match &bound {
             Bound::Table { members } => {
-                let ty = FiniteType::from_values(members).map_err(|e| e.to_string())?;
+                let ty = super::cmp_guard::checked_from_values(members)?;
                 (ty.slots() > 1 || !scalar_kind(&ty)).then_some(ty)
             }
-            Bound::Bits { ty, .. } => match ty.kind() {
+            Bound::Bits { ty, .. } | Bound::WordBits { ty, .. } => match ty.kind() {
                 Kind::Subset { elem, .. } if elem.slots() > 1 || !scalar_kind(elem) => {
                     Some((**elem).clone())
                 }

@@ -5,7 +5,7 @@ use tla_value::Value;
 
 use super::convert::{bit_to_elem, encode_all, Conv};
 use super::cx::{scalar_kind, Cx};
-use super::value::{Env, Res, Sv};
+use super::value::{Env, Place, Res, Sv};
 
 pub(super) enum Bound {
     Empty,
@@ -25,42 +25,126 @@ pub(super) enum Bound {
         mask: Reg,
         ty: FiniteType,
     },
+    WordBits {
+        place: Place,
+        ty: FiniteType,
+    },
 }
 
 impl Cx<'_> {
+    pub(super) fn state_var_index(&self, sv: &Sv) -> Option<usize> {
+        let Sv::Place(place) = sv else {
+            return None;
+        };
+        if place.region != Region::State || place.offset.is_some() {
+            return None;
+        }
+        self.layout
+            .vars()
+            .iter()
+            .position(|var| var.offset as u32 == place.base && var.ty.same_as(&place.ty))
+    }
+
+    pub(super) fn is_unnarrowed_union(&self, sv: &Sv) -> bool {
+        super::logic::type_of(sv).is_some_and(|t| matches!(t.kind(), Kind::Union(_)))
+            && !self
+                .state_var_index(sv)
+                .is_some_and(|idx| (self.subset_vars >> idx) & 1 != 0)
+    }
+
+    pub(super) fn with_subset_var<T>(
+        &mut self,
+        var: Option<usize>,
+        body: impl FnOnce(&mut Self) -> Res<T>,
+    ) -> Res<T> {
+        let saved = self.subset_vars;
+        if let Some(idx) = var {
+            self.subset_vars |= 1u64 << idx;
+        }
+        let outcome = body(self);
+        self.subset_vars = saved;
+        outcome
+    }
+
     pub fn bound_of(&mut self, range: Nid, env: &Env) -> Res<Bound> {
+        self.bound_of_inner(range, env, false).map(|(b, _)| b)
+    }
+
+    pub fn bound_of_mode(&mut self, range: Nid, env: &Env, reject_union: bool) -> Res<Bound> {
+        self.bound_of_inner(range, env, reject_union)
+            .map(|(b, _)| b)
+    }
+
+    pub fn bound_of_narrow(&mut self, range: Nid, env: &Env) -> Res<(Bound, Option<usize>)> {
+        self.bound_of_inner(range, env, false)
+    }
+
+    fn bound_of_inner(
+        &mut self,
+        range: Nid,
+        env: &Env,
+        reject_union: bool,
+    ) -> Res<(Bound, Option<usize>)> {
         if let Some(set) = self.fold(range, env) {
             if let Value::Interval(interval) = &set {
-                return Ok(if interval.low > interval.high {
-                    Bound::Empty
-                } else {
-                    Bound::Range {
-                        low: interval.low,
-                        high: interval.high,
-                    }
-                });
+                return Ok((
+                    if interval.low > interval.high {
+                        Bound::Empty
+                    } else {
+                        Bound::Range {
+                            low: interval.low,
+                            high: interval.high,
+                        }
+                    },
+                    None,
+                ));
             }
             let elems = enumerate(&set).map_err(|e| e.to_string())?;
             if elems.is_empty() {
-                return Ok(Bound::Empty);
+                return Ok((Bound::Empty, None));
             }
+            super::cmp_guard::check_slice_self_comparable(&elems)?;
             let count = elems.len();
             if !elems.iter().all(scalar) {
-                return Ok(Bound::Table { members: elems });
+                return Ok((Bound::Table { members: elems }, None));
             }
             let universe = Universe::new(elems).map_err(|e| e.to_string())?;
             let members = universe.elems().to_vec();
-            return Ok(Bound::Values {
-                ty: FiniteType::enumeration(universe),
-                count,
-                members,
-            });
+            return Ok((
+                Bound::Values {
+                    ty: FiniteType::enumeration(universe),
+                    count,
+                    members,
+                },
+                None,
+            ));
         }
-        let sv = self.val(range, env, None)?;
-        let sv = self.pick(&sv, |ty| matches!(ty.kind(), Kind::Subset { .. }))?;
+        let sv = self.with_no_flags(|cx| cx.val(range, env, None))?;
+        if reject_union && self.is_unnarrowed_union(&sv) {
+            return Err("set comprehension over a union range is not compiled".to_string());
+        }
+        let narrowed =
+            if super::logic::type_of(&sv).is_some_and(|t| matches!(t.kind(), Kind::Union(_))) {
+                self.state_var_index(&sv)
+            } else {
+                None
+            };
+        let sv = self.pick(&sv, super::unions::is_set_variant)?;
+        if let Sv::Place(place) = &sv {
+            if place.ty.slots() > 1 {
+                Self::subset_members_any(&place.ty)?;
+                return Ok((
+                    Bound::WordBits {
+                        ty: place.ty.clone(),
+                        place: place.clone(),
+                    },
+                    narrowed,
+                ));
+            }
+        }
         let (mask, ty) = self.reg_of(&sv)?;
         Self::subset_members(&ty)?;
-        Ok(Bound::Bits { mask, ty })
+        Ok((Bound::Bits { mask, ty }, narrowed))
     }
 
     pub fn looped(
@@ -86,7 +170,7 @@ impl Cx<'_> {
         env: &Env,
         body: impl FnOnce(&mut Self, &Env, Reg) -> Res<()>,
     ) -> Res<()> {
-        let elem_ty = FiniteType::from_values(members).map_err(|e| e.to_string())?;
+        let elem_ty = super::cmp_guard::checked_from_values(members)?;
         let mut words = Vec::new();
         for member in members {
             words.extend(encode_all(&elem_ty, member)?);
@@ -236,6 +320,7 @@ impl Cx<'_> {
                 });
                 Ok(())
             }
+            Bound::WordBits { place, ty } => self.bitset_for_each(place, ty, body),
         }
     }
 
@@ -298,9 +383,11 @@ impl Cx<'_> {
             return Ok(());
         }
         let (sym, range) = pairs[at];
-        let bound = self.bound_of(range, env)?;
+        let (bound, narrowed) = self.bound_of_narrow(range, env)?;
         self.looped(&bound, sym, env, |cx, inner, _| {
-            cx.quant_level(forall, pairs, at + 1, body, inner, out)?;
+            cx.with_subset_var(narrowed, |cx| {
+                cx.quant_level(forall, pairs, at + 1, body, inner, out)
+            })?;
             if at + 1 < pairs.len() {
                 let decided = if forall { cx.not(out) } else { out };
                 cx.b.push(Op::Break { cond: decided });

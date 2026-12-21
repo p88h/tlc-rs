@@ -1,6 +1,10 @@
 mod action;
 mod arith;
+mod bitset;
+mod bitset_ops;
 mod builder;
+mod cmp_check;
+mod cmp_guard;
 mod compare;
 mod compose;
 mod convert;
@@ -19,6 +23,8 @@ mod purity;
 mod records;
 mod rfs;
 mod seqs;
+mod set_enum;
+mod set_lit;
 mod unions;
 mod value;
 
@@ -53,6 +59,11 @@ impl ToolInner {
                 "layout",
                 "the layout and the specification disagree on the variables",
             )]);
+        }
+        for var in layout.vars() {
+            if let Err(reason) = cmp_guard::validate_type_self_comparable(&var.ty) {
+                return Err(vec![refuse("layout", reason)]);
+            }
         }
         let substituted = crate::tool::collect_substituted_ops(&self.sema);
         let slots = layout.slots() as u32;

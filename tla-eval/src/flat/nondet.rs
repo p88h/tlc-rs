@@ -18,6 +18,7 @@ impl Cx<'_> {
         let bound = self.capture_flag(|cx| cx.bound_of(range, env))?;
         let saved = self.assigned;
         let kept = self.mult;
+        let saved_vf = self.var_flags.clone();
         let dst = self.var_place(index, true);
         let table = match &bound {
             Bound::Values { members, .. } | Bound::Table { members } => {
@@ -38,14 +39,18 @@ impl Cx<'_> {
         self.each(&bound, |cx, sv, bit| {
             cx.assigned = saved;
             cx.mult = kept;
+            cx.var_flags = saved_vf.clone();
             cx.with_path_flag(|cx| {
                 match table {
-                    Some(base) => cx.b.copy(
-                        dst.addr(),
-                        Addr::indexed(Region::Const, base, bit, slots),
-                        slots,
-                    ),
-                    None => cx.store_sv(&dst, &sv)?,
+                    Some(base) => {
+                        cx.b.copy(
+                            dst.addr(),
+                            Addr::indexed(Region::Const, base, bit, slots),
+                            slots,
+                        );
+                        cx.var_flags[index] = None;
+                    }
+                    None => cx.with_var_flag(index, |cx| cx.store_sv(&dst, &sv))?,
                 }
                 cx.assigned |= 1u64 << index;
                 cx.run(work)
@@ -53,6 +58,7 @@ impl Cx<'_> {
         })?;
         self.assigned = saved;
         self.mult = kept;
+        self.var_flags = saved_vf;
         Ok(())
     }
 }

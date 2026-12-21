@@ -104,9 +104,9 @@ impl Cx<'_> {
     }
 
     fn finite_set_appl(&mut self, name: &str, arg: Nid, env: &Env) -> Res<Option<Sv>> {
-        match name {
+        self.with_no_flags(|cx| match name {
             "Cardinality" => {
-                let sv = self.val(arg, env, None)?;
+                let sv = cx.val(arg, env, None)?;
                 if let Sv::Const(set) = &sv {
                     if !set.is_enumerable() {
                         return Err("set cardinality is not enumerable".to_string());
@@ -114,17 +114,22 @@ impl Cx<'_> {
                     let value = set.size().map_err(|e| e.message.clone())?;
                     return Ok(Some(Sv::Const(Value::Int(value))));
                 }
-                let sv = self.pick(&sv, |ty| matches!(ty.kind(), Kind::Subset { .. }))?;
-                let (mask, ty) = self.reg_of(&sv)?;
+                let sv = cx.pick(&sv, super::unions::is_set_variant)?;
+                if let Sv::Place(place) = &sv {
+                    if place.ty.slots() > 1 {
+                        return cx.bitset_cardinality(place).map(Some);
+                    }
+                }
+                let (mask, ty) = cx.reg_of(&sv)?;
                 let (_, members) = Self::subset_members(&ty)?;
-                let count = self.b.un(UnOp::Popcnt, mask);
+                let count = cx.b.un(UnOp::Popcnt, mask);
                 Ok(Some(Sv::Reg(
                     count,
                     FiniteType::int(0, members.len() as i32),
                 )))
             }
             "IsFiniteSet" => {
-                let sv = self.val(arg, env, None)?;
+                let sv = cx.val(arg, env, None)?;
                 match &sv {
                     Sv::Const(set) => {
                         let finite = set.is_finite().map_err(|e| e.message.clone())?;
@@ -142,7 +147,7 @@ impl Cx<'_> {
             _ => Err(format!(
                 "the operator FiniteSets!{name} is not compiled yet"
             )),
-        }
+        })
     }
 
     pub fn operand(&mut self, node: Nid, env: &Env) -> Res<Operand> {
@@ -159,7 +164,7 @@ impl Cx<'_> {
                 high: i64::from(*number),
             });
         }
-        let sv = self.pick(sv, |ty| matches!(ty.kind(), Kind::Int { .. }))?;
+        let sv = self.pick(sv, super::unions::is_int_variant)?;
         let (reg, ty) = self.reg_of(&sv)?;
         if let Kind::Enum(universe) = ty.kind() {
             let numbers: Option<Vec<i32>> = universe

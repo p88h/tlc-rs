@@ -8,8 +8,7 @@ use tla_value::Value;
 
 use super::builder::Builder;
 use super::convert::{
-    canonical_scalar, canonical_words, encode_all, encode_one, encode_opt, partial, plan, Conv,
-    ABSENT,
+    canonical_scalar, encode_all, encode_one, encode_opt, partial, plan, Conv, ABSENT,
 };
 use super::fold::{is_foldable_value, materialize_foldable};
 use super::value::{Env, Place, Res, Sv};
@@ -42,6 +41,11 @@ pub(super) struct Cx<'a> {
     pub sink: Option<(Reg, u32)>,
     pub label: String,
     pub loop_depth: usize,
+    pub lenient_set: bool,
+    pub suppress_soft: bool,
+    pub subset_vars: u64,
+    pub var_flags: Vec<Option<Reg>>,
+    pub active_var: Option<usize>,
     pub purity: super::purity::FoldPurity,
 }
 
@@ -52,6 +56,7 @@ impl<'a> Cx<'a> {
         vars: Vec<Nid>,
         substituted: HashSet<Nid>,
     ) -> Cx<'a> {
+        let var_count = vars.len();
         let purity = super::purity::FoldPurity::build(tool, &substituted);
         Cx {
             tool,
@@ -69,6 +74,11 @@ impl<'a> Cx<'a> {
             sink: None,
             label: String::new(),
             loop_depth: 0,
+            lenient_set: false,
+            suppress_soft: false,
+            subset_vars: 0,
+            var_flags: vec![None; var_count],
+            active_var: None,
             purity,
         }
     }
@@ -256,16 +266,22 @@ impl<'a> Cx<'a> {
         match sv {
             Sv::Const(value) => Ok(encode_one(ty, value)?.map(|word| self.b.konst(word as i64))),
             other => {
+                if let Some(reg) = self.try_bitset_reg_in(other, ty)? {
+                    return Ok(Some(reg));
+                }
                 let (reg, from) = self.reg_of(other)?;
                 match plan(&from, ty) {
+                    Some(Conv::Range(..)) if !self.allows_soft() => {
+                        Err(format!("the value of type {from} does not fit {ty}"))
+                    }
                     Some(conv) => Ok(Some(self.convert(reg, conv))),
                     None if matches!(from.kind(), Kind::Subset { .. })
                         && matches!(ty.kind(), Kind::Subset { .. })
-                        && (Self::subset_fits(&from, ty) || !self.flags.is_empty()) =>
+                        && (Self::subset_fits(&from, ty) || self.allows_soft()) =>
                     {
                         Ok(Some(self.remap_mask(reg, &from, ty)?))
                     }
-                    None if !self.flags.is_empty() => {
+                    None if self.allows_soft() => {
                         let conv = partial(&from, ty)
                             .ok_or_else(|| format!("the value of type {from} does not fit {ty}"))?;
                         let index = self.convert(reg, conv);
@@ -313,7 +329,7 @@ impl<'a> Cx<'a> {
             Sv::Const(Value::Bool(flag)) => Ok(self.b.konst(i64::from(*flag))),
             Sv::Const(_) => Err("a non-boolean constant used as a condition".to_string()),
             other => {
-                let other = self.pick(other, |ty| matches!(ty.kind(), Kind::Bool))?;
+                let other = self.pick(other, super::unions::is_bool_variant)?;
                 let (reg, ty) = self.reg_of(&other)?;
                 if let Kind::Enum(universe) = ty.kind() {
                     let words: Vec<u64> = universe
@@ -350,7 +366,7 @@ impl<'a> Cx<'a> {
             Sv::Const(value) => {
                 let words = match encode_opt(&dst.ty, value)? {
                     Some(words) => words,
-                    None if !self.flags.is_empty() => {
+                    None if self.allows_soft_store(dst) => {
                         self.write_canonical(dst);
                         let always = self.b.konst(1);
                         self.soft_violation(always);
@@ -378,6 +394,12 @@ impl<'a> Cx<'a> {
             other => {
                 if matches!(dst.ty.kind(), Kind::Union(_)) {
                     return self.store_union(dst, other);
+                }
+                if matches!(dst.ty.kind(), Kind::Subset { .. })
+                    && super::logic::type_of(other)
+                        .is_some_and(|t| matches!(t.kind(), Kind::Subset { .. }))
+                {
+                    return self.bitset_store(dst, other);
                 }
                 if dst.ty.slots() != 1 {
                     return Err("a value of another type cannot fill a composite place".to_string());
@@ -417,24 +439,6 @@ impl<'a> Cx<'a> {
                     ty,
                 }
             }
-        }
-    }
-
-    pub fn write_canonical(&mut self, dst: &Place) {
-        let words = canonical_words(&dst.ty);
-        if words.is_empty() {
-            return;
-        }
-        if let [word] = words[..] {
-            let reg = self.b.konst(word as i64);
-            self.b.store(dst.addr(), reg);
-        } else {
-            let base = self.b.table(&words);
-            self.b.copy(
-                dst.addr(),
-                tla_flat::Addr::at(Region::Const, base),
-                words.len() as u32,
-            );
         }
     }
 

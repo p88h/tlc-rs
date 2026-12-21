@@ -17,6 +17,8 @@ impl Cx<'_> {
         self.con = action.con.clone();
         self.assigned = 0;
         self.mult = None;
+        self.var_flags.fill(None);
+        self.active_var = None;
         self.in_action = true;
         self.label = tla_intern::text_of(action.name)
             .map(|text| text.to_string())
@@ -84,7 +86,7 @@ impl Cx<'_> {
                         OPCODE_EQ if args.len() == 2 => match self.target(args[0], &env) {
                             Some(index) => {
                                 let dst = self.var_place(index, true);
-                                self.write_into(args[1], &env, &dst)?;
+                                self.with_var_flag(index, |cx| cx.write_into(args[1], &env, &dst))?;
                                 self.assigned |= 1u64 << index;
                             }
                             None => self.guard(node, &env)?,
@@ -204,6 +206,7 @@ impl Cx<'_> {
         let to = self.var_place(index, true);
         let from = self.var_place(index, false);
         self.b.copy(to.addr(), from.addr(), to.ty.slots() as u32);
+        self.var_flags[index] = None;
         self.assigned |= 1u64 << index;
         Ok(())
     }
@@ -249,9 +252,11 @@ impl Cx<'_> {
     fn disjoin(&mut self, branches: &[Nid], work: Vec<Pend>, env: &Env) -> Res<()> {
         let saved = self.assigned;
         let kept = self.mult;
+        let saved_vf = self.var_flags.clone();
         for &branch in branches {
             self.assigned = saved;
             self.mult = kept;
+            self.var_flags = saved_vf.clone();
             let mut next = work.clone();
             next.push(Pend {
                 node: branch,
@@ -262,6 +267,7 @@ impl Cx<'_> {
         }
         self.assigned = saved;
         self.mult = kept;
+        self.var_flags = saved_vf;
         Ok(())
     }
 
@@ -269,10 +275,12 @@ impl Cx<'_> {
         let cond = self.capture_flag(|cx| cx.boolean(args[0], env))?;
         let saved = self.assigned;
         let kept = self.mult;
+        let saved_vf = self.var_flags.clone();
         let mut arms = Vec::new();
         for &arm in &args[1..] {
             self.assigned = saved;
             self.mult = kept;
+            self.var_flags = saved_vf.clone();
             let mut next = work.clone();
             next.push(Pend {
                 node: arm,
@@ -283,6 +291,7 @@ impl Cx<'_> {
         }
         self.assigned = saved;
         self.mult = kept;
+        self.var_flags = saved_vf;
         let els = arms.pop().unwrap_or_default();
         let then = arms.pop().unwrap_or_default();
         self.push_if(cond, then, els);
@@ -306,16 +315,21 @@ impl Cx<'_> {
             return self.run(next);
         }
         let (sym, range) = pairs[at];
-        let bound = self.capture_flag(|cx| cx.bound_of(range, env))?;
+        let (bound, narrowed) = self.capture_flag(|cx| cx.bound_of_narrow(range, env))?;
         let saved = self.assigned;
         let kept = self.mult;
+        let saved_vf = self.var_flags.clone();
         self.looped(&bound, sym, env, |cx, inner, _| {
             cx.assigned = saved;
             cx.mult = kept;
-            cx.with_path_flag(|cx| cx.exists(pairs, at + 1, body, work.clone(), inner))
+            cx.var_flags = saved_vf.clone();
+            cx.with_subset_var(narrowed, |cx| {
+                cx.with_path_flag(|cx| cx.exists(pairs, at + 1, body, work.clone(), inner))
+            })
         })?;
         self.assigned = saved;
         self.mult = kept;
+        self.var_flags = saved_vf;
         Ok(())
     }
 

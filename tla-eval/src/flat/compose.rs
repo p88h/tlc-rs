@@ -1,8 +1,8 @@
-use tla_flat::Op;
+use tla_flat::{Addr, Op, Region};
 use tla_layout::{Domain, FiniteType, Kind, Universe};
 use tla_sema::graph::{Data, Nid};
 
-use super::convert::domain_matches;
+use super::convert::{canonical_words, domain_matches};
 use super::cx::{Cx, Index, Resolved, AT};
 use super::unions::variants_of;
 use super::value::{Env, Place, Res, Sv};
@@ -13,9 +13,86 @@ fn same_place(a: &Place, b: &Place) -> bool {
 }
 
 impl Cx<'_> {
+    pub(super) fn with_no_flags<T>(&mut self, body: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let saved = self.suppress_soft;
+        self.suppress_soft = true;
+        let out = body(self);
+        self.suppress_soft = saved;
+        out
+    }
+
+    pub(super) fn allows_soft(&self) -> bool {
+        !self.suppress_soft && !self.flags.is_empty()
+    }
+
+    pub(super) fn with_var_flag<T>(
+        &mut self,
+        index: usize,
+        body: impl FnOnce(&mut Self) -> Res<T>,
+    ) -> Res<T> {
+        let flag = self.b.reg();
+        self.b.push(Op::Const {
+            dst: flag,
+            value: 0,
+        });
+        self.var_flags[index] = Some(flag);
+        let saved = self.active_var;
+        self.active_var = Some(index);
+        let out = body(self);
+        self.active_var = saved;
+        out
+    }
+
+    pub(super) fn check_var_flag(&mut self, index: usize) {
+        if let Some(flag) = self.var_flags.get(index).copied().flatten() {
+            let message = format!("a value left the state layout in {}", self.label);
+            self.b.trap_if(flag, &message);
+        }
+    }
+
+    pub fn write_canonical(&mut self, dst: &Place) {
+        let words = canonical_words(&dst.ty);
+        if words.is_empty() {
+            return;
+        }
+        if let [word] = words[..] {
+            let reg = self.b.konst(word as i64);
+            self.b.store(dst.addr(), reg);
+        } else {
+            let base = self.b.table(&words);
+            self.b.copy(
+                dst.addr(),
+                Addr::at(Region::Const, base),
+                words.len() as u32,
+            );
+        }
+    }
+
+    fn is_sink_place(&self, dst: &Place) -> bool {
+        let Some((_, base)) = self.sink else {
+            return false;
+        };
+        let end = base + self.layout.slots() as u32;
+        dst.region == Region::Scratch && dst.base >= base && dst.base < end
+    }
+
+    fn is_rvalue_subset_scratch(&self, dst: &Place) -> bool {
+        dst.region == Region::Scratch
+            && !self.is_sink_place(dst)
+            && super::cmp_check::contains_subset(&dst.ty)
+    }
+
+    pub(super) fn allows_soft_store(&self, dst: &Place) -> bool {
+        self.allows_soft() && !self.is_rvalue_subset_scratch(dst)
+    }
+
     pub fn write_into(&mut self, node: Nid, env: &Env, dst: &Place) -> Res<()> {
         self.deeper()?;
-        let out = self.with_scratch_scope(|cx| cx.write_node(node, env, dst));
+        let out = if self.is_rvalue_subset_scratch(dst) {
+            self.with_no_flags(|cx| cx.with_scratch_scope(|cx| cx.write_node(node, env, dst)))
+        } else {
+            self.with_scratch_scope(|cx| cx.write_node(node, env, dst))
+        };
         self.shallower();
         out
     }
@@ -70,25 +147,48 @@ impl Cx<'_> {
         }
     }
 
+    fn selectors_may_overlap(&mut self, a: &[Nid], b: &[Nid], env: &Env) -> bool {
+        for (&sa, &sb) in a.iter().zip(b.iter()) {
+            let (Some(va), Some(vb)) = (self.fold(sa, env), self.fold(sb, env)) else {
+                continue;
+            };
+            if matches!(va.equals(&vb), Ok(false)) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn except_into(&mut self, args: &[Nid], env: &Env, dst: &Place) -> Res<()> {
         self.with_scratch_scope(|cx| {
-            let base = cx.val(args[0], env, Some(&dst.ty))?;
-            match &base {
-                Sv::Place(place) if same_place(place, dst) => {}
-                other => cx.store_sv(dst, other)?,
-            }
-            Ok(())
+            cx.with_no_flags(|cx| {
+                let base = cx.val(args[0], env, Some(&dst.ty))?;
+                match &base {
+                    Sv::Place(place) if same_place(place, dst) => {}
+                    other => cx.store_sv(dst, other)?,
+                }
+                Ok(())
+            })
         })?;
-        for &pair in &args[1..] {
+        let clause_sels: Vec<Vec<Nid>> = args[1..]
+            .iter()
+            .map(|&pair| {
+                let operands = self.tool.sema.op_appl(pair).operands.clone();
+                self.tool.sema.op_appl(operands[0]).operands.clone()
+            })
+            .collect();
+        for (idx, &pair) in args[1..].iter().enumerate() {
+            let overwritten = (idx + 1..clause_sels.len())
+                .any(|j| self.selectors_may_overlap(&clause_sels[idx], &clause_sels[j], env));
             self.with_scratch_scope(|cx| {
                 let operands = cx.tool.sema.op_appl(pair).operands.clone();
-                let selectors = cx.tool.sema.op_appl(operands[0]).operands.clone();
+                let selectors = &clause_sels[idx];
                 let mut place = dst.clone();
-                for &selector in &selectors {
+                for &selector in selectors {
                     if matches!(place.ty.kind(), Kind::Union(_)) {
                         return Err("an EXCEPT selector through a union value".to_string());
                     }
-                    let key = cx.val(selector, env, None)?;
+                    let key = cx.with_no_flags(|cx| cx.val(selector, env, None))?;
                     match cx.apply(&Sv::Place(place), &key)? {
                         Sv::Place(next) => place = next,
                         _ => {
@@ -101,7 +201,11 @@ impl Cx<'_> {
                 let snapshot = cx.scratch_place(&place.ty);
                 cx.b.copy(snapshot.addr(), place.addr(), place.ty.slots() as u32);
                 let inner = env.bind(AT, Sv::Place(snapshot));
-                cx.write_into(operands[1], &inner, &place)
+                if overwritten {
+                    cx.with_no_flags(|cx| cx.write_into(operands[1], &inner, &place))
+                } else {
+                    cx.write_into(operands[1], &inner, &place)
+                }
             })?;
         }
         Ok(())

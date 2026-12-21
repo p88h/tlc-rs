@@ -19,7 +19,12 @@ impl Cx<'_> {
         if let Data::OpAppl(appl) = &self.tool.sema.node(range).data {
             if self.tool.op_code_of(appl.operator) == OPCODE_SUBSET && appl.operands.len() == 1 {
                 let sv = self.val(appl.operands[0], def_env, None)?;
-                let sv = self.pick(&sv, |ty| matches!(ty.kind(), Kind::Subset { .. }))?;
+                if self.is_unnarrowed_union(&sv) {
+                    return Err(
+                        "recursive function SUBSET domain over a union is not compiled".to_string(),
+                    );
+                }
+                let sv = self.pick(&sv, super::unions::is_set_variant)?;
                 let (mask, ty) = self.reg_of(&sv)?;
                 let (_, members) = Self::subset_members(&ty)?;
                 if members.len() > MAX_RFS_SUBSET_BITS {
@@ -75,12 +80,7 @@ impl Cx<'_> {
                         let (reg, arg_ty) = self.reg_of(other)?;
                         match plan(&arg_ty, ty) {
                             Some(Conv::Id) => reg,
-                            _ => {
-                                let saved = std::mem::take(&mut self.flags);
-                                let remapped = self.remap_mask(reg, &arg_ty, ty);
-                                self.flags = saved;
-                                remapped?
-                            }
+                            _ => self.with_no_flags(|cx| cx.remap_mask(reg, &arg_ty, ty))?,
                         }
                     }
                 };
@@ -214,13 +214,13 @@ impl Cx<'_> {
             );
         }
         let (sym, range) = pairs[0];
-        let domain = self.rfs_domain(range, def_env)?;
+        let domain = self.with_no_flags(|cx| cx.rfs_domain(range, def_env))?;
         let count = Self::rfs_len(&domain);
         let arg_want = match &domain {
             RfsDomain::Subset { ty, .. } | RfsDomain::Values { ty, .. } => Some(ty.clone()),
             RfsDomain::Range { low, high } => Some(FiniteType::int(*low, *high)),
         };
-        let target_sv = self.val(arg, caller_env, arg_want.as_ref())?;
+        let target_sv = self.with_no_flags(|cx| cx.val(arg, caller_env, arg_want.as_ref()))?;
         let target_idx = self.rfs_index(&domain, &target_sv)?;
         let seeded_ty = want
             .and_then(|ty| match ty.kind() {
@@ -274,11 +274,8 @@ impl Cx<'_> {
                         }
                         let sym_sv = Self::rfs_elem_sv(&domain, idx, cx);
                         let iter_env = rec_env.bind(sym, sym_sv);
-                        let iter_flag = cx.b.konst(0);
-                        cx.flags.push(iter_flag);
-                        let res_out = cx.val(body, &iter_env, inferred_ty.as_ref());
-                        cx.flags.pop();
-                        let res_sv = res_out?;
+                        let res_sv =
+                            cx.with_no_flags(|cx| cx.val(body, &iter_env, inferred_ty.as_ref()))?;
                         let res_ty = Self::rfs_val_ty(&res_sv)?;
                         if binding.assumed_int.get() && !matches!(res_ty.kind(), Kind::Int { .. }) {
                             return Err("recursive function result type mismatch".to_string());
@@ -300,15 +297,16 @@ impl Cx<'_> {
                         let target_ty = inferred_ty
                             .as_ref()
                             .ok_or_else(|| "recursive function has no result type".to_string())?;
-                        let res_reg = cx.reg_in(&res_sv, target_ty)?.ok_or_else(|| {
-                            "recursive function result lies outside its type".to_string()
-                        })?;
+                        let res_reg = cx
+                            .with_no_flags(|cx| cx.reg_in(&res_sv, target_ty))?
+                            .ok_or_else(|| {
+                                "recursive function result lies outside its type".to_string()
+                            })?;
                         cx.b.store(Addr::indexed(Region::Scratch, vals_base, idx, 1), res_reg);
                         let next_ready = cx.b.bin(BinOp::Or, ready, bit);
                         cx.b.assign(ready, next_ready);
                         let one = cx.b.konst(1);
                         cx.b.assign(changed, one);
-                        cx.soft_violation(iter_flag);
                         Ok(())
                     })?;
                     cx.b.push(Op::Branch { body: branch_ops });
@@ -356,7 +354,7 @@ impl Cx<'_> {
             RfsDomain::Subset { ty, .. } | RfsDomain::Values { ty, .. } => Some(ty.clone()),
             RfsDomain::Range { low, high } => Some(FiniteType::int(*low, *high)),
         };
-        let dep_sv = self.val(arg, env, arg_want.as_ref())?;
+        let dep_sv = self.with_no_flags(|cx| cx.val(arg, env, arg_want.as_ref()))?;
         let dep_idx = self.rfs_index(&binding.domain, &dep_sv)?;
         let bit = self.rfs_bit_of(dep_idx);
         let zero = self.b.konst(0);
