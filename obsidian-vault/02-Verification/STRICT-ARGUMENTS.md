@@ -38,6 +38,7 @@ An eager evaluation equals the lazy path when all conditions are true:
    2. An argument that names a bound lazy value: the value is cachable, and it is stored or its level allows a store.
    3. Another argument: its level allows a store.
    4. Under `ENABLED`, `tlc-rs` keeps the behavior of `next`.
+4. The eager arguments are a prefix of the strict arguments in read order (`eager_prefix`). When condition 3 fails for one argument, the later strict arguments are lazy too. Otherwise a later argument has its effect before an earlier one.
 
 For condition 2, `scan_infallible_prefix_u64` (`tla-eval/src/tool/strict_analysis.rs`) accepts only these reads before the parameter:
 
@@ -62,6 +63,7 @@ A parameter of an enclosing operator can be a lazy value that fails or has an ef
 | Compiled operator bail | A strict argument is not evaluated again. The body runs with the values already computed. |
 | Strict `LET` definitions in `eval_let_in` | Conditions 1 and 2. A pure definition at `VariableLevel` or lower is stored at its first read. |
 | Strict `LET` definitions in `get_next_states_let` and the `ENABLED` `LET` path | Condition 2. These paths always have a complete `s0` and an `s1`. |
+| Liveness setup (`ast_to_live`, `tla-check`) | It evaluates with an empty `s0` and an empty `s1`, as `Tool.eval(expr, c, s0)` of TLC `1.7.4` does. Thus condition 1 fails, and a lazy argument is stored at its first read. |
 | Pure argument check (`pure_argument`, `pure_s0_pred_arg`) | A variable or constant that the context binds to a lazy value is pure only when the value is stored. A free variable is pure only when `s0` is complete. |
 
 ## 5. Goldens and ledger
@@ -79,6 +81,8 @@ A parameter of an enclosing operator can be a lazy value that fails or has an ef
 | `LazyArgSubstPass` | `check-fixtures` | `12` | `12` | Same, with an effect in the replaced variable. |
 | `LazyArgSubstUnread` | `check-fixtures` | `12` | `12` | A compiled operator does not read an unused replaced variable. |
 | `LazyArgSubstUnreadError` | `check-fixtures`, `eval-fixtures` | `0` | `0` | Same, with an error in the replaced variable. |
+| `Order1`, `Order2` (probe specs) | unit test `a_strict_argument_after_a_lazy_one_is_not_evaluated_first` | `0` | `0` | A strict argument after a lazy one keeps the read order. |
+| `LiveOpLazyArg` (probe spec) | unit test `an_operator_argument_is_kept_after_its_first_read` | `0` | `13` | The jars disagree. The liveness setup follows TLC `1.7.4`. |
 | `LazyArgCache` | `tlc18`, `known.tsv` | `0` | `12` | The jars disagree. `tlc-rs` follows TLC `1.7.4`. |
 | `LazyArgCacheSwap` | `tlc18`, `known.tsv` | `0` | `12` | Same, with the parameters in the other order. |
 | `LazyArgDisjuncts` | `tlc18`, `known.tsv` | `3` distinct | `4` distinct | Same, across disjuncts. |
