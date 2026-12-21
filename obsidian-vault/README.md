@@ -21,6 +21,7 @@ All documents in this vault follow the ASD-STE100 Simplified Technical English s
 | **Strict Arguments** | [`02-Verification/STRICT-ARGUMENTS.md`](02-Verification/STRICT-ARGUMENTS.md) | When an eager argument equals the TLC `1.7.4` lazy argument, and the goldens |
 | **Limits** | [`02-Verification/DECLARED-LIMITS.md`](02-Verification/DECLARED-LIMITS.md) | Platform boundaries, non-deterministic jar cases, exit-`2` refusals, and filters |
 | **CPU Scaling** | [`03-Performance/CPU-SCALING-CAMPAIGN.md`](03-Performance/CPU-SCALING-CAMPAIGN.md) | Multi-core CPU scaling ledger (`Seed` through `H9` at `v0.1.0`) |
+| **Operator Purity** | [`03-Performance/OP-PURITY-SCC.md`](03-Performance/OP-PURITY-SCC.md) | Purity of user operators by call-graph SCC, for strict parameters of recursive operators |
 | **Census** | [`03-Performance/PERFORMANCE-CENSUS.md`](03-Performance/PERFORMANCE-CENSUS.md) | Measured optimizations, rejected dead ends, and benchmark rules |
 | **Infrastructure** | [`03-Performance/INFRASTRUCTURE-IMPACT.md`](03-Performance/INFRASTRUCTURE-IMPACT.md) | Cloud `vCPU·s`, Peak RSS, `GiB·s`, and tier sizing on complex state machines |
 | **Operations** | [`04-Operations/PROJECT-STATUS.md`](04-Operations/PROJECT-STATUS.md) | Measured `v0.2.0` status, verified platforms, and CI runbooks |

@@ -88,6 +88,7 @@ impl Resolved {
         // definido, para o relatório nomear os operadores interpretados (card CD-TLARS-088).
         let collect_stats = crate::tool::ir_stats::requested();
         let substituted_ops = super::const_fold::collect_substituted_ops(&tool.sema);
+        let purity = super::op_purity::OpPurity::build(tool, &substituted_ops);
         let mut stat_ops: Vec<(u32, String, bool)> = Vec::new();
         for index in 0..tool.sema.node_count() {
             let node = Nid(index as u32);
@@ -197,7 +198,7 @@ impl Resolved {
             };
             let has_at = may_use_at(&tool.sema, node);
             let strict_params = if kind == USER_DEFINED_OP_KIND {
-                super::strict_analysis::detect_strict_params(tool, node, &substituted_ops)
+                super::strict_analysis::detect_strict_params(tool, node, &substituted_ops, &purity)
             } else {
                 None
             };

@@ -10,12 +10,14 @@ use crate::obj::Obj;
 use crate::opcode::*;
 use crate::values::MethodValue;
 
+use super::op_purity::OpPurity;
 use super::ToolInner;
 
 pub(super) fn detect_strict_params(
     tool: &ToolInner,
     op_def: Nid,
     substituted: &HashSet<Nid>,
+    purity: &OpPurity,
 ) -> Option<(u8, [Nid; 8], u8)> {
     let def = tool.sema.op_def(op_def);
     let params = def.params.as_deref()?;
@@ -25,7 +27,7 @@ pub(super) fn detect_strict_params(
     if params.iter().any(|&p| tool.sema.arity(p) != 0) {
         return None;
     }
-    if !is_pure_s0_expr(tool, def.body, &[], 0, substituted) {
+    if !is_pure_s0_expr(tool, def.body, &[], 0, substituted, Callees::Scc(purity)) {
         return None;
     }
     let mut arr = [Nid::NULL; 8];
@@ -57,7 +59,14 @@ pub(super) fn detect_let_masks(
             let body = tool.sema.op_def(op_def).body;
             if !body.is_null()
                 && tool.sema.node(body).lvl.level <= VARIABLE_LEVEL
-                && is_pure_s0_expr(tool, body, &defs[..idx], pure_mask, substituted)
+                && is_pure_s0_expr(
+                    tool,
+                    body,
+                    &defs[..idx],
+                    pure_mask,
+                    substituted,
+                    Callees::Walk,
+                )
             {
                 pure_mask |= 1u64 << idx;
             }
@@ -119,10 +128,12 @@ fn is_pure_s0_expr(
     prior_lets: &[Nid],
     pure_mask: u64,
     substituted: &HashSet<Nid>,
+    callees: Callees<'_>,
 ) -> bool {
     let scope = Scope {
         params: None,
         substituted,
+        callees,
     };
     is_pure_in_scope(tool, node, prior_lets, pure_mask, 0, scope)
 }
@@ -143,9 +154,17 @@ impl<'a> Leaves<'a> {
 }
 
 #[derive(Clone, Copy)]
+pub(super) enum Callees<'a> {
+    Walk,
+    Scc(&'a OpPurity),
+    Record(&'a RefCell<Vec<Nid>>),
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Scope<'a> {
     pub params: Option<&'a [Nid]>,
     pub substituted: &'a HashSet<Nid>,
+    pub callees: Callees<'a>,
 }
 
 impl Scope<'_> {
@@ -154,6 +173,25 @@ impl Scope<'_> {
             FORMAL_PARAM_KIND => self.params.is_some_and(|params| !params.contains(&op)),
             VARIABLE_DECL_KIND | CONSTANT_DECL_KIND => self.substituted.contains(&op),
             _ => false,
+        }
+    }
+
+    fn callee_is_pure(self, tool: &ToolInner, op: Nid, depth: usize) -> bool {
+        match self.callees {
+            Callees::Scc(purity) => purity.is_pure(op),
+            Callees::Record(found) => {
+                found.borrow_mut().push(op);
+                true
+            }
+            Callees::Walk => {
+                let def = tool.sema.op_def(op);
+                let params = def.params.as_deref().unwrap_or(&[]);
+                let inner = Scope {
+                    params: self.params.map(|_| params),
+                    ..self
+                };
+                is_pure_in_scope(tool, def.body, &[], 0, depth + 1, inner)
+            }
         }
     }
 }
@@ -219,8 +257,9 @@ pub(super) fn is_pure_in_scope(
             let opcode = tool.op_code_of(appl.operator);
             match opcode {
                 OPCODE_PRIME | OPCODE_UNCHANGED | OPCODE_ENABLED | OPCODE_AA | OPCODE_SA
-                | OPCODE_SF | OPCODE_WF | OPCODE_TE | OPCODE_TF | OPCODE_LEADTO | OPCODE_ARROW
-                | OPCODE_BOX | OPCODE_DIAMOND | OPCODE_UC | OPCODE_UE | OPCODE_UF => return false,
+                | OPCODE_CDOT | OPCODE_SF | OPCODE_WF | OPCODE_TE | OPCODE_TF | OPCODE_LEADTO
+                | OPCODE_ARROW | OPCODE_BOX | OPCODE_DIAMOND | OPCODE_UC | OPCODE_UE
+                | OPCODE_UF => return false,
                 OPCODE_CASE => {
                     for &pair_node in &appl.operands {
                         if tool.sema.kind(pair_node) != OP_APPL_KIND {
@@ -275,13 +314,7 @@ pub(super) fn is_pure_in_scope(
                             }
                             Obj::Node(n) if n == appl.operator => {
                                 if op_kind == USER_DEFINED_OP_KIND {
-                                    let def = tool.sema.op_def(appl.operator);
-                                    let params = def.params.as_deref().unwrap_or(&[]);
-                                    let inner = Scope {
-                                        params: scope.params.map(|_| params),
-                                        ..scope
-                                    };
-                                    if !is_pure_in_scope(tool, def.body, &[], 0, depth + 1, inner) {
+                                    if !scope.callee_is_pure(tool, appl.operator, depth) {
                                         return false;
                                     }
                                 } else if !matches!(
@@ -290,7 +323,8 @@ pub(super) fn is_pure_in_scope(
                                         | VARIABLE_DECL_KIND
                                         | CONSTANT_DECL_KIND
                                         | BOUND_SYMBOL_KIND
-                                ) || scope.refuses(appl.operator, op_kind)
+                                ) || tool.sema.arity(appl.operator) != 0
+                                    || scope.refuses(appl.operator, op_kind)
                                 {
                                     return false;
                                 }
@@ -464,6 +498,9 @@ fn scan_ordered_seq(
 }
 
 fn is_infallible_leaf(tool: &ToolInner, op: Nid, leaves: Leaves<'_>) -> bool {
+    if tool.sema.arity(op) != 0 {
+        return false;
+    }
     match tool.sema.kind(op) {
         VARIABLE_DECL_KIND => !leaves.substituted.contains(&op),
         FORMAL_PARAM_KIND => leaves.params.is_some_and(|params| {
