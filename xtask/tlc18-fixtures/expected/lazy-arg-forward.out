@@ -1,0 +1,30 @@
+TLC2 Version <VERSION>
+Running breadth-first search Model-Checking with fp <FP> and seed <SEED> with 1 worker on <CORES> cores with <HEAP>MB heap and <OFFHEAP>MB offheap memory [pid: <PID>] (<ENV>).
+Parsing file <SPECDIR>/LazyArgForward.tla
+Parsing file <STDLIB>/Naturals.tla (jar:file:<JAR>!/tla2sany/StandardModules/Naturals.tla)
+Parsing file <STDLIB>/TLC.tla (jar:file:<JAR>!/tla2sany/StandardModules/TLC.tla)
+Parsing file <STDLIB>/Sequences.tla (jar:file:<JAR>!/tla2sany/StandardModules/Sequences.tla)
+Parsing file <STDLIB>/FiniteSets.tla (jar:file:<JAR>!/tla2sany/StandardModules/FiniteSets.tla)
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module LazyArgForward
+Linting of module LazyArgForward
+Starting... (<DATETIME>)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at <DATETIME>.
+Error: Invariant Inv is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ x = 0
+/\ y = 0
+
+State 2: <Next line 8, col 9 to line 8, col 83 of module LazyArgForward>
+/\ x = 1
+/\ y = 2
+
+2 states generated, 2 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 2.
+Finished in <DURATION> at (<DATETIME>)
+status exit:12
