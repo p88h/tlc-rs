@@ -56,6 +56,8 @@ mod strict_analysis;
 mod strict_cond;
 #[cfg(test)]
 mod strict_cond_tests;
+#[cfg(test)]
+mod strict_shape_bench;
 mod type_infer;
 
 use std::collections::{HashMap, HashSet};

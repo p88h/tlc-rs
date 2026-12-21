@@ -31,13 +31,13 @@ Issue: `#112`.
 
 An eager evaluation equals the lazy path when all conditions are true:
 
-1. `s1` is not null, and `s0` has a value for each variable (`eager_is_unobservable`, `tla-eval/src/tool/eager_args.rs`).
+1. `s1` is not null, and `s0` is a complete mutable state (`eager_is_unobservable`, `tla-eval/src/tool/eager_args.rs`). The partial state of `ENABLED` (`State::Fun`) fails this condition. Under a prime, `s1` must also be complete.
 2. The strict analysis proves that the body reads the parameter first, before any read that can fail or have an effect.
 3. A second read of the argument does not evaluate it again (`reread_is_unobservable`):
    1. A literal or a concrete value: true.
    2. An argument that names a bound lazy value: the value is cachable, and it is stored or its level allows a store.
    3. Another argument: its level allows a store.
-   4. Under `ENABLED`, `tlc-rs` keeps the behavior of `next`.
+   4. Under `ENABLED`, a lazy value is not stored. Only a literal or a concrete value that is not lazy passes.
 4. The eager arguments are a prefix of the strict arguments in read order (`eager_prefix`). When condition 3 fails for one argument, the later strict arguments are lazy too. Otherwise a later argument has its effect before an earlier one.
 
 For condition 2, `scan_infallible_prefix_u64` (`tla-eval/src/tool/strict_analysis.rs`) accepts only these reads before the parameter:
@@ -45,7 +45,9 @@ For condition 2, `scan_infallible_prefix_u64` (`tla-eval/src/tool/strict_analysi
 1. A number or a string.
 2. A variable that no `INSTANCE` replaces.
 3. A constant that no `INSTANCE` replaces and that the `.cfg` gives a value.
-4. An earlier strict parameter, in parameter order.
+4. A strict parameter. Across ordered operands, the indices of new parameters increase in read order (`scan_ordered_seq`).
+
+A function application `f[a]` scans only `f`. TLC checks that `f` is a function before it reads `a`.
 
 A parameter of an enclosing operator can be a lazy value that fails or has an effect. A second scan also reads through such parameters (`tla-eval/src/tool/strict_cond.rs`):
 
@@ -64,7 +66,7 @@ A parameter of an enclosing operator can be a lazy value that fails or has an ef
 | Strict `LET` definitions in `eval_let_in` | Conditions 1 and 2. A pure definition at `VariableLevel` or lower is stored at its first read. |
 | Strict `LET` definitions in `get_next_states_let` and the `ENABLED` `LET` path | Condition 2. These paths always have a complete `s0` and an `s1`. |
 | Liveness setup (`ast_to_live`, `tla-check`) | It evaluates with an empty `s0` and an empty `s1`, as `Tool.eval(expr, c, s0)` of TLC `1.7.4` does. Thus condition 1 fails, and a lazy argument is stored at its first read. |
-| Pure argument check (`pure_argument`, `pure_s0_pred_arg`) | A variable or constant that the context binds to a lazy value is pure only when the value is stored. A free variable is pure only when `s0` is complete. |
+| Pure argument check (`pure_argument`) | A bound name must hold a concrete value (not `Ext`, `Undef` or `Null`). A bound lazy value is pure only when `s1` is not null, the value is cachable and stored with a concrete value, and the call is not under `ENABLED`. An unbound name is not pure. A free variable is pure only when `s0` is complete and the read is not primed. |
 
 ## 5. Goldens and ledger
 
@@ -93,6 +95,6 @@ A parameter of an enclosing operator can be a lazy value that fails or has an ef
 
 ## 6. Measurements
 
-1. The ignored test `micro_benchmark_strict_shapes` (`tla-eval/src/values/strict_shape_bench.rs`) times five small specs in one process. It runs no model check.
+1. The ignored test `micro_benchmark_strict_shapes` (`tla-eval/src/tool/strict_shape_bench.rs`) times five small specs in one process. It runs no model check.
 2. The owner runs all model check timings on the RNO cluster.
 3. Do not claim an 8-worker result from a laptop.

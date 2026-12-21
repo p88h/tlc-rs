@@ -129,7 +129,7 @@ impl ToolInner {
                                 && !crate::callstack::recording_threads()
                                 && !crate::coverage::enabled()
                             {
-                                let eager = if eager_is_unobservable(s0, s1) {
+                                let eager = if eager_is_unobservable(s0, s1, control) {
                                     let mask = strict_mask_in(
                                         info.strict_if_concrete.as_deref(),
                                         u64::from(strict_mask),

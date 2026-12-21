@@ -348,7 +348,7 @@ pub(super) fn scan_infallible_prefix_u64(
             }
             match opcode {
                 OPCODE_CL | OPCODE_DL | OPCODE_LAND | OPCODE_LOR | OPCODE_IMPLIES | OPCODE_ITE
-                | OPCODE_LNOT | OPCODE_DOMAIN | OPCODE_SUBSET | OPCODE_RS => {
+                | OPCODE_LNOT | OPCODE_DOMAIN | OPCODE_SUBSET | OPCODE_RS | OPCODE_FA => {
                     if let Some(&first) = appl.operands.first() {
                         let _ = scan_infallible_prefix_u64(
                             tool,
@@ -379,8 +379,8 @@ pub(super) fn scan_infallible_prefix_u64(
                     }
                     false
                 }
-                OPCODE_EQ | OPCODE_NOTEQ | OPCODE_IN | OPCODE_NOTIN | OPCODE_EQUIV | OPCODE_FA
-                | OPCODE_CUP | OPCODE_CAP | OPCODE_SETDIFF => {
+                OPCODE_EQ | OPCODE_NOTEQ | OPCODE_IN | OPCODE_NOTIN | OPCODE_EQUIV | OPCODE_CUP
+                | OPCODE_CAP | OPCODE_SETDIFF => {
                     let _ = scan_ordered_seq(
                         tool,
                         appl.operands.iter().take(2).copied(),

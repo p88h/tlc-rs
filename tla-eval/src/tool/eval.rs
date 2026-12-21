@@ -97,7 +97,7 @@ impl ToolInner {
         let Data::LetIn(let_in) = &self.sema.node(expr).data else {
             unreachable!("LetInNode")
         };
-        let strict_mask = if eager_is_unobservable(s0, s1)
+        let strict_mask = if eager_is_unobservable(s0, s1, control)
             && !crate::callstack::recording_threads()
             && !crate::coverage::enabled()
         {

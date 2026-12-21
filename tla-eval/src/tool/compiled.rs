@@ -7,7 +7,7 @@ use tla_value::Value;
 use crate::context::Context;
 use crate::state::State;
 use crate::tool::bitset::BitSet64;
-use crate::tool::eager_args::{eager_is_unobservable, pure_argument, pure_s0_pred_arg, EagerBail};
+use crate::tool::eager_args::{eager_is_unobservable, pure_argument, EagerBail};
 use crate::tool::strict_cond::strict_mask_in;
 use crate::tool::{ir_stats, ToolInner};
 
@@ -329,7 +329,8 @@ impl ToolInner {
             return Ok(None);
         }
         for &arg in args {
-            if self.sema.node(arg).lvl.level > VARIABLE_LEVEL || !pure_s0_pred_arg(self, arg, c, s0)
+            if self.sema.node(arg).lvl.level > VARIABLE_LEVEL
+                || !pure_argument(self, arg, c, s0, s1, control)
             {
                 if stats {
                     ir_stats::attempt();
@@ -402,14 +403,14 @@ impl ToolInner {
             0
         };
         for (k, &arg) in args.iter().enumerate() {
-            if (possible & (1u8 << k)) == 0 && !pure_argument(self, arg, c, s0) {
+            if (possible & (1u8 << k)) == 0 && !pure_argument(self, arg, c, s0, s1, control) {
                 if stats {
                     ir_stats::miss(op, ir_stats::MISS_IMPURE_ARG);
                 }
                 return Ok(None);
             }
         }
-        let strict_mask = if possible != 0 && eager_is_unobservable(s0, s1) {
+        let strict_mask = if possible != 0 && eager_is_unobservable(s0, s1, control) {
             let mask =
                 strict_mask_in(info.strict_if_concrete.as_deref(), u64::from(declared), c) as u8;
             self.eager_prefix(mask, args, c, control)
@@ -418,7 +419,9 @@ impl ToolInner {
         };
         for (k, &arg) in args.iter().enumerate() {
             let bit = 1u8 << k;
-            if (possible & bit) != 0 && (strict_mask & bit) == 0 && !pure_argument(self, arg, c, s0)
+            if (possible & bit) != 0
+                && (strict_mask & bit) == 0
+                && !pure_argument(self, arg, c, s0, s1, control)
             {
                 if stats {
                     ir_stats::miss(op, ir_stats::MISS_IMPURE_ARG);
@@ -427,9 +430,9 @@ impl ToolInner {
             }
         }
         let replayable = || {
-            args.iter()
-                .enumerate()
-                .all(|(k, &arg)| (strict_mask & (1u8 << k)) == 0 || pure_argument(self, arg, c, s0))
+            args.iter().enumerate().all(|(k, &arg)| {
+                (strict_mask & (1u8 << k)) == 0 || pure_argument(self, arg, c, s0, s1, control)
+            })
         };
         let mut env = EnvBuf::new();
         for &arg in args {

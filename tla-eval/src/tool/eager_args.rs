@@ -11,9 +11,18 @@ use crate::tool::compiled::EnvBuf;
 use crate::tool::ToolInner;
 use crate::values::LazyValue;
 
+fn fully_assigned(state: &State) -> bool {
+    matches!(state, State::Mut(_)) && state.all_assigned()
+}
+
 #[inline]
-pub(crate) fn eager_is_unobservable(s0: &State, s1: Option<&State>) -> bool {
-    s1.is_some() && s0.all_assigned()
+pub(crate) fn eager_is_unobservable(s0: &State, s1: Option<&State>, control: i32) -> bool {
+    match s1 {
+        Some(next) => {
+            fully_assigned(s0) && (!eval_control::is_primed(control) || fully_assigned(next))
+        }
+        None => false,
+    }
 }
 
 pub(super) struct EagerBail<'a> {
@@ -23,86 +32,72 @@ pub(super) struct EagerBail<'a> {
     pub strict_mask: u8,
 }
 
-fn decl_is_pure(tool: &ToolInner, op: Nid, okind: i32, s0: &State) -> bool {
-    match okind {
-        VARIABLE_DECL_KIND => s0.all_assigned(),
-        CONSTANT_DECL_KIND => tool
-            .info(op)
-            .and_then(|i| i.tail.as_ref())
-            .is_some_and(|obj| matches!(obj, Obj::Value(v) if !matches!(v, Value::Ext(_)))),
-        _ => false,
+fn concrete(val: &Value) -> bool {
+    !matches!(val, Value::Ext(_) | Value::Undef | Value::Null)
+}
+
+fn bound_value_is_pure(val: &Value, s1: Option<&State>, control: i32) -> bool {
+    match LazyValue::of(val) {
+        Some(lazy) => {
+            s1.is_some()
+                && !lazy.is_uncachable()
+                && !eval_control::is_enabled(control)
+                && lazy.cached().is_some_and(concrete)
+        }
+        None => concrete(val),
     }
 }
 
-fn lazy_reads_cached(val: &Value) -> Option<bool> {
-    LazyValue::of(val).map(LazyValue::has_cached_value)
+fn bound_obj<'a>(tool: &'a ToolInner, op: Nid, c: &'a Context, control: i32) -> Option<&'a Obj> {
+    if tool.sema.kind(op) == VARIABLE_DECL_KIND {
+        return c.lookup_cutoff_ref(op, eval_control::is_primed(control));
+    }
+    c.lookup_ref(op)
+        .or_else(|| tool.info(op).and_then(|i| i.tail.as_ref()))
 }
 
-pub(super) fn pure_s0_pred_arg(tool: &ToolInner, node: Nid, c: &Context, s0: &State) -> bool {
-    if tool.info(node).and_then(|i| i.literal.as_ref()).is_some() {
+fn decl_is_pure(okind: i32, s0: &State, control: i32) -> bool {
+    okind == VARIABLE_DECL_KIND && !eval_control::is_primed(control) && fully_assigned(s0)
+}
+
+fn is_literal(tool: &ToolInner, node: Nid) -> bool {
+    tool.info(node).and_then(|i| i.literal.as_ref()).is_some()
+        || matches!(tool.sema.node(node).data, Data::Numeral(_))
+}
+
+pub(super) fn pure_argument(
+    tool: &ToolInner,
+    node: Nid,
+    c: &Context,
+    s0: &State,
+    s1: Option<&State>,
+    control: i32,
+) -> bool {
+    if is_literal(tool, node) {
         return true;
     }
-    match &tool.sema.node(node).data {
-        Data::Numeral(_) => true,
-        Data::OpAppl(appl) if appl.operands.is_empty() => {
-            let op = appl.operator;
-            let okind = tool.sema.kind(op);
-            if let Some(Obj::Value(val)) = c.lookup_ref(op) {
-                if let Some(cached) = lazy_reads_cached(val) {
-                    return cached;
-                }
-                return !matches!(val, Value::Ext(_));
-            }
-            okind == BOUND_SYMBOL_KIND
-                || decl_is_pure(tool, op, okind, s0)
-                || (okind == USER_DEFINED_OP_KIND
-                    && tool.info(op).and_then(|i| i.tail.as_ref()).is_some_and(
-                        |obj| matches!(obj, Obj::Value(v) if !matches!(v, Value::Ext(_))),
-                    ))
-        }
-        _ => false,
+    let Data::OpAppl(appl) = &tool.sema.node(node).data else {
+        return false;
+    };
+    if !appl.operands.is_empty() {
+        return false;
     }
-}
-
-pub(super) fn pure_argument(tool: &ToolInner, node: Nid, c: &Context, s0: &State) -> bool {
-    if tool.info(node).and_then(|i| i.literal.as_ref()).is_some() {
-        return true;
+    let op = appl.operator;
+    let okind = tool.sema.kind(op);
+    if !matches!(
+        okind,
+        VARIABLE_DECL_KIND
+            | CONSTANT_DECL_KIND
+            | FORMAL_PARAM_KIND
+            | BOUND_SYMBOL_KIND
+            | USER_DEFINED_OP_KIND
+    ) {
+        return false;
     }
-    match &tool.sema.node(node).data {
-        Data::Numeral(_) => true,
-        Data::OpAppl(appl) if appl.operands.is_empty() => {
-            let okind = tool.sema.kind(appl.operator);
-            if matches!(okind, VARIABLE_DECL_KIND | CONSTANT_DECL_KIND) {
-                return match c.lookup_ref(appl.operator) {
-                    Some(Obj::Value(val)) => {
-                        lazy_reads_cached(val).unwrap_or(!matches!(val, Value::Ext(_)))
-                    }
-                    Some(Obj::Node(_)) => false,
-                    None => decl_is_pure(tool, appl.operator, okind, s0),
-                };
-            }
-            if matches!(okind, FORMAL_PARAM_KIND | BOUND_SYMBOL_KIND) {
-                return match c.lookup_ref(appl.operator) {
-                    Some(Obj::Value(val)) => lazy_reads_cached(val).unwrap_or(true),
-                    _ => true,
-                };
-            }
-            if okind == USER_DEFINED_OP_KIND {
-                if let Some(Obj::Value(val)) = c
-                    .lookup_ref(appl.operator)
-                    .or_else(|| tool.info(appl.operator).and_then(|i| i.tail.as_ref()))
-                {
-                    if !matches!(val, Value::Ext(_)) {
-                        return true;
-                    }
-                    if let Some(cached) = lazy_reads_cached(val) {
-                        return cached;
-                    }
-                }
-            }
-            false
-        }
-        _ => false,
+    match bound_obj(tool, op, c, control) {
+        Some(Obj::Value(val)) => bound_value_is_pure(val, s1, control),
+        Some(Obj::Node(_)) => false,
+        None => decl_is_pure(okind, s0, control),
     }
 }
 
@@ -120,7 +115,7 @@ impl ToolInner {
     #[inline]
     pub(super) fn reread_is_unobservable(&self, arg: Nid, c: &Context, control: i32) -> bool {
         if eval_control::is_enabled(control) {
-            return true;
+            return self.yields_concrete(arg, c, control);
         }
         let bound = if eval_control::is_init(control) {
             CONSTANT_LEVEL
@@ -130,10 +125,7 @@ impl ToolInner {
         let node = self.sema.node(arg);
         if let Data::OpAppl(appl) = &node.data {
             if appl.operands.is_empty() {
-                let found = c
-                    .lookup_ref(appl.operator)
-                    .or_else(|| self.info(appl.operator).and_then(|info| info.tail.as_ref()));
-                if let Some(Obj::Value(value)) = found {
+                if let Some(Obj::Value(value)) = bound_obj(self, appl.operator, c, control) {
                     if let Some(lazy) = LazyValue::of(value) {
                         return !lazy.is_uncachable()
                             && (lazy.has_cached_value()
@@ -143,6 +135,19 @@ impl ToolInner {
             }
         }
         node.lvl.level <= bound
+    }
+
+    fn yields_concrete(&self, arg: Nid, c: &Context, control: i32) -> bool {
+        if is_literal(self, arg) {
+            return true;
+        }
+        match &self.sema.node(arg).data {
+            Data::OpAppl(appl) if appl.operands.is_empty() => matches!(
+                bound_obj(self, appl.operator, c, control),
+                Some(Obj::Value(val)) if concrete(val)
+            ),
+            _ => false,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
