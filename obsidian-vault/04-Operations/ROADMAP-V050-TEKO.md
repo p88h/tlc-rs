@@ -2,7 +2,7 @@
 title: Roadmap Post-v0.4.0 and Teko Formal Orchestrator Plan
 project: tlc-rs
 version: post-v0.4.0-plan
-updated: 2026-12-19
+updated: 2026-12-21
 ---
 
 # Roadmap Post-`v0.4.0` and Teko Formal Orchestrator Plan
@@ -36,10 +36,10 @@ Track A adds a flat state engine, Cranelift CPU JIT, and opt-in Metal GPU backen
 | Stage | PR / Branch | Kanban Epic | Wave | Scope |
 | :--- | :--- | :--- | :--- | :--- |
 | **F2** | `#65` (landed `76f2a7a`) | `EP-TLCRS-003` | `Wave 1` | Infer finite types and add flat state layout with identical fingerprints. |
-| **F3** | `#66` (`feat/eval-f3-flat`) | `EP-TLCRS-004` | `Wave 1` | Add `tla-flat` execution port, Cranelift CPU JIT in `jit/`, and differential mode. Add `tla-flat` to `deny.toml`. |
-| **F4** | `#67` (`feat/eval-f4-checker`) | `EP-TLCRS-005` | `Wave 1` | Wire flat frontier queue, store, symmetry, `VIEW`, liveness, and `TLCRS_ENGINE` selection. |
-| **F5** | `#69` (`feat/eval-f5-metal`) | `EP-TLCRS-006` | `Wave 1` | Add opt-in Metal GPU backend and `TLCRS_METAL_TRACE` Spock verification. |
-| **F6** | Release packaging | `EP-TLCRS-007` | `Wave 1` | Ship two artifacts: zero-dependency `tlc-rs` and optional `tlc-rs-jit`. |
+| **F3** | `#66` (landed) | `EP-TLCRS-004` | `Wave 1` | Add `tla-flat` execution port, Cranelift CPU JIT in `jit/`, and differential mode. Add `tla-flat` to `deny.toml`. |
+| **F4** | `#67`, `#113` (`d1aaa79`), `#114` (`cdf716b`) | `EP-TLCRS-005` | `Wave 1` | Wire flat frontier queue, store, symmetry, multi-word `Kind::Subset`, liveness, and `TLCRS_ENGINE` selection. |
+| **F5** | `#69` (landed) | `EP-TLCRS-006` | `Wave 1` | Add opt-in Metal GPU backend and `TLCRS_METAL_TRACE` Spock verification. |
+| **F6** | `feat/release-f6-dual-packaging` | `EP-TLCRS-007` | `Wave 1` | Ship two artifacts: zero-dependency `tlc-rs` and optional `tlc-rs-jit`. |
 
 ## 3. Track B — TLC `1.8.0` Parity (`Wave 1`)
 
@@ -95,7 +95,7 @@ When the quality score falls below threshold, it returns `QUALITY_WEAK` with int
 
 ## 5. Execution Sequence and Governance Gates
 
-1. Land Track A `#66` (`F3`), `#67` (`F4`), `#69` (`F5`), and `EP-TLCRS-007` (`F6`) in `Wave 1`.
+1. Track A `F2`..`F6` (`EP-TLCRS-003`..`EP-TLCRS-007`) completes in `Wave 1` on `next`.
 2. Land Track C `T1` (`EP-TLCRS-008`: brand assets and dual-binary `teko` CLI) in `Wave 1`.
 3. Resolve Track B `known.tsv` cases incrementally alongside `next` pull requests in `Wave 1`.
 4. Advance Track C `T2` in `Wave 2`, then `T3` and `T4` in `Wave 3`.

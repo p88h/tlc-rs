@@ -73,7 +73,7 @@ Do not use the `v1.8.0` jar as the oracle of the `v1.7.4` rulers. The single sou
 | `pcal-gen` | Golden (`corpus/pcal-test-model`) | `88 / 88` | Generated TLA+ `BEGIN TRANSLATION` module byte-for-byte |
 | `pcal-crc` | Golden (`corpus/pcal-examples`) | `10 / 10` | `pcal.Validator` warning windows in SANY output |
 | `help-check` | Binary vs `golden/help-seals.tsv` | `285 / 285` | Sealed LLM help topics, aliases, and `--help-llm` queries |
-| `liveness-check` | Live jar (`-lncheck final`) | `27 / 27` (`1` excluded) | Temporal properties, `WF`/`SF` fairness, and lasso traces |
+| `liveness-check` | Live jar (`-lncheck final`, `-fp 0,3,12,46`) | `104 / 104` runs (`1` spec and `4` spec/fp pairs excluded) | Temporal properties, `WF`/`SF` fairness, and lasso traces |
 | `limits-check` | Live jar (`xtask/limit-fixtures`) | `18 / 18` (`0` diffs) | Memory, time, output, disk, invalid-option, and signal limits |
 | `robust-check` | Live jar (`--specs 27 --concurrent-specs 18`) | `699` cases (`671` equal, `0` diffs, `0` panics) | `29` deterministic mutation recipes plus multi-worker runs |
 

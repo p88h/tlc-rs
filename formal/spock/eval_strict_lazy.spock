@@ -1,0 +1,576 @@
+const BUG_EAGER_ENABLED_REREAD: Bool;
+const BUG_STALE_LAZY_CACHE_ON_PRIMING: Bool;
+const BUG_STATE_FUN_ALWAYS_ASSIGNED: Bool;
+const BUG_EXT_SYMBOL_MARKED_PURE: Bool;
+const BUG_FA_SCANS_ARG_BEFORE_FCN: Bool;
+
+fn bind_concrete() -> Int {
+    0
+}
+
+fn bind_lazy() -> Int {
+    1
+}
+
+fn bind_non_lazy_ext() -> Int {
+    2
+}
+
+fn bind_undef() -> Int {
+    3
+}
+
+fn bind_unbound_var() -> Int {
+    4
+}
+
+fn expr_other() -> Int {
+    0
+}
+
+fn expr_fa() -> Int {
+    1
+}
+
+fn err_none() -> Int {
+    0
+}
+
+fn err_non_function() -> Int {
+    1
+}
+
+fn err_arg_error() -> Int {
+    2
+}
+
+fn err_undef_var() -> Int {
+    3
+}
+
+fn oracle_reads(
+    in_enabled: Bool,
+    arg_kind: Int,
+    arg_reads: Int,
+    arg_is_action_level: Bool,
+    lazy_cached: Bool,
+    lazy_uncachable: Bool,
+    s1_present: Bool,
+    is_primed: Bool,
+) -> Int {
+    if arg_reads == 0 {
+        0
+    } else if arg_kind == bind_concrete() {
+        1
+    } else if arg_kind == bind_lazy()
+    && lazy_cached
+    && s1_present
+    && !lazy_uncachable
+    && !in_enabled
+    && !is_primed
+    && !arg_is_action_level {
+        1
+    } else {
+        arg_reads
+    }
+}
+
+fn oracle_first_error(
+    expr_kind: Int,
+    fa_fcn_is_non_function: Bool,
+    fa_arg_fails: Bool,
+    state_is_fun_partial: Bool,
+    arg_kind: Int,
+    arg_reads: Int,
+) -> Int {
+    if expr_kind == expr_fa() && fa_fcn_is_non_function {
+        err_non_function()
+    } else if expr_kind == expr_fa() && fa_arg_fails {
+        err_arg_error()
+    } else if arg_reads > 0 && state_is_fun_partial && arg_kind == bind_unbound_var() {
+        err_undef_var()
+    } else {
+        err_none()
+    }
+}
+
+fn fast_first_error(
+    expr_kind: Int,
+    fa_fcn_is_non_function: Bool,
+    fa_arg_fails: Bool,
+    can_enter_eager: Bool,
+    fa_arg_strict: Bool,
+    sym_pure: Bool,
+    arg_reads: Int,
+    arg_kind: Int,
+    lazy_cached: Bool,
+    lazy_uncachable: Bool,
+    s1_present: Bool,
+    in_enabled: Bool,
+    is_primed: Bool,
+    state_is_fun_partial: Bool,
+) -> Int {
+    if can_enter_eager && fa_arg_strict && fa_arg_fails {
+        err_arg_error()
+    } else if expr_kind == expr_fa() && fa_fcn_is_non_function {
+        err_non_function()
+    } else if expr_kind == expr_fa() && fa_arg_fails {
+        err_arg_error()
+    } else if arg_reads == 0
+    && sym_pure
+    && (arg_kind == bind_non_lazy_ext() || arg_kind == bind_undef()) {
+        err_arg_error()
+    } else if arg_reads == 0
+    && sym_pure
+    && arg_kind == bind_lazy()
+    && lazy_cached
+    && (!s1_present || lazy_uncachable || in_enabled || is_primed) {
+        err_arg_error()
+    } else if sym_pure && state_is_fun_partial && arg_kind == bind_unbound_var() {
+        err_undef_var()
+    } else if arg_reads > 0 && state_is_fun_partial && arg_kind == bind_unbound_var() {
+        err_undef_var()
+    } else {
+        err_none()
+    }
+}
+
+struct State {
+    phase: Int,
+    in_enabled: Bool,
+    is_primed: Bool,
+    s1_present: Bool,
+    prior_arg_lazy: Bool,
+    arg_kind: Int,
+    arg_reads: Int,
+    arg_is_action_level: Bool,
+    lazy_cached: Bool,
+    lazy_uncachable: Bool,
+    state_is_fun_partial: Bool,
+    expr_kind: Int,
+    fa_fcn_is_non_function: Bool,
+    fa_arg_fails: Bool,
+    eager_taken: Bool,
+    fast_pure: Bool,
+    fa_fcn_strict: Bool,
+    fa_arg_strict: Bool,
+    fast_reads: Int,
+    oracle_read_count: Int,
+    fast_error: Int,
+    oracle_error: Int,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: 0,
+            in_enabled: false,
+            is_primed: false,
+            s1_present: true,
+            prior_arg_lazy: false,
+            arg_kind: bind_concrete(),
+            arg_reads: 1,
+            arg_is_action_level: false,
+            lazy_cached: false,
+            lazy_uncachable: false,
+            state_is_fun_partial: false,
+            expr_kind: expr_other(),
+            fa_fcn_is_non_function: false,
+            fa_arg_fails: false,
+            eager_taken: false,
+            fast_pure: false,
+            fa_fcn_strict: false,
+            fa_arg_strict: false,
+            fast_reads: 0,
+            oracle_read_count: 0,
+            fast_error: err_none(),
+            oracle_error: err_none(),
+        }
+    }
+
+    action configure(
+        self,
+        in_enabled: Bool,
+        is_primed: Bool,
+        s1_present: Bool,
+        prior_arg_lazy: Bool,
+        arg_kind: Int,
+        arg_reads: Int,
+        arg_is_action_level: Bool,
+        lazy_cached: Bool,
+        lazy_uncachable: Bool,
+        state_is_fun_partial: Bool,
+        expr_kind: Int,
+        fa_fcn_is_non_function: Bool,
+        fa_arg_fails: Bool,
+    ) -> State {
+        require !lazy_cached || arg_kind == bind_lazy();
+        require !lazy_uncachable || arg_kind == bind_lazy();
+        require !arg_is_action_level || arg_kind != bind_concrete();
+        require !fa_fcn_is_non_function || expr_kind == expr_fa();
+        require !fa_arg_fails || expr_kind == expr_fa();
+        State {
+            phase: 1,
+            in_enabled,
+            is_primed,
+            s1_present,
+            prior_arg_lazy,
+            arg_kind,
+            arg_reads,
+            arg_is_action_level,
+            lazy_cached,
+            lazy_uncachable,
+            state_is_fun_partial,
+            expr_kind,
+            fa_fcn_is_non_function,
+            fa_arg_fails,
+            eager_taken: false,
+            fast_pure: false,
+            fa_fcn_strict: false,
+            fa_arg_strict: false,
+            fast_reads: 0,
+            oracle_read_count: 0,
+            fast_error: err_none(),
+            oracle_error: err_none(),
+        }
+    }
+
+    action evaluate(self) -> State {
+        let can_enter_eager = self.s1_present
+        && !self.prior_arg_lazy
+        && (!self.state_is_fun_partial || BUG_STATE_FUN_ALWAYS_ASSIGNED);
+        let reread_safe = if self.in_enabled {
+            BUG_EAGER_ENABLED_REREAD || self.arg_kind == bind_concrete()
+        } else {
+            self.arg_kind == bind_concrete()
+            || (
+                self.arg_kind == bind_lazy()
+                && self.lazy_cached
+                && !self.lazy_uncachable
+                && !self.is_primed
+                && !self.arg_is_action_level
+            )
+        };
+        let eager_ok = can_enter_eager && reread_safe;
+        let lazy_cache_usable = self.arg_kind == bind_lazy()
+        && self.lazy_cached
+        && (
+            BUG_STALE_LAZY_CACHE_ON_PRIMING
+            || (
+                self.s1_present && !self.lazy_uncachable && !self.in_enabled && !self.is_primed
+                && !self.arg_is_action_level
+            )
+        );
+        let sym_pure = self.arg_kind == bind_concrete()
+        || lazy_cache_usable
+        || (
+            (self.arg_kind == bind_non_lazy_ext() || self.arg_kind == bind_undef())
+            && BUG_EXT_SYMBOL_MARKED_PURE
+        )
+        || (
+            self.arg_kind == bind_unbound_var() && !self.is_primed
+            && (!self.state_is_fun_partial || BUG_STATE_FUN_ALWAYS_ASSIGNED)
+        );
+        let fcn_strict = self.expr_kind == expr_fa();
+        let arg_strict = self.expr_kind == expr_fa() && BUG_FA_SCANS_ARG_BEFORE_FCN;
+        let o_reads = oracle_reads(
+            self.in_enabled,
+            self.arg_kind,
+            self.arg_reads,
+            self.arg_is_action_level,
+            self.lazy_cached,
+            self.lazy_uncachable,
+            self.s1_present,
+            self.is_primed,
+        );
+        let f_reads = if eager_ok && self.arg_reads > 1 { 1 } else { o_reads };
+        let o_err = oracle_first_error(
+            self.expr_kind,
+            self.fa_fcn_is_non_function,
+            self.fa_arg_fails,
+            self.state_is_fun_partial,
+            self.arg_kind,
+            self.arg_reads,
+        );
+        let f_err = fast_first_error(
+            self.expr_kind,
+            self.fa_fcn_is_non_function,
+            self.fa_arg_fails,
+            can_enter_eager,
+            arg_strict,
+            sym_pure,
+            self.arg_reads,
+            self.arg_kind,
+            self.lazy_cached,
+            self.lazy_uncachable,
+            self.s1_present,
+            self.in_enabled,
+            self.is_primed,
+            self.state_is_fun_partial,
+        );
+        State {
+            phase: 2,
+            in_enabled: self.in_enabled,
+            is_primed: self.is_primed,
+            s1_present: self.s1_present,
+            prior_arg_lazy: self.prior_arg_lazy,
+            arg_kind: self.arg_kind,
+            arg_reads: self.arg_reads,
+            arg_is_action_level: self.arg_is_action_level,
+            lazy_cached: self.lazy_cached,
+            lazy_uncachable: self.lazy_uncachable,
+            state_is_fun_partial: self.state_is_fun_partial,
+            expr_kind: self.expr_kind,
+            fa_fcn_is_non_function: self.fa_fcn_is_non_function,
+            fa_arg_fails: self.fa_arg_fails,
+            eager_taken: eager_ok,
+            fast_pure: sym_pure,
+            fa_fcn_strict: fcn_strict,
+            fa_arg_strict: arg_strict,
+            fast_reads: f_reads,
+            oracle_read_count: o_reads,
+            fast_error: f_err,
+            oracle_error: o_err,
+        }
+    }
+
+    action next(self) -> State {
+        if self.phase == 0 {
+            any in_enabled: Bool {
+                any is_primed: Bool {
+                    any s1_present: Bool {
+                        any prior_arg_lazy: Bool {
+                            any arg_kind in 0..=4 {
+                                any arg_reads in 0..=2 {
+                                    any arg_is_action_level: Bool {
+                                        any lazy_cached: Bool {
+                                            any lazy_uncachable: Bool {
+                                                any state_is_fun_partial: Bool {
+                                                    any expr_kind in {0, 1} {
+                                                        any fa_fcn_is_non_function: Bool {
+                                                            any fa_arg_fails: Bool {
+                                                                self.configure(
+                                                                    in_enabled,
+                                                                    is_primed,
+                                                                    s1_present,
+                                                                    prior_arg_lazy,
+                                                                    arg_kind,
+                                                                    arg_reads,
+                                                                    arg_is_action_level,
+                                                                    lazy_cached,
+                                                                    lazy_uncachable,
+                                                                    state_is_fun_partial,
+                                                                    expr_kind,
+                                                                    fa_fcn_is_non_function,
+                                                                    fa_arg_fails,
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if self.phase == 1 {
+            self.evaluate()
+        } else {
+            self
+        }
+    }
+
+    fn inv_phase_shape(self) -> Bool {
+        self.phase >= 0
+        && self.phase <= 2
+        && self.arg_kind >= bind_concrete()
+        && self.arg_kind <= bind_unbound_var()
+        && self.arg_reads >= 0
+        && self.arg_reads <= 2
+        && (self.expr_kind == expr_other() || self.expr_kind == expr_fa())
+        && (!self.lazy_cached || self.arg_kind == bind_lazy())
+        && (!self.lazy_uncachable || self.arg_kind == bind_lazy())
+        && (!self.arg_is_action_level || self.arg_kind != bind_concrete())
+        && (!self.fa_fcn_is_non_function || self.expr_kind == expr_fa())
+        && (!self.fa_arg_fails || self.expr_kind == expr_fa())
+        && (
+            self.phase == 2
+            || (
+                !self.eager_taken
+                && !self.fast_pure
+                && !self.fa_fcn_strict
+                && !self.fa_arg_strict
+                && self.fast_reads == 0
+                && self.oracle_read_count == 0
+                && self.fast_error == err_none()
+                && self.oracle_error == err_none()
+            )
+        )
+    }
+
+    fn inv_enabled_reread_equiv(self) -> Bool {
+        self.phase != 2 || !self.in_enabled || self.fast_reads == self.oracle_read_count
+    }
+
+    fn inv_lazy_cache_equiv(self) -> Bool {
+        self.phase != 2
+        || self.arg_kind != bind_lazy()
+        || !self.lazy_cached
+        || (
+            self.fast_error == self.oracle_error
+            && (
+                !self.fast_pure
+                || (
+                    self.s1_present && !self.lazy_uncachable && !self.in_enabled && !self.is_primed
+                    && !self.arg_is_action_level
+                )
+            )
+        )
+    }
+
+    fn inv_partial_state_fun_safe(self) -> Bool {
+        self.phase != 2
+        || !self.state_is_fun_partial
+        || self.arg_kind != bind_unbound_var()
+        || (!self.fast_pure && self.fast_error == self.oracle_error)
+    }
+
+    fn inv_ext_and_undef_not_pure(self) -> Bool {
+        self.phase != 2
+        || !(self.arg_kind == bind_non_lazy_ext() || self.arg_kind == bind_undef())
+        || (!self.fast_pure && self.fast_error == self.oracle_error)
+    }
+
+    fn inv_fa_error_order_equiv(self) -> Bool {
+        self.phase != 2
+        || self.expr_kind != expr_fa()
+        || (self.fa_fcn_strict && self.fast_error == self.oracle_error)
+    }
+
+    fn inv_eager_prefix_respects_prior_lazy(self) -> Bool {
+        self.phase != 2 || !self.prior_arg_lazy || !self.eager_taken
+    }
+
+    fn inv_observational_equiv_and_completeness(self) -> Bool {
+        let safe_concrete = self.s1_present
+        && !self.prior_arg_lazy
+        && !self.state_is_fun_partial
+        && self.arg_kind == bind_concrete();
+        let safe_lazy = self.s1_present
+        && !self.prior_arg_lazy
+        && !self.state_is_fun_partial
+        && self.arg_kind == bind_lazy()
+        && self.lazy_cached
+        && !self.lazy_uncachable
+        && !self.in_enabled
+        && !self.is_primed
+        && !self.arg_is_action_level;
+        self.phase != 2
+        || (
+            self.fast_reads == self.oracle_read_count && self.fast_error == self.oracle_error
+            && (!(safe_concrete || safe_lazy) || (self.eager_taken && self.fast_pure))
+        )
+    }
+
+    fn all_inductive(self) -> Bool {
+        self.inv_phase_shape()
+        && self.inv_enabled_reread_equiv()
+        && self.inv_lazy_cache_equiv()
+        && self.inv_partial_state_fun_safe()
+        && self.inv_ext_and_undef_not_pure()
+        && self.inv_fa_error_order_equiv()
+        && self.inv_eager_prefix_respects_prior_lazy()
+        && self.inv_observational_equiv_and_completeness()
+    }
+}
+
+model bug_eager_enabled_reread {
+    const BUG_EAGER_ENABLED_REREAD = true;
+    const BUG_STALE_LAZY_CACHE_ON_PRIMING = false;
+    const BUG_STATE_FUN_ALWAYS_ASSIGNED = false;
+    const BUG_EXT_SYMBOL_MARKED_PURE = false;
+    const BUG_FA_SCANS_ARG_BEFORE_FCN = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_enabled_reread_equiv];
+    deadlock = false;
+    expect = invariant(State::inv_enabled_reread_equiv);
+}
+
+model bug_stale_lazy_cache_on_priming {
+    const BUG_EAGER_ENABLED_REREAD = false;
+    const BUG_STALE_LAZY_CACHE_ON_PRIMING = true;
+    const BUG_STATE_FUN_ALWAYS_ASSIGNED = false;
+    const BUG_EXT_SYMBOL_MARKED_PURE = false;
+    const BUG_FA_SCANS_ARG_BEFORE_FCN = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_lazy_cache_equiv];
+    deadlock = false;
+    expect = invariant(State::inv_lazy_cache_equiv);
+}
+
+model bug_state_fun_always_assigned {
+    const BUG_EAGER_ENABLED_REREAD = false;
+    const BUG_STALE_LAZY_CACHE_ON_PRIMING = false;
+    const BUG_STATE_FUN_ALWAYS_ASSIGNED = true;
+    const BUG_EXT_SYMBOL_MARKED_PURE = false;
+    const BUG_FA_SCANS_ARG_BEFORE_FCN = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_partial_state_fun_safe];
+    deadlock = false;
+    expect = invariant(State::inv_partial_state_fun_safe);
+}
+
+model bug_ext_symbol_marked_pure {
+    const BUG_EAGER_ENABLED_REREAD = false;
+    const BUG_STALE_LAZY_CACHE_ON_PRIMING = false;
+    const BUG_STATE_FUN_ALWAYS_ASSIGNED = false;
+    const BUG_EXT_SYMBOL_MARKED_PURE = true;
+    const BUG_FA_SCANS_ARG_BEFORE_FCN = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_ext_and_undef_not_pure];
+    deadlock = false;
+    expect = invariant(State::inv_ext_and_undef_not_pure);
+}
+
+model bug_fa_scans_arg_before_fcn {
+    const BUG_EAGER_ENABLED_REREAD = false;
+    const BUG_STALE_LAZY_CACHE_ON_PRIMING = false;
+    const BUG_STATE_FUN_ALWAYS_ASSIGNED = false;
+    const BUG_EXT_SYMBOL_MARKED_PURE = false;
+    const BUG_FA_SCANS_ARG_BEFORE_FCN = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_fa_error_order_equiv];
+    deadlock = false;
+    expect = invariant(State::inv_fa_error_order_equiv);
+}
+
+model fixed_eval_strict_lazy {
+    const BUG_EAGER_ENABLED_REREAD = false;
+    const BUG_STALE_LAZY_CACHE_ON_PRIMING = false;
+    const BUG_STATE_FUN_ALWAYS_ASSIGNED = false;
+    const BUG_EXT_SYMBOL_MARKED_PURE = false;
+    const BUG_FA_SCANS_ARG_BEFORE_FCN = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::all_inductive,
+        State::inv_enabled_reread_equiv,
+        State::inv_lazy_cache_equiv,
+        State::inv_partial_state_fun_safe,
+        State::inv_ext_and_undef_not_pure,
+        State::inv_fa_error_order_equiv,
+        State::inv_eager_prefix_respects_prior_lazy,
+        State::inv_observational_equiv_and_completeness,
+    ];
+    deadlock = false;
+    expect = ok;
+}

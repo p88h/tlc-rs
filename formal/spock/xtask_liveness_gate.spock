@@ -1,0 +1,367 @@
+const BUG_ALLOW_ABSENT_CORPUS: Bool;
+const BUG_SKIP_FP0_EXCLUSION_LOOKUP: Bool;
+const BUG_SKIP_FPN_VERDICT_CHECK: Bool;
+const BUG_IGNORE_STALE_EXCLUSION: Bool;
+
+struct State {
+    phase: Int,
+    unfiltered: Bool,
+    in_liveness_class: Bool,
+    absent_count: Int,
+    equal_count: Int,
+    fp: Int,
+    has_whole_exclusion: Bool,
+    has_fp_exclusion: Bool,
+    is_trace_gap_exclusion: Bool,
+    run_incomplete: Bool,
+    verdict_matches: Bool,
+    text_matches: Bool,
+    exclusion_matched: Bool,
+    sides_executed: Bool,
+    exit_code: Int,
+    stale_flagged: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: 0,
+            unfiltered: true,
+            in_liveness_class: true,
+            absent_count: 0,
+            equal_count: 0,
+            fp: 0,
+            has_whole_exclusion: false,
+            has_fp_exclusion: false,
+            is_trace_gap_exclusion: false,
+            run_incomplete: false,
+            verdict_matches: true,
+            text_matches: true,
+            exclusion_matched: false,
+            sides_executed: false,
+            exit_code: 0,
+            stale_flagged: false,
+        }
+    }
+
+    action configure(
+        self,
+        unfiltered: Bool,
+        in_liveness_class: Bool,
+        absent_count: Int,
+        fp: Int,
+        has_whole_exclusion: Bool,
+        has_fp_exclusion: Bool,
+        is_trace_gap_exclusion: Bool,
+        run_incomplete: Bool,
+        verdict_matches: Bool,
+        text_matches: Bool,
+    ) -> State {
+        require !is_trace_gap_exclusion || has_fp_exclusion;
+        require !(has_whole_exclusion && has_fp_exclusion);
+        require in_liveness_class || (!has_whole_exclusion && !has_fp_exclusion);
+        require !text_matches || verdict_matches;
+        require !run_incomplete || (!verdict_matches && !text_matches);
+        State {
+            phase: 1,
+            unfiltered,
+            in_liveness_class,
+            absent_count,
+            equal_count: 0,
+            fp,
+            has_whole_exclusion,
+            has_fp_exclusion,
+            is_trace_gap_exclusion,
+            run_incomplete,
+            verdict_matches,
+            text_matches,
+            exclusion_matched: false,
+            sides_executed: false,
+            exit_code: 0,
+            stale_flagged: false,
+        }
+    }
+
+    action evaluate_case(self) -> State {
+        let fp_lookup_hit = self.in_liveness_class
+        && self.has_fp_exclusion
+        && (self.fp != 0 || !BUG_SKIP_FP0_EXCLUSION_LOOKUP);
+        let matched = self.in_liveness_class && (self.has_whole_exclusion || fp_lookup_hit);
+        let run_both = self.in_liveness_class
+        && !self.has_whole_exclusion
+        && (!fp_lookup_hit || (self.is_trace_gap_exclusion && !BUG_SKIP_FPN_VERDICT_CHECK));
+        let incomplete_fail = run_both && self.run_incomplete;
+        let next_equal = if run_both
+        && !self.run_incomplete
+        && !fp_lookup_hit
+        && self.text_matches {
+            1
+        } else {
+            0
+        };
+        let stale = fp_lookup_hit
+        && self.is_trace_gap_exclusion
+        && run_both
+        && !self.run_incomplete
+        && self.text_matches
+        && !BUG_IGNORE_STALE_EXCLUSION;
+        let verdict_fail = run_both && !self.run_incomplete && !self.verdict_matches;
+        let text_fail = run_both && !self.run_incomplete && !fp_lookup_hit && !self.text_matches;
+        let corpus_fail = (
+            self.absent_count > 0
+            || (self.unfiltered && next_equal == 0 && !matched)
+        )
+        && !BUG_ALLOW_ABSENT_CORPUS;
+        let next_exit = if corpus_fail || incomplete_fail || verdict_fail || text_fail || stale {
+            1
+        } else {
+            0
+        };
+        State {
+            phase: 2,
+            unfiltered: self.unfiltered,
+            in_liveness_class: self.in_liveness_class,
+            absent_count: self.absent_count,
+            equal_count: next_equal,
+            fp: self.fp,
+            has_whole_exclusion: self.has_whole_exclusion,
+            has_fp_exclusion: self.has_fp_exclusion,
+            is_trace_gap_exclusion: self.is_trace_gap_exclusion,
+            run_incomplete: self.run_incomplete,
+            verdict_matches: self.verdict_matches,
+            text_matches: self.text_matches,
+            exclusion_matched: matched,
+            sides_executed: run_both,
+            exit_code: next_exit,
+            stale_flagged: stale,
+        }
+    }
+
+    action next(self) -> State {
+        if self.phase == 0 {
+            any unfiltered: Bool {
+                any in_liveness_class: Bool {
+                    any absent_count in 0..=1 {
+                        any fp in {0, 12} {
+                            any has_whole_exclusion: Bool {
+                                any has_fp_exclusion: Bool {
+                                    any is_trace_gap_exclusion: Bool {
+                                        any run_incomplete: Bool {
+                                            any verdict_matches: Bool {
+                                                any text_matches: Bool {
+                                                    self.configure(
+                                                        unfiltered,
+                                                        in_liveness_class,
+                                                        absent_count,
+                                                        fp,
+                                                        has_whole_exclusion,
+                                                        has_fp_exclusion,
+                                                        is_trace_gap_exclusion,
+                                                        run_incomplete,
+                                                        verdict_matches,
+                                                        text_matches,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if self.phase == 1 {
+            self.evaluate_case()
+        } else {
+            self
+        }
+    }
+
+    fn inv_phase_shape(self) -> Bool {
+        self.phase >= 0
+        && self.phase <= 2
+        && (self.absent_count == 0 || self.absent_count == 1)
+        && (self.equal_count == 0 || self.equal_count == 1)
+        && (self.fp == 0 || self.fp == 12)
+        && (!self.is_trace_gap_exclusion || self.has_fp_exclusion)
+        && !(self.has_whole_exclusion && self.has_fp_exclusion)
+        && (self.in_liveness_class || (!self.has_whole_exclusion && !self.has_fp_exclusion))
+        && (!self.text_matches || self.verdict_matches)
+        && (!self.run_incomplete || (!self.verdict_matches && !self.text_matches))
+        && (self.exit_code == 0 || self.exit_code == 1)
+        && (
+            self.phase == 2
+            || (
+                self.equal_count == 0
+                && !self.exclusion_matched
+                && !self.sides_executed
+                && self.exit_code == 0
+                && !self.stale_flagged
+            )
+        )
+    }
+
+    fn expected_matched(self) -> Bool {
+        self.in_liveness_class && (self.has_whole_exclusion || self.has_fp_exclusion)
+    }
+
+    fn expected_executed(self) -> Bool {
+        self.in_liveness_class
+        && !self.has_whole_exclusion
+        && (!self.has_fp_exclusion || self.is_trace_gap_exclusion)
+    }
+
+    fn expected_equal(self) -> Int {
+        if self.in_liveness_class
+        && !self.has_whole_exclusion
+        && !self.has_fp_exclusion
+        && !self.run_incomplete
+        && self.text_matches {
+            1
+        } else {
+            0
+        }
+    }
+
+    fn expected_stale(self) -> Bool {
+        self.is_trace_gap_exclusion && !self.run_incomplete && self.text_matches
+    }
+
+    fn expected_exit(self) -> Int {
+        let should_fail = self.absent_count > 0
+        || (self.unfiltered && self.expected_equal() == 0 && !self.expected_matched())
+        || (self.expected_executed() && self.run_incomplete)
+        || (self.expected_executed() && !self.run_incomplete && !self.verdict_matches)
+        || (
+            self.in_liveness_class && !self.expected_matched() && !self.run_incomplete
+            && !self.text_matches
+        )
+        || self.expected_stale();
+        if should_fail { 1 } else { 0 }
+    }
+
+    fn inv_exclusion_and_exec_exact(self) -> Bool {
+        self.phase != 2
+        || (
+            self.exclusion_matched == self.expected_matched()
+            && self.sides_executed == self.expected_executed()
+            && self.equal_count == self.expected_equal()
+            && self.stale_flagged == self.expected_stale()
+        )
+    }
+
+    fn inv_absent_corpus_fails(self) -> Bool {
+        self.phase != 2
+        || (
+            (
+                self.absent_count == 0
+                && !(self.unfiltered && self.expected_equal() == 0 && !self.expected_matched())
+            )
+            || self.exit_code == 1
+        )
+    }
+
+    fn inv_fp0_exclusion_reachable(self) -> Bool {
+        self.phase != 2 || self.exclusion_matched == self.expected_matched()
+    }
+
+    fn inv_fpn_trace_gap_checks_verdict(self) -> Bool {
+        self.phase != 2
+        || !self.is_trace_gap_exclusion
+        || (
+            self.sides_executed
+            && ((!self.run_incomplete && self.verdict_matches) || self.exit_code == 1)
+        )
+    }
+
+    fn inv_stale_exclusion_detected(self) -> Bool {
+        self.phase != 2
+        || (
+            self.stale_flagged == self.expected_stale()
+            && (!self.expected_stale() || self.exit_code == 1)
+        )
+    }
+
+    fn inv_exit_biconditional(self) -> Bool {
+        self.phase != 2 || self.exit_code == self.expected_exit()
+    }
+
+    fn all_inductive(self) -> Bool {
+        self.inv_phase_shape()
+        && self.inv_exclusion_and_exec_exact()
+        && self.inv_absent_corpus_fails()
+        && self.inv_fp0_exclusion_reachable()
+        && self.inv_fpn_trace_gap_checks_verdict()
+        && self.inv_stale_exclusion_detected()
+        && self.inv_exit_biconditional()
+    }
+}
+
+model bug_allow_absent_corpus {
+    const BUG_ALLOW_ABSENT_CORPUS = true;
+    const BUG_SKIP_FP0_EXCLUSION_LOOKUP = false;
+    const BUG_SKIP_FPN_VERDICT_CHECK = false;
+    const BUG_IGNORE_STALE_EXCLUSION = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_absent_corpus_fails];
+    deadlock = false;
+    expect = invariant(State::inv_absent_corpus_fails);
+}
+
+model bug_skip_fp0_exclusion_lookup {
+    const BUG_ALLOW_ABSENT_CORPUS = false;
+    const BUG_SKIP_FP0_EXCLUSION_LOOKUP = true;
+    const BUG_SKIP_FPN_VERDICT_CHECK = false;
+    const BUG_IGNORE_STALE_EXCLUSION = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_fp0_exclusion_reachable];
+    deadlock = false;
+    expect = invariant(State::inv_fp0_exclusion_reachable);
+}
+
+model bug_skip_fpn_verdict_check {
+    const BUG_ALLOW_ABSENT_CORPUS = false;
+    const BUG_SKIP_FP0_EXCLUSION_LOOKUP = false;
+    const BUG_SKIP_FPN_VERDICT_CHECK = true;
+    const BUG_IGNORE_STALE_EXCLUSION = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_fpn_trace_gap_checks_verdict];
+    deadlock = false;
+    expect = invariant(State::inv_fpn_trace_gap_checks_verdict);
+}
+
+model bug_ignore_stale_exclusion {
+    const BUG_ALLOW_ABSENT_CORPUS = false;
+    const BUG_SKIP_FP0_EXCLUSION_LOOKUP = false;
+    const BUG_SKIP_FPN_VERDICT_CHECK = false;
+    const BUG_IGNORE_STALE_EXCLUSION = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_stale_exclusion_detected];
+    deadlock = false;
+    expect = invariant(State::inv_stale_exclusion_detected);
+}
+
+model fixed_xtask_liveness_gate {
+    const BUG_ALLOW_ABSENT_CORPUS = false;
+    const BUG_SKIP_FP0_EXCLUSION_LOOKUP = false;
+    const BUG_SKIP_FPN_VERDICT_CHECK = false;
+    const BUG_IGNORE_STALE_EXCLUSION = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::all_inductive,
+        State::inv_exclusion_and_exec_exact,
+        State::inv_absent_corpus_fails,
+        State::inv_fp0_exclusion_reachable,
+        State::inv_fpn_trace_gap_checks_verdict,
+        State::inv_stale_exclusion_detected,
+        State::inv_exit_biconditional,
+    ];
+    deadlock = false;
+    expect = ok;
+}

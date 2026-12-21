@@ -163,6 +163,29 @@ jobs:
       - name: cargo test --manifest-path jit/Cargo.toml --workspace
         run: cargo test --manifest-path jit/Cargo.toml --workspace
 
+      - name: Build and smoke-check tlc-rs-jit release binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path jit/Cargo.toml --release --locked -p tlc-rs-jit
+          JIT_BIN="jit/target/release/tlc-rs-jit"
+          "${JIT_BIN}" --help-llm general >/dev/null
+          SMOKE_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/tlcrs-jit-smoke.XXXXXX")"
+          trap 'rm -rf -- "${SMOKE_DIR}"' EXIT
+          cat > "${SMOKE_DIR}/Smoke.tla" <<'EOF'
+          ---- MODULE Smoke ----
+          EXTENDS Integers
+          VARIABLE x
+          Init == x = 0
+          Next == x' = 1 - x
+          Inv == x \in {0, 1}
+          ====
+          EOF
+          printf 'INIT Init\nNEXT Next\nINVARIANT Inv\nCHECK_DEADLOCK FALSE\n' > "${SMOKE_DIR}/Smoke.cfg"
+          TLCRS_ENGINE=flat "${JIT_BIN}" -config "${SMOKE_DIR}/Smoke.cfg" "${SMOKE_DIR}/Smoke.tla" > "${SMOKE_DIR}/out.txt" 2> "${SMOKE_DIR}/err.txt"
+          grep -F "Model checking completed. No error has been found." "${SMOKE_DIR}/out.txt"
+          grep -F "tlc-rs engine: flat-jit" "${SMOKE_DIR}/err.txt"
+
       - name: cargo deny check (jit workspace)
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
