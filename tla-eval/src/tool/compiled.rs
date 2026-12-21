@@ -390,21 +390,37 @@ impl ToolInner {
             }
             return Ok(None);
         }
-        let mut strict_mask = if eager_is_unobservable(s0, s1)
-            && !crate::callstack::recording_threads()
-            && !crate::coverage::enabled()
-        {
-            info.strict_params.map_or(0, |(_, _, m)| {
-                strict_mask_in(info.strict_if_concrete.as_deref(), u64::from(m), c) as u8
-            })
+        let checks_on = !crate::callstack::recording_threads() && !crate::coverage::enabled();
+        let declared = info.strict_params.map_or(0, |(_, _, m)| m);
+        let possible = if checks_on {
+            declared
+                | info
+                    .strict_if_concrete
+                    .as_deref()
+                    .map_or(0, |cond| cond.mask() as u8)
         } else {
             0
         };
         for (k, &arg) in args.iter().enumerate() {
-            if (strict_mask & (1u8 << k)) != 0 && !self.reread_is_unobservable(arg, c, control) {
-                strict_mask &= !(1u8 << k);
+            if (possible & (1u8 << k)) == 0 && !pure_argument(self, arg, c, s0) {
+                if stats {
+                    ir_stats::miss(op, ir_stats::MISS_IMPURE_ARG);
+                }
+                return Ok(None);
             }
-            if (strict_mask & (1u8 << k)) == 0 && !pure_argument(self, arg, c, s0) {
+        }
+        let mut strict_mask = if possible != 0 && eager_is_unobservable(s0, s1) {
+            strict_mask_in(info.strict_if_concrete.as_deref(), u64::from(declared), c) as u8
+        } else {
+            0
+        };
+        for (k, &arg) in args.iter().enumerate() {
+            let bit = 1u8 << k;
+            if (strict_mask & bit) != 0 && !self.reread_is_unobservable(arg, c, control) {
+                strict_mask &= !bit;
+            }
+            if (possible & bit) != 0 && (strict_mask & bit) == 0 && !pure_argument(self, arg, c, s0)
+            {
                 if stats {
                     ir_stats::miss(op, ir_stats::MISS_IMPURE_ARG);
                 }

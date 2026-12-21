@@ -107,6 +107,7 @@ pub(super) fn pure_argument(tool: &ToolInner, node: Nid, c: &Context, s0: &State
 }
 
 impl ToolInner {
+    #[inline]
     pub(super) fn reread_is_unobservable(&self, arg: Nid, c: &Context, control: i32) -> bool {
         if eval_control::is_enabled(control) {
             return true;
@@ -116,10 +117,8 @@ impl ToolInner {
         } else {
             VARIABLE_LEVEL
         };
-        if self.info(arg).is_some_and(|info| info.literal.is_some()) {
-            return true;
-        }
-        if let Data::OpAppl(appl) = &self.sema.node(arg).data {
+        let node = self.sema.node(arg);
+        if let Data::OpAppl(appl) = &node.data {
             if appl.operands.is_empty() {
                 let found = c
                     .lookup_ref(appl.operator)
@@ -133,7 +132,7 @@ impl ToolInner {
                 }
             }
         }
-        self.sema.node(arg).lvl.level <= bound
+        node.lvl.level <= bound
     }
 
     #[allow(clippy::too_many_arguments)]

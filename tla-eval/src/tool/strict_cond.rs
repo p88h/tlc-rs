@@ -31,6 +31,11 @@ impl StrictIfConcrete {
     }
 
     #[inline]
+    pub(crate) fn mask(&self) -> u64 {
+        self.mask
+    }
+
+    #[inline]
     pub(crate) fn mask_in(&self, c: &Context) -> Option<u64> {
         let concrete = self.params.iter().all(|&param| {
             matches!(
