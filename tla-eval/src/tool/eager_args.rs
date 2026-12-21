@@ -107,6 +107,16 @@ pub(super) fn pure_argument(tool: &ToolInner, node: Nid, c: &Context, s0: &State
 }
 
 impl ToolInner {
+    pub(super) fn eager_prefix(&self, mask: u8, args: &[Nid], c: &Context, control: i32) -> u8 {
+        for (k, &arg) in args.iter().enumerate().take(8) {
+            let bit = 1u8 << k;
+            if (mask & bit) != 0 && !self.reread_is_unobservable(arg, c, control) {
+                return mask & (bit - 1);
+            }
+        }
+        mask
+    }
+
     #[inline]
     pub(super) fn reread_is_unobservable(&self, arg: Nid, c: &Context, control: i32) -> bool {
         if eval_control::is_enabled(control) {

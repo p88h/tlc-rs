@@ -409,16 +409,15 @@ impl ToolInner {
                 return Ok(None);
             }
         }
-        let mut strict_mask = if possible != 0 && eager_is_unobservable(s0, s1) {
-            strict_mask_in(info.strict_if_concrete.as_deref(), u64::from(declared), c) as u8
+        let strict_mask = if possible != 0 && eager_is_unobservable(s0, s1) {
+            let mask =
+                strict_mask_in(info.strict_if_concrete.as_deref(), u64::from(declared), c) as u8;
+            self.eager_prefix(mask, args, c, control)
         } else {
             0
         };
         for (k, &arg) in args.iter().enumerate() {
             let bit = 1u8 << k;
-            if (strict_mask & bit) != 0 && !self.reread_is_unobservable(arg, c, control) {
-                strict_mask &= !bit;
-            }
             if (possible & bit) != 0 && (strict_mask & bit) == 0 && !pure_argument(self, arg, c, s0)
             {
                 if stats {

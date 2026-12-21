@@ -28,6 +28,8 @@ Loud == Op(Print(\"strict-cond-p\", 1))
 Pair(b) == <<b, b>>
 Fwd(a) == Pair(a)
 Twice == Fwd(Print(\"strict-fwd\", x')) = <<0, 0>>
+Pair2(a, b) == <<a, b>>
+Order == Pair2(Print(\"order-a\", x'), Print(\"order-b\", 1)) = <<0, 1>>
 ====
 ";
 
@@ -49,7 +51,7 @@ fn load() -> (Tool, State) {
         spec_dir: dir.clone(),
         root_name: "StrictCond".to_string(),
         config_text:
-            "INIT Init\nNEXT Next\nINVARIANT Plain\nINVARIANT Loud\nACTION_CONSTRAINT Twice\n"
+            "INIT Init\nNEXT Next\nINVARIANT Plain\nINVARIANT Loud\nACTION_CONSTRAINT Twice\nACTION_CONSTRAINT Order\n"
                 .to_string(),
         standard_modules: None,
     };
@@ -123,4 +125,25 @@ fn a_forwarded_action_level_argument_is_read_at_each_read() {
         .filter(|line| line.contains("strict-fwd"))
         .count();
     assert_eq!(reads, 2);
+}
+
+#[test]
+fn a_strict_argument_after_a_lazy_one_is_not_evaluated_first() {
+    let _gate = tla_intern::exclusive();
+    let (tool, state) = load();
+    let body = lock(&tool.spec).action_constraints[1];
+    tla_msg::sink::reset();
+    let value = tool
+        .eval(
+            body,
+            &Context::empty(),
+            &state,
+            Some(&state),
+            eval_control::CLEAR,
+        )
+        .expect("eval");
+    assert!(matches!(value, Value::Bool(true)), "{value:?}");
+    let printed = tla_msg::sink::take();
+    let first = |tag: &str| printed.iter().position(|line| line.contains(tag));
+    assert!(first("order-a").expect("a") < first("order-b").expect("b"));
 }

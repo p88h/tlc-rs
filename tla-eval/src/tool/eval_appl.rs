@@ -130,19 +130,18 @@ impl ToolInner {
                                 && !crate::coverage::enabled()
                             {
                                 let eager = if eager_is_unobservable(s0, s1) {
-                                    strict_mask_in(
+                                    let mask = strict_mask_in(
                                         info.strict_if_concrete.as_deref(),
                                         u64::from(strict_mask),
                                         c,
-                                    ) as u8
+                                    ) as u8;
+                                    self.eager_prefix(mask, args, c, control)
                                 } else {
                                     0
                                 };
                                 let mut c1 = c.clone();
                                 for (k, &arg_nid) in args.iter().enumerate() {
-                                    let obj = if (eager & (1u8 << k)) != 0
-                                        && self.reread_is_unobservable(arg_nid, c, control)
-                                    {
+                                    let obj = if (eager & (1u8 << k)) != 0 {
                                         Obj::Value(self.eval(arg_nid, c, s0, s1, control)?)
                                     } else if let Some(borrowed) =
                                         self.try_borrow_arg(arg_nid, c, s0, s1, control)
