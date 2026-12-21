@@ -2,7 +2,7 @@
 title: LazyValue Cache Rule (TLC 1.8.0)
 project: tlc-rs
 version: post-v0.4.0
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # LazyValue Cache Rule (TLC `1.8.0`)
@@ -62,16 +62,31 @@ Issue: `#112`.
 4. Only the first entry can lend a reference (`lend_for`). A replaced cache lends nothing.
 5. The code adds no `unsafe` block to `tla-eval`.
 
-### 3.3 Closed pure lazy values
+### 3.3 Lazy values that ignore the next state
 
-1. `closed_lazy_nodes` (`tla-eval/src/tool/strict_analysis.rs`) marks operator arguments and `LET` bodies.
+1. `closed_lazy_nodes` (`tla-eval/src/tool/closed_pure.rs`) marks operator arguments and `LET` bodies.
 2. A marked expression has a level of `VariableLevel` or lower.
 3. It has no prime, `UNCHANGED`, `ENABLED` or temporal operator, also in the operators it calls.
 4. It calls only methods of `Naturals`, `Integers`, `FiniteSets` and `Sequences`.
-5. It reads no formal parameter of an enclosing operator, and no constant or variable that an `INSTANCE` replaces.
-6. A lazy value of a marked expression keeps no copy of `s1`. It compares `s0` and the control flags only.
-7. TLC `1.8.0` evaluates such a value again when `s1` changes. The new value is equal and the evaluation has no effect.
-8. Thus the reuse is not observable. It removes most state copies in the next-state relation.
+5. It reads no constant or variable that an `INSTANCE` replaces.
+6. A closed expression reads no formal parameter of an enclosing operator.
+7. A parameter expression reads such parameters. The analysis keeps their list in `NodeInfo::pure_params`.
+8. A lazy value of a parameter expression ignores `s1` only when each listed parameter has one of these bindings:
+   1. A value that is not `Ext`, `Undef` or `Null`.
+   2. A lazy value that ignores `s1` by the same rule.
+9. `LazyValue::is_s1_free` finds the result at the first store and keeps it in an `AtomicU8`.
+10. A lazy value that ignores `s1` keeps no copy of `s1`. It compares `s0` and the control flags only.
+11. TLC `1.8.0` evaluates such a value again when `s1` changes. The new value is equal and the evaluation has no effect.
+12. Thus the reuse is not observable. It removes most state copies and evaluations in the next-state relation.
+13. A store does not examine the rule when `s1` has no variable set. The key is the same in both cases.
+
+### 3.4 Argument pass-through
+
+1. TLC `1.8.0` makes a new `LazyValue` for each argument (`SymbolNodeValueLookupProvider.java:124-131`).
+2. `get_val` (`tla-eval/src/tool/lookup.rs`) passes on a bound lazy value that ignores `s1`.
+3. The argument must be a reference without operands to a symbol that is not a variable.
+4. A read of the passed value gives the same value as a read of a new value, and has no effect.
+5. The pass-through is off when the call stack or the coverage recorder is on.
 
 ## 4. Fast Paths
 
@@ -90,6 +105,14 @@ For condition 3, `scan_infallible_prefix_u64` (`tla-eval/src/tool/strict_analysi
 
 The scan stops at all other reads. For example, it stops at a parameter of an enclosing operator, because that parameter is a lazy value that can fail or have an effect. It also stops at a variable or constant that an `INSTANCE` replaces with an expression.
 
+A parameter of an enclosing operator can be a lazy value that fails or has an effect. A second scan also reads through such parameters (`tla-eval/src/tool/strict_cond.rs`):
+
+1. The second scan records each enclosing parameter that it reads.
+2. `NodeInfo::strict_if_concrete` keeps the second mask and the recorded parameters, if the mask is different.
+3. At run time, `strict_mask_in` uses the second mask only when each recorded parameter has a value that is not `Ext`, `Undef` or `Null`.
+4. Such a read cannot fail and has no effect. Otherwise the first mask applies.
+5. `eval_appl`, `eval_compiled` and `eval_let_in` use the second mask. `get_next_states_let` and `ENABLED` keep the first mask.
+
 | Fast path | Condition now |
 | :--- | :--- |
 | Strict parameters in `eval_appl` | Conditions 1 to 3. |
@@ -97,7 +120,7 @@ The scan stops at all other reads. For example, it stops at a parameter of an en
 | Strict `LET` definitions in `get_next_states_let` (`next.rs`) | Conditions 1 to 3. The next-state relation always has a complete `s0` and an `s1`. |
 | Strict `LET` definitions in `bind_let_mask` under `ENABLED` (`enabled_unchanged.rs`) | Conditions 1 to 3. `ENABLED` always has a complete `s0` and an `s1`. |
 | Compiled operator (`eval_compiled`) | Strict arguments need conditions 1 to 3. Other arguments must be pure. |
-| Compiled operator bail | A strict argument is not evaluated again. The body runs with the values already computed. |
+| Compiled operator bail | A strict argument is not evaluated again. The body runs with the values already computed. The purity of a strict argument is examined only at the bail, after its evaluation. |
 | Borrowed lazy value (`borrow_value`) | The stored entry agrees with `s0`, `s1` and the control flags. |
 | Pure argument check (`pure_argument`, `pure_s0_pred_arg`) | A lazy argument is pure only when its stored entry agrees. A variable or constant that the context binds to a lazy value is pure only under the same rule. A free variable is pure only when `s0` is complete. A free constant is pure only when the `.cfg` gives it a value. |
 
@@ -140,3 +163,14 @@ Laptop, Apple Silicon, `-workers 1 -fp 0 -seed 1`, runs of `next` (`fd6e3ed`) an
 1. Without section 3.3, the `SapPricingBr27UfStCnae` run was `6` to `11` % slower. The state copies of the next state caused the cost.
 2. The ignored test `micro_benchmark_cache_hit_reads` measures one cache hit at about `3` ns. The `1.7.4` `OnceLock` read takes about `0.5` ns.
 3. Do not claim an 8-worker result from a laptop.
+4. The ignored test `micro_benchmark_lazy_shapes` (`tla-eval/src/values/lazy_shape_bench.rs`) times three small specs in one process. It runs no model check.
+
+| Shape | Path | `next` | Commit `9439d2d` | This change |
+| :--- | :--- | ---: | ---: | ---: |
+| `LazyShapeReplay` (recursive operator, `LET`) | invariant | `1.00` | `1.60` | `1.09` to `1.12` |
+| `LazyShapePick` (`LET` and arguments with an enclosing parameter) | next state, `TLARS_ACT_IR=0` | `1.00` | `1.15` (with section 3.4) | `1.03` to `1.05` |
+| `LazyShapeDeep` (no lazy value) | next state | `1.00` | `1.00` | `1.00` |
+
+5. The ratios are medians of `5` interleaved runs on a laptop with other load. The noise is about `3` %.
+6. The remaining cost is the key work of each store and read: the `s0` reference count, the key compare and the larger entry.
+7. The owner runs all model check timings on the RNO cluster.
