@@ -18,6 +18,7 @@ All documents in this vault follow the ASD-STE100 Simplified Technical English s
 | **Architecture** | [`01-Architecture/ARCHITECTURE.md`](01-Architecture/ARCHITECTURE.md) | `11` workspace crates, execution pipeline, data layouts, and lock-free search |
 | **CLI & Seals** | [`01-Architecture/CLI-REFERENCE.md`](01-Architecture/CLI-REFERENCE.md) | `tlc2.TLC` flags, exit codes, `--tlcrs-*` extensions, and `tla-seal` help |
 | **Verification** | [`02-Verification/PARITY-AND-EQUIVALENCE.md`](02-Verification/PARITY-AND-EQUIVALENCE.md) | Oracle pin, `Fp64` and `Tok` invariants, normalization, and `12` `xtask` rulers |
+| **Strict Arguments** | [`02-Verification/STRICT-ARGUMENTS.md`](02-Verification/STRICT-ARGUMENTS.md) | When an eager argument equals the TLC `1.7.4` lazy argument, and the goldens |
 | **Limits** | [`02-Verification/DECLARED-LIMITS.md`](02-Verification/DECLARED-LIMITS.md) | Platform boundaries, non-deterministic jar cases, exit-`2` refusals, and filters |
 | **CPU Scaling** | [`03-Performance/CPU-SCALING-CAMPAIGN.md`](03-Performance/CPU-SCALING-CAMPAIGN.md) | Multi-core CPU scaling ledger (`Seed` through `H9` at `v0.1.0`) |
 | **Census** | [`03-Performance/PERFORMANCE-CENSUS.md`](03-Performance/PERFORMANCE-CENSUS.md) | Measured optimizations, rejected dead ends, and benchmark rules |

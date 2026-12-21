@@ -13,6 +13,8 @@ use crate::context::Context;
 use crate::obj::Obj;
 use crate::opcode::*;
 use crate::state::State;
+use crate::tool::eager_args::eager_is_unobservable;
+use crate::tool::strict_cond::strict_mask_in;
 use crate::tool::ToolInner;
 use crate::values::{LazyValue, MethodValue};
 
@@ -127,9 +129,19 @@ impl ToolInner {
                                 && !crate::callstack::recording_threads()
                                 && !crate::coverage::enabled()
                             {
+                                let eager = if eager_is_unobservable(s0, s1, control) {
+                                    let mask = strict_mask_in(
+                                        info.strict_if_concrete.as_deref(),
+                                        u64::from(strict_mask),
+                                        c,
+                                    ) as u8;
+                                    self.eager_prefix(mask, args, c, control)
+                                } else {
+                                    0
+                                };
                                 let mut c1 = c.clone();
                                 for (k, &arg_nid) in args.iter().enumerate() {
-                                    let obj = if (strict_mask & (1u8 << k)) != 0 {
+                                    let obj = if (eager & (1u8 << k)) != 0 {
                                         Obj::Value(self.eval(arg_nid, c, s0, s1, control)?)
                                     } else if let Some(borrowed) =
                                         self.try_borrow_arg(arg_nid, c, s0, s1, control)

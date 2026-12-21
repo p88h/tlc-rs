@@ -152,7 +152,7 @@ fn expand_user_operator(
         let Some(formal) = formals.get(index) else {
             return Ok(None);
         };
-        let value = tool.eval(*arg, con, &empty, None, eval_control::CLEAR)?;
+        let value = tool.eval(*arg, con, &empty, Some(&empty), eval_control::CLEAR)?;
         con1.push(*formal, Obj::Value(value));
     }
     let result = ast_to_live(tool, tool.sema.op_def(def).body, &con1)?;
@@ -217,7 +217,7 @@ fn ast_to_live_level(tool: &ToolInner, node: Nid, con: &Context, level: i32) -> 
     match level {
         0 => {
             let empty = tool.empty_state();
-            match tool.eval(node, con, &empty, None, eval_control::CLEAR)? {
+            match tool.eval(node, con, &empty, Some(&empty), eval_control::CLEAR)? {
                 Value::Bool(value) => Ok(LiveExpr::Bool(value)),
                 _ => fail_params(
                     ec::TLC_EXPECTED_VALUE,
@@ -258,11 +258,13 @@ mod tests {
         let text = format!(
             concat!(
                 "---- MODULE Tiny ----\n",
-                "EXTENDS Naturals\n",
+                "EXTENDS Naturals, TLC\n",
                 "VARIABLE x\n",
                 "Init == x = 0\n",
                 "Next == x' = x + 1\n",
                 "Op(y) == <> (y = 1)\n",
+                "Two(n) == <<n, n>>\n",
+                "Ev(k) == <> (k[1] = k[2])\n",
                 "Prop == {}\n",
                 "====\n"
             ),
@@ -330,6 +332,22 @@ mod tests {
         assert!(translate(&tool)
             .iter()
             .any(|expr| matches!(expr, LiveExpr::Even(_))));
+    }
+
+    #[test]
+    fn an_operator_argument_is_kept_after_its_first_read() {
+        let (tool, _gate) = tool_with_property("Ev(Two(PrintT(\"live-arg\")))");
+        tla_msg::sink::reset();
+        let expressions = translate(&tool);
+        let printed = tla_msg::sink::take();
+        assert!(expressions
+            .iter()
+            .any(|expr| matches!(expr, LiveExpr::Even(_))));
+        let reads = printed
+            .iter()
+            .filter(|line| line.contains("live-arg"))
+            .count();
+        assert_eq!(reads, 1);
     }
 
     #[test]

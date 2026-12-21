@@ -19,3 +19,9 @@ generate-then-no-generate-spec-te	Counter.tla	Small.cfg	-workers 1 -fp 0 -seed 1
 unknown-option	Ok.tla		-bogus
 workers-zero	Ok.tla	Ok.cfg	-workers 0 -fp 0 -seed 1 -noTE
 spec-missing	Nope.tla	Ok.cfg	-workers 1 -fp 0 -seed 1 -noTE
+lazy-arg-liveness	LazyArgLiveness.tla	LazyArgLiveness.cfg	-workers 1 -fp 0 -seed 1 -noTE
+lazy-arg-forward	LazyArgForward.tla	LazyArgForward.cfg	-workers 1 -fp 0 -seed 1 -noTE
+lazy-arg-primed	LazyArgPrimed.tla	LazyArgPrimed.cfg	-workers 1 -fp 0 -seed 1 -noTE
+lazy-arg-cache	LazyArgCache.tla	LazyArgCache.cfg	-workers 1 -fp 0 -seed 1 -noTE
+lazy-arg-cache-swap	LazyArgCacheSwap.tla	LazyArgCacheSwap.cfg	-workers 1 -fp 0 -seed 1 -noTE
+lazy-arg-disjuncts	LazyArgDisjuncts.tla	LazyArgDisjuncts.cfg	-workers 1 -fp 0 -seed 1 -noTE

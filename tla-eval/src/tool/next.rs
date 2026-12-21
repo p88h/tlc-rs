@@ -4,6 +4,7 @@
 //! NOTICE.
 
 use crate::lock::lock;
+use crate::tool::strict_cond::strict_mask_in;
 use std::sync::Arc;
 
 use tla_msg::ec;
@@ -295,7 +296,9 @@ impl ToolInner {
             return self.get_next_states_node(action, let_in.body, acts, c, s0, s1, nss);
         }
         let (pure_mask, strict_mask, plan) = self.info(pred).map_or((0, 0, None), |info| {
-            (info.let_pure_mask, info.let_strict_mask, info.let_plan)
+            let strict =
+                strict_mask_in(info.strict_if_concrete.as_deref(), info.let_strict_mask, c);
+            (info.let_pure_mask, strict, info.let_plan)
         });
         if pure_mask == 0 {
             return self.get_next_states_node(action, let_in.body, acts, c, s0, s1, nss);

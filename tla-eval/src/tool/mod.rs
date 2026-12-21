@@ -15,6 +15,7 @@ mod const_fold;
 mod const_fold_tests;
 mod contexts;
 mod direct_fcn;
+mod eager_args;
 mod enabled;
 mod enabled_unchanged;
 mod eval;
@@ -28,6 +29,7 @@ mod eval_sso;
 mod init;
 pub mod ir_stats;
 mod layout_learn;
+mod let_guards;
 pub use layout_learn::merge_partial_layout;
 mod lookup;
 mod next;
@@ -51,6 +53,11 @@ mod state_ir_inline;
 mod state_ir_val;
 mod state_ir_val_compile;
 mod strict_analysis;
+mod strict_cond;
+#[cfg(test)]
+mod strict_cond_tests;
+#[cfg(test)]
+mod strict_shape_bench;
 mod type_infer;
 
 use std::collections::{HashMap, HashSet};

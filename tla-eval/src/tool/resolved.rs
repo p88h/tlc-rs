@@ -197,17 +197,39 @@ impl Resolved {
             };
             let has_at = may_use_at(&tool.sema, node);
             let strict_params = if kind == USER_DEFINED_OP_KIND {
-                super::strict_analysis::detect_strict_params(tool, node)
+                super::strict_analysis::detect_strict_params(tool, node, &substituted_ops)
             } else {
                 None
             };
             let (let_pure_mask, let_strict_mask) = if kind == LET_IN_KIND {
-                super::strict_analysis::detect_let_masks(tool, node)
+                super::strict_analysis::detect_let_masks(tool, node, &substituted_ops)
             } else {
                 (0, 0)
             };
+            let strict_if_concrete = match (strict_params, kind) {
+                (Some((_, _, base)), _) => super::strict_cond::strict_params_if_concrete(
+                    tool,
+                    node,
+                    &substituted_ops,
+                    base,
+                ),
+                (None, LET_IN_KIND) => super::strict_cond::let_mask_if_concrete(
+                    tool,
+                    node,
+                    &substituted_ops,
+                    let_pure_mask,
+                    let_strict_mask,
+                ),
+                _ => None,
+            };
             let let_plan = if kind == LET_IN_KIND {
-                super::direct_fcn::detect_let_plan(tool, node, let_pure_mask, let_strict_mask)
+                super::direct_fcn::detect_let_plan(
+                    tool,
+                    node,
+                    let_pure_mask,
+                    let_strict_mask,
+                    &substituted_ops,
+                )
             } else {
                 None
             };
@@ -284,6 +306,7 @@ impl Resolved {
                 flags,
                 let_pure_mask,
                 let_strict_mask,
+                strict_if_concrete,
                 let_plan,
                 direct_fcn,
                 bit_set,
@@ -360,6 +383,7 @@ impl Resolved {
                 flags: item.flags,
                 let_pure_mask: item.let_pure_mask,
                 let_strict_mask: item.let_strict_mask,
+                strict_if_concrete: item.strict_if_concrete.clone(),
                 let_plan: item.let_plan,
                 direct_fcn: item.direct_fcn,
                 bit_set: item.bit_set,

@@ -12,6 +12,8 @@ use crate::callstack::set_source;
 use crate::context::Context;
 use crate::obj::Obj;
 use crate::state::State;
+use crate::tool::eager_args::eager_is_unobservable;
+use crate::tool::strict_cond::strict_mask_in;
 use crate::tool::ToolInner;
 use crate::values::{LazyValue, OpLambdaValue};
 
@@ -95,8 +97,13 @@ impl ToolInner {
         let Data::LetIn(let_in) = &self.sema.node(expr).data else {
             unreachable!("LetInNode")
         };
-        let strict_mask = if !crate::callstack::recording_threads() && !crate::coverage::enabled() {
-            self.info(expr).map_or(0, |info| info.let_strict_mask)
+        let strict_mask = if eager_is_unobservable(s0, s1, control)
+            && !crate::callstack::recording_threads()
+            && !crate::coverage::enabled()
+        {
+            self.info(expr).map_or(0, |info| {
+                strict_mask_in(info.strict_if_concrete.as_deref(), info.let_strict_mask, c)
+            })
         } else {
             0
         };

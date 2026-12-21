@@ -1,3 +1,4 @@
+use crate::tool::strict_cond::strict_mask_in;
 use tla_msg::ec;
 use tla_sema::graph::{Data, Nid};
 use tla_value::error::{fail, fail_params, VResult};
@@ -8,6 +9,7 @@ use crate::context::Context;
 use crate::obj::Obj;
 use crate::opcode::*;
 use crate::state::{State, StateFun};
+use crate::tool::eager_args::fully_assigned;
 use crate::tool::enabled::EnabledActs;
 use crate::tool::ToolInner;
 use crate::values::{FcnLambdaValue, LazyValue};
@@ -24,18 +26,23 @@ impl ToolInner {
         let Data::LetIn(let_in) = &self.sema.node(pred).data else {
             unreachable!("LetInNode")
         };
-        if !crate::callstack::recording_threads() && !crate::coverage::enabled() {
+        if fully_assigned(s0)
+            && !crate::callstack::recording_threads()
+            && !crate::coverage::enabled()
+        {
             if let Some(info) = self.info(pred) {
+                let strict =
+                    strict_mask_in(info.strict_if_concrete.as_deref(), info.let_strict_mask, c);
                 if let Some(plan) = info.let_plan {
                     if plan.all_zero_arg_pure {
                         let s1_state = State::Fun(s1.clone());
                         let mut c1 = c.clone();
                         if plan.prefix_len > 0 {
-                            if info.let_strict_mask != 0 {
+                            if strict != 0 {
                                 self.bind_let_mask(
                                     &let_in.op_defs,
-                                    info.let_strict_mask,
-                                    info.let_strict_mask,
+                                    strict,
+                                    strict,
                                     0,
                                     &mut c1,
                                     s0,
@@ -45,7 +52,7 @@ impl ToolInner {
                             }
                             let body_args = &self.sema.op_appl(let_in.body).operands;
                             let prefix = plan.prefix_len as usize;
-                            let rem_mask = info.let_pure_mask & !info.let_strict_mask;
+                            let rem_mask = info.let_pure_mask & !strict;
                             for &guard_node in body_args.iter().take(prefix) {
                                 let bval = self.eval_bool_fast(
                                     guard_node,
@@ -99,7 +106,7 @@ impl ToolInner {
                         self.bind_let_mask(
                             &let_in.op_defs,
                             info.let_pure_mask,
-                            info.let_strict_mask,
+                            strict,
                             plan.skip_lazy_mask,
                             &mut c1,
                             s0,
