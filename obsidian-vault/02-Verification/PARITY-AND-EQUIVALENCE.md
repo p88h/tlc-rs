@@ -95,7 +95,7 @@ TLC `1.8` is the target reference. The `tlc18-check` ruler measures the distance
 
 | Item | Value |
 |---|---|
-| Cases | `xtask/tlc18-fixtures/cases.tsv` (`id`, `spec`, `cfg`, `args`), `20` cases |
+| Cases | `xtask/tlc18-fixtures/cases.tsv` (`id`, `spec`, `cfg`, `args`), `26` cases |
 | Default arguments | `-workers 1 -fp 0 -seed 1 -noTE`, unless the case tests these options |
 | Expected text | `xtask/tlc18-fixtures/expected/<id>.out`: the `1.8` stdout, stderr, and `status exit:N` |
 | Ledger | `xtask/tlc18-fixtures/known.tsv` (`id`, short reason, SHA-256 of the masked `tlc-rs` text) |
@@ -119,6 +119,6 @@ The `1.8` masks apply on this path only:
 
 A signal or a timeout of `tlc-rs` fails the check, also for a case in `known.tsv`.
 
-`tlc-rs` accepts `-noTE`, `-noGenerateSpecTEBin`, and `-noTEBin` as TLC `1.8` reads them. No case stops at a refused `-noTE` now. 18 cases measure startup or model checking. The `unknown-option` and `workers-zero` cases measure the usage error on purpose. No case is `equal` yet. Each `known.tsv` row names the remaining differences of its case.
+`tlc-rs` accepts `-noTE`, `-noGenerateSpecTEBin`, and `-noTEBin` as TLC `1.8` reads them. No case stops at a refused `-noTE` now. 24 cases measure startup or model checking. The `6` `lazy-arg-*` cases measure the order of strict arguments (`STRICT-ARGUMENTS.md`). The `unknown-option` and `workers-zero` cases measure the usage error on purpose. No case is `equal` yet. Each `known.tsv` row names the remaining differences of its case.
 
 Regenerate `expected/` only by hand with `tlc18-oracle --jar .refs/tla2tools-1.8.0.jar [--java <java>]`. It checks the `1.8` SHA-256 pin, runs each case two times, and refuses an unstable case.
