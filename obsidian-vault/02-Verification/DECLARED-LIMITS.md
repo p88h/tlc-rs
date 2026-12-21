@@ -29,7 +29,7 @@ No exclusion enters `golden/` without a command and a measured result.
 
 ## 3. Explicit Exit-`2` Refusals
 
-`tlc-rs` passes all `100` directed CLI cases in `xtask/cli-fixtures/cases.tsv` (`90` `same`, `7` `agent-help`, and `3` `help-refused`).
+`tlc-rs` passes all `102` directed CLI cases in `xtask/cli-fixtures/cases.tsv` (`92` `same`, `7` `agent-help`, and `3` `help-refused`).
 `-dfid` runs with `-dump`, `-checkpoint`, `-coverage`, `-continue`, and `-tool` (`cases.tsv:91-96`).
 `-simulate` checks temporal properties on each completed trace. It writes no trace file for a violating trace.
 `tlc-rs` refuses `3` unsupported runtime paths in writing on stderr with exit code `2`:
@@ -53,13 +53,14 @@ No exclusion enters `golden/` without a command and a measured result.
 | Jar path | `LiveCheck.java:661` and `:756` call the late `addNextState` with the concrete successor state |
 | `tlc-rs` path | `fill_private` (`compact_product.rs:228`) uses the stored BFS representative |
 | Proof | A jar patched to use the BFS representative prints the `tlc-rs` trace at all `7` pairs |
-| Gate | `liveness-check` runs `-fp 0,3,12,46`; `4` pairs carry an `id@fpN` exclusion |
+| Gate | `liveness-check` runs `-fp 0,3,12,46`; `4` pairs carry an `id@fpN` trace-gap exclusion |
+| Gap check | Both sides run each `id@fpN` pair; status, verdict and totals must be equal; an equal trace fails as a stale exclusion |
 
 Fix procedure for the follow-up:
 
 1. Keep the concrete successor that records each late product node.
 2. Evaluate the successors, actions and state predicates of that concrete state.
-3. Remove the `4` `@fpN` rows from `golden/liveness-excluded.tsv`.
+3. Remove the `4` `@fpN` rows from `golden/liveness-excluded.tsv` (`liveness-check` fails on each stale row).
 4. Add `SymmetryLivenessTableauMC` at `-fp 3` and `OneBitMutexMC` at `-fp 12` as directed cases.
 
 Multi-worker measurements (not a declared limit):
@@ -69,4 +70,4 @@ Multi-worker measurements (not a declared limit):
 | `LivenessSymmetryOrder`, `-workers 4` | Exit `0` in `5` of `6` runs (drops the violation) | Exit `13` in `6` of `6` runs |
 | `NQ/MC`, `NQ/MCa`, `-workers 2 -fp 0` | `6` states, `3` of `3` runs equal | `7` states, `3` of `3` runs equal |
 
-Jar parity for counterexamples is claimed at `-workers 1` only.
+`tlc-rs` claims jar parity for counterexamples only at `-workers 1`.

@@ -10,7 +10,9 @@ use super::options::{canonical, positive, usage, Options};
 use super::{DEFAULT_CORPUS, DEFAULT_OUT};
 use crate::app::cli_check::parse_labels;
 use crate::app::jar::verify_pinned_jar;
-use crate::app::liveness_check::{absent_from, describe, parse_fps, LivenessChecker, DEFAULT_FPS};
+use crate::app::liveness_check::{
+    absent_from, describe, parse_fps, unmeasured, LivenessChecker, DEFAULT_FPS,
+};
 use crate::app::selection::select;
 use crate::domain::errors::{Result, XtaskError};
 use crate::domain::ports::CorpusSource;
@@ -69,7 +71,9 @@ pub(super) fn liveness_check(options: &Options) -> Result<()> {
     };
     let discovered = FsCorpus.discover(&corpus_root)?.cases;
     let absent = absent_from(&census, &discovered);
-    let cases = select(discovered, options.get("filter"), options.number("limit")?);
+    let limit = options.number("limit")?;
+    let filtered = options.get("filter").is_some() || limit.is_some();
+    let cases = select(discovered, options.get("filter"), limit);
     let sandboxer = FsSandboxer::new(work);
     let lncheck = match options.get("lncheck") {
         None => "final",
@@ -102,14 +106,18 @@ pub(super) fn liveness_check(options: &Options) -> Result<()> {
     let mut report = checker.check(&cases, &census, &exclusions, &mut progress)?;
     report.absent = absent;
     println!("{}", describe(&report));
-    if !report.different.is_empty() || !report.incomplete.is_empty() {
+    if !report.different.is_empty() || !report.incomplete.is_empty() || !report.stale.is_empty() {
         return Err(XtaskError::Process(format!(
-            "o binário difere do jar em {} spec(s) de liveness e não termina em {}; veja acima",
+            "o binário difere do jar em {} spec(s) de liveness, não termina em {} e tem {} exclusão(ões) vencida(s); veja acima",
             report.different.len(),
-            report.incomplete.len()
+            report.incomplete.len(),
+            report.stale.len()
         )));
     }
-    Ok(())
+    match unmeasured(&report, filtered) {
+        Some(message) => Err(XtaskError::Process(message)),
+        None => Ok(()),
+    }
 }
 
 fn read(path: &Path) -> Result<String> {

@@ -240,12 +240,17 @@ fn every_fingerprint_index_is_measured_and_labelled() {
     assert_eq!(report.different[0].0, "A@fp3");
 }
 
+const TRACE_A: &str = "Error: Temporal properties were violated.\n\nx = 0\n";
+const TRACE_B: &str = "Error: Temporal properties were violated.\n\nx = 1\n";
+
 #[test]
 fn an_exclusion_for_one_index_skips_only_that_index() {
     let report = check_at(
         vec![
             raw(RunStatus::Exited(13), VIOLATED),
             raw(RunStatus::Exited(13), VIOLATED),
+            raw(RunStatus::Exited(13), TRACE_A),
+            raw(RunStatus::Exited(13), TRACE_B),
         ],
         &["A"],
         &[("A", LIVENESS_CLASS)],
@@ -310,4 +315,99 @@ fn census_cases_missing_from_the_corpus_are_named() {
     let text = describe(&report);
     assert!(text.contains("ausentes do corpus 1"), "{text}");
     assert!(text.contains("? B:"), "{text}");
+}
+
+#[test]
+fn a_trace_gap_with_an_identical_text_is_stale() {
+    let report = check_at(
+        vec![
+            raw(RunStatus::Exited(13), VIOLATED),
+            raw(RunStatus::Exited(13), VIOLATED),
+        ],
+        &["A"],
+        &[("A", LIVENESS_CLASS)],
+        &[("A@fp12", "known gap")],
+        &[12],
+    );
+    assert_eq!(report.stale, ["A@fp12"]);
+    assert!(report.excluded.is_empty() && report.equal.is_empty());
+    assert!(describe(&report).contains("x A@fp12:"));
+}
+
+#[test]
+fn a_trace_gap_with_other_totals_is_different() {
+    let report = check_at(
+        vec![
+            raw(
+                RunStatus::Exited(13),
+                "Error: Temporal properties were violated.\n\n9 states generated, 4 distinct states found, 0 states left on queue.\n",
+            ),
+            raw(
+                RunStatus::Exited(13),
+                "Error: Temporal properties were violated.\n\n9 states generated, 5 distinct states found, 0 states left on queue.\n",
+            ),
+        ],
+        &["A"],
+        &[("A", LIVENESS_CLASS)],
+        &[("A@fp3", "known gap")],
+        &[3],
+    );
+    assert_eq!(report.different.len(), 1, "{report:?}");
+    assert_eq!(report.different[0].0, "A@fp3");
+    assert!(report.excluded.is_empty());
+}
+
+#[test]
+fn a_trace_gap_with_another_exit_is_different() {
+    let report = check_at(
+        vec![
+            raw(RunStatus::Exited(13), TRACE_A),
+            raw(RunStatus::Exited(12), TRACE_B),
+        ],
+        &["A"],
+        &[("A", LIVENESS_CLASS)],
+        &[("A@fp3", "known gap")],
+        &[3],
+    );
+    assert_eq!(report.different.len(), 1, "{report:?}");
+}
+
+#[test]
+fn an_exclusion_for_index_zero_uses_the_fp0_key() {
+    let report = check_at(
+        vec![
+            raw(RunStatus::Exited(13), TRACE_A),
+            raw(RunStatus::Exited(13), TRACE_B),
+            raw(RunStatus::Exited(13), VIOLATED),
+            raw(RunStatus::Exited(13), VIOLATED),
+        ],
+        &["A"],
+        &[("A", LIVENESS_CLASS)],
+        &[("A@fp0", "known gap")],
+        &[0, 12],
+    );
+    assert_eq!(
+        report.excluded,
+        [("A".to_string(), "known gap".to_string())]
+    );
+    assert_eq!(report.equal, ["A@fp12"]);
+}
+
+#[test]
+fn a_partial_or_empty_corpus_is_an_error() {
+    let partial = LivenessReport {
+        equal: vec!["A".to_string()],
+        absent: vec!["B".to_string()],
+        ..LivenessReport::default()
+    };
+    assert!(unmeasured(&partial, false).is_some());
+    assert!(unmeasured(&partial, true).is_some());
+    let empty = LivenessReport::default();
+    assert!(unmeasured(&empty, false).is_some());
+    assert!(unmeasured(&empty, true).is_none());
+    let full = LivenessReport {
+        equal: vec!["A".to_string()],
+        ..LivenessReport::default()
+    };
+    assert!(unmeasured(&full, false).is_none());
 }

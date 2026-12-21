@@ -14,6 +14,7 @@ use crate::domain::cli_census::canonical_text;
 use crate::domain::errors::{Result, XtaskError};
 use crate::domain::ports::{CommandRunner, Sandboxer};
 use crate::domain::run::RunStatus;
+use crate::domain::search_summary::{summarize, SearchSummary};
 use crate::domain::spec_case::SpecCase;
 
 /// A classe do censo cujos pares esta régua mede.
@@ -33,6 +34,13 @@ pub struct LivenessReport {
     /// Pares da classe com exclusão declarada (id + motivo), fora da comparação.
     pub excluded: Vec<(String, String)>,
     pub absent: Vec<String>,
+    pub stale: Vec<String>,
+}
+
+struct Side {
+    status: RunStatus,
+    text: String,
+    totals: SearchSummary,
 }
 
 pub struct LivenessChecker<'a> {
@@ -106,30 +114,12 @@ impl LivenessChecker<'_> {
             }
             for (index, &fp) in self.fps.iter().enumerate() {
                 let label = case_label(&case.id, fp);
-                if let Some(reason) = exclusions.get(&label) {
-                    report.excluded.push((label, reason.clone()));
-                    continue;
-                }
+                let gap = exclusions.get(&format!("{}@fp{fp}", case.id));
                 progress(&label);
                 let attempt = 2 * index as u32;
-                let (jar_status, jar_text) = self.run_side(self.jar, case, fp, attempt + 1)?;
-                let (binary_status, binary_text) =
-                    self.run_side(self.binary, case, fp, attempt + 2)?;
-                match (jar_status, binary_status) {
-                    (RunStatus::Exited(_), RunStatus::Exited(_)) => {
-                        if jar_text == binary_text {
-                            report.equal.push(label);
-                        } else {
-                            report
-                                .different
-                                .push((label, first_difference(&jar_text, &binary_text)));
-                        }
-                    }
-                    (jar, binary) => report.incomplete.push((
-                        label,
-                        format!("jar {} e binário {}", jar.label(), binary.label()),
-                    )),
-                }
+                let jar = self.run_side(self.jar, case, fp, attempt + 1)?;
+                let binary = self.run_side(self.binary, case, fp, attempt + 2)?;
+                record(&mut report, label, &jar, &binary, gap);
             }
         }
         Ok(report)
@@ -142,18 +132,79 @@ impl LivenessChecker<'_> {
         case: &SpecCase,
         fp: u32,
         attempt: u32,
-    ) -> Result<(RunStatus, String)> {
+    ) -> Result<Side> {
         let sandbox = self.sandboxer.stage(case, attempt)?;
         let args = run_args(case, &sandbox.dir, &sandbox.metadir, self.lncheck, fp)?;
         let raw = runner.run(&args, &sandbox.dir)?;
+        let stdout = String::from_utf8_lossy(&raw.stdout);
+        let dir = sandbox.dir.display().to_string();
         let text = canonical_text(
             &raw.status,
-            &String::from_utf8_lossy(&raw.stdout),
+            &stdout,
             &String::from_utf8_lossy(&raw.stderr),
-            &sandbox.dir.display().to_string(),
+            &dir,
         );
-        Ok((raw.status, text))
+        let totals = SearchSummary {
+            trace: Vec::new(),
+            ..summarize(&raw.status, &stdout, &dir)
+        };
+        Ok(Side {
+            status: raw.status,
+            text,
+            totals,
+        })
     }
+}
+
+fn record(
+    report: &mut LivenessReport,
+    label: String,
+    jar: &Side,
+    binary: &Side,
+    gap: Option<&String>,
+) {
+    if !matches!(
+        (&jar.status, &binary.status),
+        (RunStatus::Exited(_), RunStatus::Exited(_))
+    ) {
+        let detail = format!(
+            "jar {} e binário {}",
+            jar.status.label(),
+            binary.status.label()
+        );
+        report.incomplete.push((label, detail));
+        return;
+    }
+    match gap {
+        None if jar.text == binary.text => report.equal.push(label),
+        None => {
+            let detail = first_difference(&jar.text, &binary.text);
+            report.different.push((label, detail));
+        }
+        Some(_) if jar.text == binary.text => report.stale.push(label),
+        Some(reason) if jar.totals == binary.totals => {
+            report.excluded.push((label, reason.clone()))
+        }
+        Some(_) => {
+            let detail = first_difference(&jar.totals.render(), &binary.totals.render());
+            report.different.push((label, detail));
+        }
+    }
+}
+
+pub fn unmeasured(report: &LivenessReport, filtered: bool) -> Option<String> {
+    if !report.absent.is_empty() {
+        return Some(format!(
+            "{} spec(s) de liveness do censo fora do corpus; veja acima",
+            report.absent.len()
+        ));
+    }
+    if !filtered && report.equal.is_empty() {
+        return Some(
+            "nenhuma spec de liveness igual: o corpus está vazio ou incompleto".to_string(),
+        );
+    }
+    None
 }
 
 /// A chamada da régua de liveness, idêntica à do `cli-check` mais com `-lncheck final`: a
@@ -194,11 +245,12 @@ pub fn run_args(
 /// O resumo para o terminal.
 pub fn describe(report: &LivenessReport) -> String {
     let mut lines = vec![format!(
-        "Liveness: iguais {} | diferentes {} | incompletos {} | excluídos {} | ausentes do corpus {} | fora da classe {}",
+        "Liveness: iguais {} | diferentes {} | incompletos {} | excluídos {} | exclusões vencidas {} | ausentes do corpus {} | fora da classe {}",
         report.equal.len(),
         report.different.len(),
         report.incomplete.len(),
         report.excluded.len(),
+        report.stale.len(),
         report.absent.len(),
         report.skipped
     )];
@@ -210,6 +262,11 @@ pub fn describe(report: &LivenessReport) -> String {
     }
     for (id, reason) in &report.excluded {
         lines.push(format!("~ {id}: excluído ({reason})"));
+    }
+    for id in &report.stale {
+        lines.push(format!(
+            "x {id}: exclusão vencida (o traço já é igual ao do jar); apague a linha"
+        ));
     }
     for id in &report.absent {
         lines.push(format!(
