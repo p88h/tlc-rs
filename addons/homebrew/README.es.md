@@ -4,8 +4,9 @@
 
 ## 1. Descripción General
 
-El repositorio `samuraisatoshi/homebrew-tap` ofrece dos fórmulas independientes en macOS y Linux.  
-`tlc-rs` instala únicamente el binario clásico de terminal.  
+El repositorio `samuraisatoshi/homebrew-tap` ofrece tres fórmulas independientes en macOS y Linux.  
+`tlc-rs` instala únicamente el binario clásico sin dependencias externas.  
+`tlc-rs-jit` instala el binario opcional con JIT Cranelift (y GPU Metal opt-in en Apple Silicon).  
 `tlc-rs-addons` instala `tlc-rs-plugin`, `tlc-rs-mermaid` y los paquetes opcionales de plugins.
 
 ## 2. Instalación con Homebrew (`macOS` y `Linux`)
@@ -19,19 +20,23 @@ El repositorio `samuraisatoshi/homebrew-tap` ofrece dos fórmulas independientes
    ```sh
    brew install tlc-rs
    ```
-3. Instale `tlc-rs-addons` cuando requiera plugins de agentes o diagramas Mermaid:
+3. Instale `tlc-rs-jit` cuando desee el motor compilado con JIT Cranelift:
+   ```sh
+   brew install tlc-rs-jit
+   ```
+4. Instale `tlc-rs-addons` cuando requiera plugins de agentes o diagramas Mermaid:
    ```sh
    brew install tlc-rs-addons
    ```
-4. Active únicamente los plugins de los *harnesses* elegidos:
+5. Active únicamente los plugins de los *harnesses* elegidos:
    ```sh
    tlc-rs-plugin install antigravity grok codex
    ```
-5. Verifique el estado activo de todos los *harnesses* compatibles:
+6. Verifique el estado activo de todos los *harnesses* compatibles:
    ```sh
    tlc-rs-plugin status
    ```
-6. Desinstale cualquier plugin cuando ya no lo necesite:
+7. Desinstale cualquier plugin cuando ya no lo necesite:
    ```sh
    tlc-rs-plugin uninstall grok
    ```
@@ -41,6 +46,7 @@ El repositorio `samuraisatoshi/homebrew-tap` ofrece dos fórmulas independientes
 | Objetivo | Comando |
 | :--- | :--- |
 | **Solo binario clásico** | `curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/install.sh \| sh` |
+| **Core + binario JIT opcional** | `curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/install.sh \| sh -s -- --with-jit` |
 | **Binario + plugins elegidos** | `curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/install.sh \| sh -s -- --host antigravity,grok` |
 | **Binario + todos los plugins** | `curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/install.sh \| sh -s -- --host all` |
 

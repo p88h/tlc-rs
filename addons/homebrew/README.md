@@ -4,8 +4,9 @@
 
 ## 1. Architecture Overview
 
-`samuraisatoshi/homebrew-tap` provides two independent formulas on macOS and Linux.  
-`tlc-rs` installs only the standalone classic CLI binary.  
+`samuraisatoshi/homebrew-tap` provides three independent formulas on macOS and Linux.  
+`tlc-rs` installs only the zero-dependency classic CLI binary.  
+`tlc-rs-jit` installs the optional binary with the Cranelift CPU JIT (and opt-in Metal GPU on Apple Silicon).  
 `tlc-rs-addons` installs `tlc-rs-plugin`, `tlc-rs-mermaid`, and optional plugin bundles.
 
 ## 2. Install with Homebrew (`macOS` and `Linux`)
@@ -19,19 +20,23 @@
    ```sh
    brew install tlc-rs
    ```
-3. Install `tlc-rs-addons` when you need AI agent plugins or Mermaid statecharts:
+3. Install `tlc-rs-jit` when you want the compiled Cranelift CPU JIT engine:
+   ```sh
+   brew install tlc-rs-jit
+   ```
+4. Install `tlc-rs-addons` when you need AI agent plugins or Mermaid statecharts:
    ```sh
    brew install tlc-rs-addons
    ```
-4. Install only the plugins for the harnesses that you use:
+5. Install only the plugins for the harnesses that you use:
    ```sh
    tlc-rs-plugin install antigravity grok codex
    ```
-5. Check the active installation status of all supported harnesses:
+6. Check the active installation status of all supported harnesses:
    ```sh
    tlc-rs-plugin status
    ```
-6. Remove any installed harness plugin when you no longer need it:
+7. Remove any installed harness plugin when you no longer need it:
    ```sh
    tlc-rs-plugin uninstall grok
    ```
@@ -41,6 +46,7 @@
 | Goal | Command |
 | :--- | :--- |
 | **Standalone binary only** | `curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/install.sh \| sh` |
+| **Core + optional JIT binary** | `curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/install.sh \| sh -s -- --with-jit` |
 | **Binary + selected plugins** | `curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/install.sh \| sh -s -- --host antigravity,grok` |
 | **Binary + all plugins** | `curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/install.sh \| sh -s -- --host all` |
 

@@ -18,6 +18,7 @@ brew trust samuraisatoshi/tap
 | Formula | Description | Install Command |
 | :--- | :--- | :--- |
 | `tlc-rs` | Zero-dependency Rust port of TLC, SANY, and PlusCal (`100%` `tla2tools.jar` parity). | `brew install tlc-rs` |
+| `tlc-rs-jit` | Optional `tlc-rs` binary with Cranelift CPU JIT and opt-in Apple Silicon Metal. | `brew install tlc-rs-jit` |
 | `tlc-rs-addons` | Multi-harness plugin manager (`tlc-rs-plugin`) and Mermaid trace renderer (`tlc-rs-mermaid`). | `brew install tlc-rs-addons` |
 
 ---

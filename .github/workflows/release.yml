@@ -52,11 +52,12 @@ jobs:
           import sys
 
           expected = sys.argv[1]
-          cargo = pathlib.Path("tla-cli/Cargo.toml").read_text(encoding="utf-8")
-          m = re.search(r'^version\s*=\s*"([^"]+)"', cargo, re.MULTILINE)
-          if not m or m.group(1) != expected:
-              actual = m.group(1) if m else "<missing>"
-              raise SystemExit(f"Version mismatch: tla-cli/Cargo.toml has {actual}, tag expects {expected}")
+          for cargo_path in ("tla-cli/Cargo.toml", "jit/tlc-rs-jit/Cargo.toml"):
+              cargo = pathlib.Path(cargo_path).read_text(encoding="utf-8")
+              m = re.search(r'^version\s*=\s*"([^"]+)"', cargo, re.MULTILINE)
+              if not m or m.group(1) != expected:
+                  actual = m.group(1) if m else "<missing>"
+                  raise SystemExit(f"Version mismatch: {cargo_path} has {actual}, tag expects {expected}")
 
           for manifest in (
               ".claude-plugin/plugin.json",
@@ -144,7 +145,7 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal --target "${TARGET}"
           rustup default 1.97.1
 
-      - name: Build release binary
+      - name: Build release binaries
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
@@ -153,8 +154,9 @@ jobs:
           rustc --version
           cargo --version
           cargo build --release --locked -p tla-cli --target "${TARGET}"
+          cargo build --manifest-path jit/Cargo.toml --release --locked -p tlc-rs-jit --target "${TARGET}"
 
-      - name: Smoke-check native binary seal
+      - name: Smoke-check native binary seals and flat-jit engine
         if: matrix.native
         shell: bash
         env:
@@ -163,8 +165,25 @@ jobs:
         run: |
           set -euo pipefail
           "target/${TARGET}/release/tlc-rs${EXT}" --help-llm general >/dev/null
+          JIT_BIN="jit/target/${TARGET}/release/tlc-rs-jit${EXT}"
+          "${JIT_BIN}" --help-llm general >/dev/null
+          SMOKE_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/tlcrs-jit-smoke.XXXXXX")"
+          trap 'rm -rf -- "${SMOKE_DIR}"' EXIT
+          cat > "${SMOKE_DIR}/Smoke.tla" <<'EOF'
+          ---- MODULE Smoke ----
+          EXTENDS Integers
+          VARIABLE x
+          Init == x = 0
+          Next == x' = 1 - x
+          Inv == x \in {0, 1}
+          ====
+          EOF
+          printf 'INIT Init\nNEXT Next\nINVARIANT Inv\nCHECK_DEADLOCK FALSE\n' > "${SMOKE_DIR}/Smoke.cfg"
+          TLCRS_ENGINE=flat "${JIT_BIN}" -config "${SMOKE_DIR}/Smoke.cfg" "${SMOKE_DIR}/Smoke.tla" > "${SMOKE_DIR}/out.txt" 2> "${SMOKE_DIR}/err.txt"
+          grep -F "Model checking completed. No error has been found." "${SMOKE_DIR}/out.txt"
+          grep -F "tlc-rs engine: flat-jit" "${SMOKE_DIR}/err.txt"
 
-      - name: Package release archive
+      - name: Package release archives
         shell: bash
         env:
           TAG: ${{ inputs.tag || github.event.release.tag_name }}
@@ -177,15 +196,23 @@ jobs:
             echo "Error: invalid release tag '${TAG}'" >&2
             exit 1
           fi
-          PKG="tlc-rs-${TAG}-${TARGET}"
-          mkdir -p "stage/${PKG}" dist
-          cp "target/${TARGET}/release/tlc-rs${EXT}" "stage/${PKG}/"
-          cp LICENSE NOTICE README.md "stage/${PKG}/"
-          if [ "${ARCHIVE}" = "tar.gz" ]; then
-            tar -C stage -czf "dist/${PKG}.tar.gz" "${PKG}"
-          else
-            (cd stage && 7z a -tzip "../dist/${PKG}.zip" "${PKG}")
-          fi
+          mkdir -p dist
+          for PKG_NAME in tlc-rs tlc-rs-jit; do
+            PKG="${PKG_NAME}-${TAG}-${TARGET}"
+            if [ "${PKG_NAME}" = "tlc-rs" ]; then
+              SRC="target/${TARGET}/release/tlc-rs${EXT}"
+            else
+              SRC="jit/target/${TARGET}/release/tlc-rs-jit${EXT}"
+            fi
+            mkdir -p "stage/${PKG}"
+            cp "${SRC}" "stage/${PKG}/"
+            cp LICENSE NOTICE README.md "stage/${PKG}/"
+            if [ "${ARCHIVE}" = "tar.gz" ]; then
+              tar -C stage -czf "dist/${PKG}.tar.gz" "${PKG}"
+            else
+              (cd stage && 7z a -tzip "../dist/${PKG}.zip" "${PKG}")
+            fi
+          done
           ls -lh dist/
 
       - name: Upload build artifact
@@ -240,8 +267,10 @@ jobs:
             --repo "${REPO}" \
             --tag "${TAG}" \
             --sums dist/SHA256SUMS.txt \
-            --out-dir homebrew-Formula
+            --out-dir homebrew-Formula \
+            --require-jit
           ruby -c homebrew-Formula/tlc-rs.rb
+          ruby -c homebrew-Formula/tlc-rs-jit.rb
           ruby -c homebrew-Formula/tlc-rs-addons.rb
 
       - name: Attach verified assets to GitHub Release
@@ -314,16 +343,17 @@ jobs:
           mkdir -p tap-repo/Formula
           test ! -L tap-repo/Formula
           test ! -L tap-repo/Formula/tlc-rs.rb
+          test ! -L tap-repo/Formula/tlc-rs-jit.rb
           test ! -L tap-repo/Formula/tlc-rs-addons.rb
-          cp -- rendered-formulas/tlc-rs.rb rendered-formulas/tlc-rs-addons.rb tap-repo/Formula/
+          cp -- rendered-formulas/tlc-rs.rb rendered-formulas/tlc-rs-jit.rb rendered-formulas/tlc-rs-addons.rb tap-repo/Formula/
           cd tap-repo
           BRANCH="chore/tlc-rs-${TAG}"
           git checkout -B "${BRANCH}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/tlc-rs.rb Formula/tlc-rs-addons.rb
+          git add Formula/tlc-rs.rb Formula/tlc-rs-jit.rb Formula/tlc-rs-addons.rb
           if ! git diff --cached --quiet; then
-            git commit -m "chore(formula): update tlc-rs and tlc-rs-addons to ${TAG}"
+            git commit -m "chore(formula): update tlc-rs, tlc-rs-jit, and tlc-rs-addons to ${TAG}"
             AUTH_B64="$(printf 'x-access-token:%s' "${TAP_TOKEN}" | base64 | tr -d '\n')"
             echo "::add-mask::${AUTH_B64}"
             GIT_CONFIG_COUNT=1 \
@@ -336,7 +366,7 @@ jobs:
                 --repo "${TAP_REPO}" \
                 --base main \
                 --head "${BRANCH}" \
-                --title "chore(formula): update tlc-rs and tlc-rs-addons to ${TAG}" \
+                --title "chore(formula): update tlc-rs, tlc-rs-jit, and tlc-rs-addons to ${TAG}" \
                 --body "Automated SHA-256 verified formula update from \`${GITHUB_REPOSITORY}@${TAG}\`." 2>&1)"; then
                 echo "::error::Branch ${BRANCH} pushed to ${TAP_REPO} but the PR was not created. Grant 'Pull requests: Read and write' on HOMEBREW_TAP_TOKEN (${EXISTING_PR})."
                 exit 1
