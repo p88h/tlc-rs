@@ -140,7 +140,17 @@ impl NextAdapter<'_> {
         {
             return Ok(());
         }
-        if self.checker.fps.put(fingerprint) {
+        let seen = self.checker.fps.put(fingerprint);
+        if self.checker.liveness.is_some() {
+            let values = plan
+                .layout
+                .decode(&plan.scratch)
+                .unwrap_or_else(|error| panic!("the flat engine produced a bad state: {error}"));
+            self.successors
+                .push((Arc::new(StateMut::from_values(values)), fingerprint));
+        }
+        if seen {
+            self.checker.publish();
             return Ok(());
         }
         let parent = self.current.loc;

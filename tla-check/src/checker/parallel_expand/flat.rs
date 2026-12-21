@@ -54,6 +54,7 @@ pub(in crate::checker) struct FlatWorker {
     scratch: Vec<u64>,
     model: Vec<bool>,
     dummy: Arc<StateMut>,
+    last_row: Option<Arc<StateMut>>,
     flat: u64,
     interpreted: u64,
     outside: u64,
@@ -80,6 +81,7 @@ impl FlatWorker {
             scratch: vec![0; slots],
             model: Vec::new(),
             dummy: Arc::new(StateMut::from_values(Vec::new())),
+            last_row: None,
             flat: 0,
             interpreted: 0,
             outside: 0,
@@ -178,12 +180,14 @@ impl FlatWorker {
         true
     }
 
-    pub(super) fn decode_row(&self) -> Arc<StateMut> {
+    pub(super) fn decode_row(&mut self) -> Arc<StateMut> {
         let values = self
             .layout
             .decode(&self.row)
             .unwrap_or_else(|error| panic!("the flat queue holds a bad row: {error}"));
-        Arc::new(StateMut::from_values(values))
+        let state = Arc::new(StateMut::from_values(values));
+        self.last_row = Some(Arc::clone(&state));
+        state
     }
 
     fn decode_scratch(&self) -> Arc<StateMut> {
@@ -251,6 +255,11 @@ fn successor(worker: &mut FlatWorker, adapter: &mut Adapter<'_>, inside: bool) -
             Err(error) => panic!("the flat engine produced a bad state: {error}"),
         };
         let seen = adapter.shared.put(fingerprint);
+        if adapter.collect_live {
+            adapter
+                .live_successors
+                .push((worker.decode_scratch(), fingerprint));
+        }
         if !seen {
             let next_level = adapter.current.level.saturating_add(1);
             if adapter.unseen == 0 && next_level > adapter.shared.max_level.load(Ordering::Relaxed)

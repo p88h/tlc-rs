@@ -1,0 +1,340 @@
+const BUG_SKIP_SEEN_BACKEDGE: Bool;
+const BUG_DUMMY_PARENT_IN_LIVENESS: Bool;
+const BUG_OUT_OF_MODEL_IN_LIVENESS: Bool;
+const BUG_PARTIAL_FALLBACK_LEAK: Bool;
+const BUG_METAL_ACCEPTS_LIVENESS: Bool;
+
+fn is_gpu_engine(engine: Int) -> Bool {
+    engine == 2 || engine == 3
+}
+
+struct State {
+    phase: Int,
+    parallel: Bool,
+    engine: Int,
+    has_liveness: Bool,
+    parent_is_row: Bool,
+    parent_materialized: Bool,
+    current_state_synced: Bool,
+    flat_fallback: Bool,
+    flat_mutated_before_fallback: Bool,
+    succ_in_model: Bool,
+    succ_seen: Bool,
+    succ_added_to_live: Bool,
+    violated_or_deadlocked: Bool,
+    live_step_called: Bool,
+    policy_refused: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: 0,
+            parallel: false,
+            engine: 0,
+            has_liveness: true,
+            parent_is_row: true,
+            parent_materialized: false,
+            current_state_synced: false,
+            flat_fallback: false,
+            flat_mutated_before_fallback: false,
+            succ_in_model: true,
+            succ_seen: false,
+            succ_added_to_live: false,
+            violated_or_deadlocked: false,
+            live_step_called: false,
+            policy_refused: false,
+        }
+    }
+
+    action start_check(
+        self,
+        parallel: Bool,
+        engine: Int,
+        has_liveness: Bool,
+        parent_is_row: Bool,
+        succ_in_model: Bool,
+        succ_seen: Bool,
+    ) -> State {
+        require self.phase == 0;
+        let refuse = has_liveness && is_gpu_engine(engine) && !BUG_METAL_ACCEPTS_LIVENESS;
+        let next_phase = if refuse || !has_liveness { 3 } else { 1 };
+        State {
+            phase: next_phase,
+            parallel,
+            engine,
+            has_liveness,
+            parent_is_row,
+            parent_materialized: !parent_is_row,
+            current_state_synced: !parent_is_row,
+            flat_fallback: false,
+            flat_mutated_before_fallback: false,
+            succ_in_model,
+            succ_seen,
+            succ_added_to_live: false,
+            violated_or_deadlocked: false,
+            live_step_called: false,
+            policy_refused: refuse,
+        }
+    }
+
+    action trigger_fallback(self, leaked: Bool) -> State {
+        require self.phase == 1 && self.has_liveness && !is_gpu_engine(self.engine);
+        require !leaked || BUG_PARTIAL_FALLBACK_LEAK;
+        let add_live = if self.succ_in_model {
+            !self.succ_seen || !BUG_SKIP_SEEN_BACKEDGE
+        } else {
+            BUG_OUT_OF_MODEL_IN_LIVENESS
+        };
+        State {
+            phase: 2,
+            parallel: self.parallel,
+            engine: self.engine,
+            has_liveness: self.has_liveness,
+            parent_is_row: self.parent_is_row,
+            parent_materialized: true,
+            current_state_synced: true,
+            flat_fallback: true,
+            flat_mutated_before_fallback: leaked,
+            succ_in_model: self.succ_in_model,
+            succ_seen: self.succ_seen,
+            succ_added_to_live: add_live,
+            violated_or_deadlocked: false,
+            live_step_called: false,
+            policy_refused: false,
+        }
+    }
+
+    action run_flat_step(self, violate_or_deadlock: Bool) -> State {
+        require self.phase == 1 && self.has_liveness && (!is_gpu_engine(self.engine) || BUG_METAL_ACCEPTS_LIVENESS);
+        let add_live = if self.succ_in_model {
+            !self.succ_seen || !BUG_SKIP_SEEN_BACKEDGE
+        } else {
+            BUG_OUT_OF_MODEL_IN_LIVENESS
+        };
+        let call_live = !violate_or_deadlock;
+        let mat_ok = if call_live && self.parent_is_row {
+            !BUG_DUMMY_PARENT_IN_LIVENESS
+        } else {
+            self.parent_materialized
+        };
+        let sync_ok = if call_live && self.parent_is_row {
+            !BUG_DUMMY_PARENT_IN_LIVENESS
+        } else {
+            self.current_state_synced
+        };
+        State {
+            phase: 3,
+            parallel: self.parallel,
+            engine: self.engine,
+            has_liveness: self.has_liveness,
+            parent_is_row: self.parent_is_row,
+            parent_materialized: mat_ok,
+            current_state_synced: sync_ok,
+            flat_fallback: false,
+            flat_mutated_before_fallback: false,
+            succ_in_model: self.succ_in_model,
+            succ_seen: self.succ_seen,
+            succ_added_to_live: add_live,
+            violated_or_deadlocked: violate_or_deadlock,
+            live_step_called: call_live,
+            policy_refused: false,
+        }
+    }
+
+    action finish_after_fallback(self, violate_or_deadlock: Bool) -> State {
+        require self.phase == 2;
+        State {
+            phase: 3,
+            parallel: self.parallel,
+            engine: self.engine,
+            has_liveness: self.has_liveness,
+            parent_is_row: self.parent_is_row,
+            parent_materialized: self.parent_materialized,
+            current_state_synced: self.current_state_synced,
+            flat_fallback: self.flat_fallback,
+            flat_mutated_before_fallback: self.flat_mutated_before_fallback,
+            succ_in_model: self.succ_in_model,
+            succ_seen: self.succ_seen,
+            succ_added_to_live: self.succ_added_to_live,
+            violated_or_deadlocked: violate_or_deadlock,
+            live_step_called: !violate_or_deadlock,
+            policy_refused: false,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any parallel: Bool {
+                any engine in 0..=3 {
+                    any has_liveness: Bool {
+                        any parent_is_row: Bool {
+                            any succ_in_model: Bool {
+                                any succ_seen: Bool {
+                                    self.start_check(
+                                        parallel,
+                                        engine,
+                                        has_liveness,
+                                        parent_is_row,
+                                        succ_in_model,
+                                        succ_seen,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            any leaked: Bool {
+                self.trigger_fallback(leaked)
+            },
+            any violate_or_deadlock: Bool {
+                self.run_flat_step(violate_or_deadlock)
+            },
+            any violate_or_deadlock: Bool {
+                self.finish_after_fallback(violate_or_deadlock)
+            },
+        }
+    }
+
+    fn inv_no_dummy_state_in_liveness(self) -> Bool {
+        !self.live_step_called || (self.parent_materialized && self.current_state_synced)
+    }
+
+    fn inv_seen_edges_preserved(self) -> Bool {
+        !(self.phase == 3
+            && !self.policy_refused
+            && self.has_liveness
+            && !self.violated_or_deadlocked
+            && self.succ_in_model)
+            || self.succ_added_to_live
+    }
+
+    fn inv_out_of_model_excluded(self) -> Bool {
+        self.succ_in_model || !self.succ_added_to_live
+    }
+
+    fn inv_fallback_atomic(self) -> Bool {
+        !self.flat_fallback || !self.flat_mutated_before_fallback
+    }
+
+    fn inv_violation_or_deadlock_skips_liveness(self) -> Bool {
+        !self.violated_or_deadlocked || !self.live_step_called
+    }
+
+    fn inv_metal_refuses_liveness(self) -> Bool {
+        !(self.has_liveness && is_gpu_engine(self.engine) && self.phase == 3)
+            || self.policy_refused
+    }
+
+    fn inv_phase_shape(self) -> Bool {
+        (self.phase == 0 || self.phase == 1 || self.phase == 2 || self.phase == 3)
+            && (self.phase != 1
+                || (!self.policy_refused
+                    && self.has_liveness
+                    && !is_gpu_engine(self.engine)
+                    && (self.parent_is_row || (self.parent_materialized && self.current_state_synced))))
+            && (self.phase != 2
+                || (self.has_liveness
+                    && !is_gpu_engine(self.engine)
+                    && self.parent_materialized
+                    && self.current_state_synced
+                    && (!self.succ_in_model || self.succ_added_to_live)))
+    }
+
+    fn all_inductive(self) -> Bool {
+        self.inv_phase_shape()
+            && self.inv_no_dummy_state_in_liveness()
+            && self.inv_seen_edges_preserved()
+            && self.inv_out_of_model_excluded()
+            && self.inv_fallback_atomic()
+            && self.inv_violation_or_deadlock_skips_liveness()
+            && self.inv_metal_refuses_liveness()
+    }
+}
+
+model bug_skip_seen_backedge {
+    const BUG_SKIP_SEEN_BACKEDGE = true;
+    const BUG_DUMMY_PARENT_IN_LIVENESS = false;
+    const BUG_OUT_OF_MODEL_IN_LIVENESS = false;
+    const BUG_PARTIAL_FALLBACK_LEAK = false;
+    const BUG_METAL_ACCEPTS_LIVENESS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_seen_edges_preserved];
+    deadlock = false;
+    expect = invariant(State::inv_seen_edges_preserved);
+}
+
+model bug_dummy_parent_in_liveness {
+    const BUG_SKIP_SEEN_BACKEDGE = false;
+    const BUG_DUMMY_PARENT_IN_LIVENESS = true;
+    const BUG_OUT_OF_MODEL_IN_LIVENESS = false;
+    const BUG_PARTIAL_FALLBACK_LEAK = false;
+    const BUG_METAL_ACCEPTS_LIVENESS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_no_dummy_state_in_liveness];
+    deadlock = false;
+    expect = invariant(State::inv_no_dummy_state_in_liveness);
+}
+
+model bug_out_of_model_in_liveness {
+    const BUG_SKIP_SEEN_BACKEDGE = false;
+    const BUG_DUMMY_PARENT_IN_LIVENESS = false;
+    const BUG_OUT_OF_MODEL_IN_LIVENESS = true;
+    const BUG_PARTIAL_FALLBACK_LEAK = false;
+    const BUG_METAL_ACCEPTS_LIVENESS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_out_of_model_excluded];
+    deadlock = false;
+    expect = invariant(State::inv_out_of_model_excluded);
+}
+
+model bug_partial_fallback_leak {
+    const BUG_SKIP_SEEN_BACKEDGE = false;
+    const BUG_DUMMY_PARENT_IN_LIVENESS = false;
+    const BUG_OUT_OF_MODEL_IN_LIVENESS = false;
+    const BUG_PARTIAL_FALLBACK_LEAK = true;
+    const BUG_METAL_ACCEPTS_LIVENESS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_fallback_atomic];
+    deadlock = false;
+    expect = invariant(State::inv_fallback_atomic);
+}
+
+model bug_metal_accepts_liveness {
+    const BUG_SKIP_SEEN_BACKEDGE = false;
+    const BUG_DUMMY_PARENT_IN_LIVENESS = false;
+    const BUG_OUT_OF_MODEL_IN_LIVENESS = false;
+    const BUG_PARTIAL_FALLBACK_LEAK = false;
+    const BUG_METAL_ACCEPTS_LIVENESS = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_metal_refuses_liveness];
+    deadlock = false;
+    expect = invariant(State::inv_metal_refuses_liveness);
+}
+
+model fixed_flat_liveness_bridge {
+    const BUG_SKIP_SEEN_BACKEDGE = false;
+    const BUG_DUMMY_PARENT_IN_LIVENESS = false;
+    const BUG_OUT_OF_MODEL_IN_LIVENESS = false;
+    const BUG_PARTIAL_FALLBACK_LEAK = false;
+    const BUG_METAL_ACCEPTS_LIVENESS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::all_inductive,
+        State::inv_no_dummy_state_in_liveness,
+        State::inv_seen_edges_preserved,
+        State::inv_out_of_model_excluded,
+        State::inv_fallback_atomic,
+        State::inv_violation_or_deadlock_skips_liveness,
+        State::inv_metal_refuses_liveness,
+    ];
+    deadlock = false;
+    expect = ok;
+}

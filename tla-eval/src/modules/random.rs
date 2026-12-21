@@ -183,6 +183,7 @@ pub fn set_current_state(state: Option<(usize, u64, u32)>) {
         };
         slot.current =
             state.map(|(state_id, fingerprint, level)| (state_id, fingerprint as i64, level));
+        slot.initialized_for = None;
     });
 }
 

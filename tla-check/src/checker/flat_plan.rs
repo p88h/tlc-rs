@@ -78,7 +78,6 @@ impl Checker {
         note(self.continuation, "-continue");
         note(self.use_view, "-view");
         note(self.coverage, "-coverage");
-        note(self.liveness.is_some(), "temporal properties");
         found
     }
 
@@ -91,6 +90,11 @@ impl Checker {
         let has_perms = perms.as_deref().is_some_and(|list| !list.is_empty());
         if choice.kind == EngineKind::Metal && has_perms {
             return Err(vec!["symmetry on Metal GPU is not supported yet".into()]);
+        }
+        if choice.kind == EngineKind::Metal && self.liveness.is_some() {
+            return Err(vec![
+                "temporal properties on Metal GPU are not supported yet".into(),
+            ]);
         }
         let layout = self.tool.flat_layout(LAYOUT_SAMPLE)?;
         let symmetry = match perms.as_deref() {
@@ -110,6 +114,11 @@ impl Checker {
         if has_perms && (engine.owns_visited() || engine.prefers_level()) {
             return Err(vec![
                 "symmetry on level-batch GPU engines is not supported yet".into(),
+            ]);
+        }
+        if self.liveness.is_some() && (engine.owns_visited() || engine.prefers_level()) {
+            return Err(vec![
+                "temporal properties on level-batch GPU engines are not supported yet".into(),
             ]);
         }
         let slots = layout.slots();
@@ -197,6 +206,11 @@ impl Checker {
             .decode(&plan.row)
             .unwrap_or_else(|error| panic!("the flat queue holds a bad row: {error}"));
         current.state = Arc::new(StateMut::from_values(values));
+        tla_eval::modules::set_current_state(Some((
+            Arc::as_ptr(&current.state) as usize,
+            current.fingerprint,
+            current.level,
+        )));
         plan.row_live = false;
     }
 

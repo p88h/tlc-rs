@@ -175,7 +175,6 @@ impl Checker {
                     }
                 }
             };
-            let _ = prev_state.replace(Arc::clone(&current.state));
             let fingerprint = self.trace.record(current.loc).fingerprint;
             let level = self.trace.level(current.loc);
             tla_eval::modules::set_current_state(Some((
@@ -187,8 +186,7 @@ impl Checker {
             let before = self.generated;
             let mut handled = false;
             let mut outcome: Result<(), Thrown> = Ok(());
-            let mut successors = Vec::new();
-            let mut cause = {
+            let (mut cause, flat_successors) = {
                 let mut adapter = NextAdapter {
                     checker: &mut *self,
                     current: current.clone(),
@@ -203,14 +201,17 @@ impl Checker {
                         outcome = Err(error);
                     }
                 }
-                adapter.cause.take()
+                (adapter.cause.take(), adapter.successors)
             };
             let deadlocked = self.check_deadlock && before == self.generated;
-            if !handled || outcome.is_err() || deadlocked {
+            if !handled || outcome.is_err() || deadlocked || self.liveness.is_some() {
                 self.materialize(&mut current);
             }
+            let _ = prev_state.replace(Arc::clone(&current.state));
             let state = State::Mut(Arc::clone(&current.state));
-            if !handled {
+            let successors = if handled {
+                flat_successors
+            } else {
                 let mut adapter = NextAdapter {
                     checker: &mut *self,
                     current: current.clone(),
@@ -219,8 +220,8 @@ impl Checker {
                 };
                 outcome = catch_throwable(|| tool.get_next_states(&mut adapter, &state));
                 cause = adapter.cause.take();
-                successors = adapter.successors;
-            }
+                adapter.successors
+            };
             let sampled = match outcome {
                 Ok(()) => true,
                 Err(error) => self.worker_failed(&current, cause, error),
