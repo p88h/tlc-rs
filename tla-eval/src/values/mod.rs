@@ -8,6 +8,8 @@ mod fcn_lambda_apply;
 mod fcn_lambda_tests;
 pub mod fcn_params;
 mod lazy_cache;
+#[cfg(test)]
+mod lazy_shape_bench;
 pub mod lazy_value;
 #[cfg(test)]
 mod lazy_value_tests;
