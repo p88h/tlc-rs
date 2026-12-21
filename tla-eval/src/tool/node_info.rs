@@ -21,6 +21,8 @@ pub(crate) struct NodeInfo {
     pub flags: u8,
     pub let_pure_mask: u64,
     pub let_strict_mask: u64,
+    pub pure_params: Option<Box<[Nid]>>,
+    pub strict_if_concrete: Option<Box<crate::tool::strict_cond::StrictIfConcrete>>,
     pub let_plan: Option<crate::tool::direct_fcn::LetGuardPlan>,
     pub direct_fcn: Option<crate::tool::direct_fcn::DirectFcn>,
     pub bit_set: Option<crate::tool::bitset::BitSet64>,

@@ -91,7 +91,7 @@ impl Resolved {
         let collect_stats = crate::tool::ir_stats::requested();
         let substituted_ops = super::const_fold::collect_substituted_ops(&tool.sema);
         let mut stat_ops: Vec<(u32, String, bool)> = Vec::new();
-        let closed_pure = super::closed_pure::closed_lazy_nodes(tool, &substituted_ops);
+        let mut pure_lazy = super::closed_pure::closed_lazy_nodes(tool, &substituted_ops);
         for index in 0..tool.sema.node_count() {
             let node = Nid(index as u32);
             let kind = tool.sema.kind(node);
@@ -209,6 +209,22 @@ impl Resolved {
             } else {
                 (0, 0)
             };
+            let strict_if_concrete = match (strict_params, kind) {
+                (Some((_, _, base)), _) => super::strict_cond::strict_params_if_concrete(
+                    tool,
+                    node,
+                    &substituted_ops,
+                    base,
+                ),
+                (None, LET_IN_KIND) => super::strict_cond::let_mask_if_concrete(
+                    tool,
+                    node,
+                    &substituted_ops,
+                    let_pure_mask,
+                    let_strict_mask,
+                ),
+                _ => None,
+            };
             let let_plan = if kind == LET_IN_KIND {
                 super::direct_fcn::detect_let_plan(
                     tool,
@@ -280,7 +296,7 @@ impl Resolved {
             {
                 flags |= NODE_FLAG_TAIL_METHOD;
             }
-            if closed_pure.get(index).copied().unwrap_or(false) {
+            if pure_lazy.closed.get(index).copied().unwrap_or(false) {
                 flags |= NODE_FLAG_CLOSED_PURE;
             }
             info.push(NodeInfo {
@@ -296,6 +312,8 @@ impl Resolved {
                 flags,
                 let_pure_mask,
                 let_strict_mask,
+                pure_params: pure_lazy.params.remove(&node.0),
+                strict_if_concrete,
                 let_plan,
                 direct_fcn,
                 bit_set,
@@ -372,6 +390,8 @@ impl Resolved {
                 flags: item.flags,
                 let_pure_mask: item.let_pure_mask,
                 let_strict_mask: item.let_strict_mask,
+                pure_params: item.pure_params.clone(),
+                strict_if_concrete: item.strict_if_concrete.clone(),
                 let_plan: item.let_plan,
                 direct_fcn: item.direct_fcn,
                 bit_set: item.bit_set,

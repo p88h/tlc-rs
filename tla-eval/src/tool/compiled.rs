@@ -8,6 +8,7 @@ use crate::context::Context;
 use crate::state::State;
 use crate::tool::bitset::BitSet64;
 use crate::tool::eager_args::{eager_is_unobservable, pure_argument, pure_s0_pred_arg, EagerBail};
+use crate::tool::strict_cond::strict_mask_in;
 use crate::tool::{ir_stats, ToolInner};
 
 pub(super) const MAX_IR_ENV: usize = 24;
@@ -394,23 +395,25 @@ impl ToolInner {
             && !crate::callstack::recording_threads()
             && !crate::coverage::enabled()
         {
-            info.strict_params.map_or(0, |(_, _, m)| m)
+            info.strict_params.map_or(0, |(_, _, m)| {
+                strict_mask_in(info.strict_if_concrete.as_deref(), u64::from(m), c) as u8
+            })
         } else {
             0
         };
-        let mut replayable = true;
         for (k, &arg) in args.iter().enumerate() {
-            if pure_argument(self, arg, c, s0, s1, control) {
-                continue;
-            }
-            if (strict_mask & (1u8 << k)) == 0 {
+            if (strict_mask & (1u8 << k)) == 0 && !pure_argument(self, arg, c, s0, s1, control) {
                 if stats {
                     ir_stats::miss(op, ir_stats::MISS_IMPURE_ARG);
                 }
                 return Ok(None);
             }
-            replayable = false;
         }
+        let replayable = || {
+            args.iter().enumerate().all(|(k, &arg)| {
+                (strict_mask & (1u8 << k)) == 0 || pure_argument(self, arg, c, s0, s1, control)
+            })
+        };
         let mut env = EnvBuf::new();
         for &arg in args {
             let val = match self.eval_borrowed(arg, c, s0, s1, control)? {
@@ -423,7 +426,7 @@ impl ToolInner {
             if stats {
                 ir_stats::miss(op, ir_stats::MISS_NON_SCALAR_ARG);
             }
-            if replayable {
+            if replayable() {
                 return Ok(None);
             }
             let bail = EagerBail {
@@ -447,7 +450,7 @@ impl ToolInner {
                 if stats {
                     ir_stats::miss(op, ir_stats::MISS_BAIL);
                 }
-                if replayable {
+                if replayable() {
                     return Ok(None);
                 }
                 let bail = EagerBail {

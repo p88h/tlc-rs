@@ -4,6 +4,7 @@
 //! NOTICE.
 
 use std::any::Any;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use tla_sema::graph::Nid;
 use tla_value::error::{fail, VResult};
@@ -11,6 +12,7 @@ use tla_value::kind;
 use tla_value::{ExtKind, ExtValue, Fp64, MVPerm, Value, ValueExcept};
 
 use crate::context::Context;
+use crate::obj::Obj;
 use crate::state::State;
 use crate::tool::Tool;
 use crate::values::lazy_cache::LazyCache;
@@ -23,20 +25,34 @@ pub struct LazyValue {
     /// Só para imprimir o `<LAZY expr>`.
     tool: Tool,
     uncachable: bool,
-    s1_free: bool,
+    s1_free: AtomicU8,
     cache: LazyCache,
+}
+
+const S1_UNKNOWN: u8 = 0;
+const S1_FREE: u8 = 1;
+const S1_BOUND: u8 = 2;
+
+fn params_are_s1_free(con: &Context, params: &[Nid]) -> bool {
+    params.iter().all(|&param| match con.lookup_ref(param) {
+        Some(Obj::Value(value)) => match value {
+            Value::Ext(_) => LazyValue::of(value).is_some_and(LazyValue::is_s1_free),
+            Value::Undef | Value::Null => false,
+            _ => true,
+        },
+        _ => false,
+    })
 }
 
 impl LazyValue {
     /// `new LazyValue(expr, con, cachable, cm)`.
     pub fn new(tool: &Tool, expr: Nid, con: Context, cachable: bool) -> Value {
-        let s1_free = tool.info(expr).is_some_and(|info| info.is_closed_pure());
         Value::ext(LazyValue {
             expr,
             con,
             tool: tool.clone(),
             uncachable: !cachable,
-            s1_free,
+            s1_free: AtomicU8::new(S1_UNKNOWN),
             cache: LazyCache::default(),
         })
     }
@@ -53,6 +69,29 @@ impl LazyValue {
     #[inline]
     pub fn is_uncachable(&self) -> bool {
         self.uncachable
+    }
+
+    #[inline]
+    pub fn is_s1_free(&self) -> bool {
+        match self.s1_free.load(Ordering::Relaxed) {
+            S1_FREE => true,
+            S1_BOUND => false,
+            _ => self.find_s1_free(),
+        }
+    }
+
+    #[cold]
+    fn find_s1_free(&self) -> bool {
+        let free = self.tool.info(self.expr).is_some_and(|info| {
+            info.is_closed_pure()
+                || info
+                    .pure_params
+                    .as_deref()
+                    .is_some_and(|params| params_are_s1_free(&self.con, params))
+        });
+        let state = if free { S1_FREE } else { S1_BOUND };
+        self.s1_free.store(state, Ordering::Relaxed);
+        free
     }
 
     #[inline]
@@ -81,8 +120,8 @@ impl LazyValue {
             !self.is_uncachable(),
             "AssertionError: valor preguiçoso que não se guarda"
         );
-        self.cache
-            .store(value, s0, (!self.s1_free).then_some(s1), control);
+        let s1 = (s1.has_assigned() && !self.is_s1_free()).then_some(s1);
+        self.cache.store(value, s0, s1, control);
     }
 
     pub fn get_value(&self) -> Option<Value> {

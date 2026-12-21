@@ -170,6 +170,14 @@ impl ToolInner {
                 if appl.operands.is_empty() && !is_var && is_concrete(value) {
                     return Obj::Value(value.clone());
                 }
+                if appl.operands.is_empty()
+                    && !is_var
+                    && LazyValue::of(value).is_some_and(LazyValue::is_s1_free)
+                    && !crate::callstack::recording_threads()
+                    && !crate::coverage::enabled()
+                {
+                    return Obj::Value(value.clone());
+                }
             }
             return Obj::Value(LazyValue::new(&self.handle(), expr, c.clone(), cachable));
         }

@@ -14,6 +14,7 @@ use crate::obj::Obj;
 use crate::opcode::*;
 use crate::state::State;
 use crate::tool::eager_args::eager_is_unobservable;
+use crate::tool::strict_cond::strict_mask_in;
 use crate::tool::ToolInner;
 use crate::values::{LazyValue, MethodValue};
 
@@ -129,7 +130,11 @@ impl ToolInner {
                                 && !crate::coverage::enabled()
                             {
                                 let eager = if eager_is_unobservable(s0, s1) {
-                                    strict_mask
+                                    strict_mask_in(
+                                        info.strict_if_concrete.as_deref(),
+                                        u64::from(strict_mask),
+                                        c,
+                                    ) as u8
                                 } else {
                                     0
                                 };

@@ -54,6 +54,9 @@ mod state_ir_inline;
 mod state_ir_val;
 mod state_ir_val_compile;
 mod strict_analysis;
+mod strict_cond;
+#[cfg(test)]
+mod strict_cond_tests;
 mod type_infer;
 
 use std::collections::{HashMap, HashSet};

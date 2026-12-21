@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 use tla_sema::ast::*;
@@ -32,7 +33,8 @@ pub(super) fn detect_strict_params(
         arr[i] = p;
     }
     let mut mask = 0u64;
-    let _ = scan_infallible_prefix_u64(tool, def.body, params, u64::MAX, &mut mask, substituted);
+    let leaves = Leaves::strict(substituted);
+    let _ = scan_infallible_prefix_u64(tool, def.body, params, u64::MAX, &mut mask, leaves);
     Some((params.len() as u8, arr, mask as u8))
 }
 
@@ -64,30 +66,39 @@ pub(super) fn detect_let_masks(
     if pure_mask == 0 {
         return (0, 0);
     }
-    let mut strict_mask = 0u64;
-    let _ = scan_infallible_prefix_u64(
+    let strict_mask = let_strict_mask(
         tool,
         let_in.body,
         defs,
         pure_mask,
-        &mut strict_mask,
-        substituted,
+        Leaves::strict(substituted),
     );
-    for idx in (0..cap).rev() {
+    (pure_mask, strict_mask)
+}
+
+pub(super) fn let_strict_mask(
+    tool: &ToolInner,
+    body: Nid,
+    defs: &[Nid],
+    pure_mask: u64,
+    leaves: Leaves<'_>,
+) -> u64 {
+    let mut strict_mask = 0u64;
+    let _ = scan_infallible_prefix_u64(tool, body, defs, pure_mask, &mut strict_mask, leaves);
+    for idx in (0..defs.len()).rev() {
         if (strict_mask & (1u64 << idx)) != 0 {
-            let body = tool.sema.op_def(defs[idx]).body;
+            let def_body = tool.sema.op_def(defs[idx]).body;
             let _ = scan_infallible_prefix_u64(
                 tool,
-                body,
+                def_body,
                 &defs[..idx],
                 pure_mask,
                 &mut strict_mask,
-                substituted,
+                leaves,
             );
         }
     }
-    strict_mask &= pure_mask;
-    (pure_mask, strict_mask)
+    strict_mask & pure_mask
 }
 
 pub(super) fn is_pure_method_sig(sig: &str) -> bool {
@@ -111,20 +122,45 @@ fn is_pure_s0_expr(
     let scope = Scope {
         params: None,
         substituted,
+        free: None,
     };
     is_pure_in_scope(tool, node, prior_lets, pure_mask, 0, scope)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Leaves<'a> {
+    pub substituted: &'a HashSet<Nid>,
+    pub params: Option<&'a RefCell<Vec<Nid>>>,
+}
+
+impl<'a> Leaves<'a> {
+    pub(super) fn strict(substituted: &'a HashSet<Nid>) -> Leaves<'a> {
+        Leaves {
+            substituted,
+            params: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Scope<'a> {
     pub params: Option<&'a [Nid]>,
     pub substituted: &'a HashSet<Nid>,
+    pub free: Option<&'a RefCell<Vec<Nid>>>,
 }
 
 impl Scope<'_> {
     fn refuses(&self, op: Nid, op_kind: i32) -> bool {
         match op_kind {
-            FORMAL_PARAM_KIND => self.params.is_some_and(|params| !params.contains(&op)),
+            FORMAL_PARAM_KIND => match (self.params, self.free) {
+                (Some(params), _) if params.contains(&op) => false,
+                (Some(_), Some(free)) => {
+                    free.borrow_mut().push(op);
+                    false
+                }
+                (Some(_), None) => true,
+                (None, _) => false,
+            },
             VARIABLE_DECL_KIND | CONSTANT_DECL_KIND => self.substituted.contains(&op),
             _ => false,
         }
@@ -292,7 +328,7 @@ pub(super) fn scan_infallible_prefix_u64(
     targets: &[Nid],
     eligible_mask: u64,
     mask: &mut u64,
-    substituted: &HashSet<Nid>,
+    leaves: Leaves<'_>,
 ) -> bool {
     if expr.is_null() {
         return false;
@@ -305,7 +341,7 @@ pub(super) fn scan_infallible_prefix_u64(
             targets,
             eligible_mask,
             mask,
-            substituted,
+            leaves,
         ),
         OP_APPL_KIND => {
             let appl = tool.sema.op_appl(expr);
@@ -318,7 +354,7 @@ pub(super) fn scan_infallible_prefix_u64(
                     }
                     return false;
                 }
-                return is_infallible_leaf(tool, appl.operator, substituted);
+                return is_infallible_leaf(tool, appl.operator, leaves);
             }
             match opcode {
                 OPCODE_CL | OPCODE_DL | OPCODE_LAND | OPCODE_LOR | OPCODE_IMPLIES | OPCODE_ITE
@@ -330,7 +366,7 @@ pub(super) fn scan_infallible_prefix_u64(
                             targets,
                             eligible_mask,
                             mask,
-                            substituted,
+                            leaves,
                         );
                     }
                     false
@@ -346,7 +382,7 @@ pub(super) fn scan_infallible_prefix_u64(
                                     targets,
                                     eligible_mask,
                                     mask,
-                                    substituted,
+                                    leaves,
                                 );
                             }
                         }
@@ -361,7 +397,7 @@ pub(super) fn scan_infallible_prefix_u64(
                         targets,
                         eligible_mask,
                         mask,
-                        substituted,
+                        leaves,
                     );
                     false
                 }
@@ -371,7 +407,7 @@ pub(super) fn scan_infallible_prefix_u64(
                     targets,
                     eligible_mask,
                     mask,
-                    substituted,
+                    leaves,
                 ),
                 OPCODE_RC => {
                     let values: Vec<Nid> = appl
@@ -385,7 +421,7 @@ pub(super) fn scan_infallible_prefix_u64(
                         targets,
                         eligible_mask,
                         mask,
-                        substituted,
+                        leaves,
                     ) && values.len() == appl.operands.len()
                 }
                 _ => {
@@ -397,7 +433,7 @@ pub(super) fn scan_infallible_prefix_u64(
                             targets,
                             eligible_mask,
                             mask,
-                            substituted,
+                            leaves,
                         );
                     }
                     false
@@ -414,19 +450,13 @@ fn scan_ordered_seq(
     targets: &[Nid],
     eligible_mask: u64,
     mask: &mut u64,
-    substituted: &HashSet<Nid>,
+    leaves: Leaves<'_>,
 ) -> bool {
     let mut max_new: Option<u32> = None;
     for elem in elems {
         let mut elem_mask = 0u64;
-        let complete = scan_infallible_prefix_u64(
-            tool,
-            elem,
-            targets,
-            eligible_mask,
-            &mut elem_mask,
-            substituted,
-        );
+        let complete =
+            scan_infallible_prefix_u64(tool, elem, targets, eligible_mask, &mut elem_mask, leaves);
         let new_bits = elem_mask & !*mask;
         if new_bits != 0 {
             if max_new.is_some_and(|max| new_bits.trailing_zeros() <= max) {
@@ -442,11 +472,15 @@ fn scan_ordered_seq(
     true
 }
 
-fn is_infallible_leaf(tool: &ToolInner, op: Nid, substituted: &HashSet<Nid>) -> bool {
+fn is_infallible_leaf(tool: &ToolInner, op: Nid, leaves: Leaves<'_>) -> bool {
     match tool.sema.kind(op) {
-        VARIABLE_DECL_KIND => !substituted.contains(&op),
+        VARIABLE_DECL_KIND => !leaves.substituted.contains(&op),
+        FORMAL_PARAM_KIND => leaves.params.is_some_and(|params| {
+            params.borrow_mut().push(op);
+            true
+        }),
         CONSTANT_DECL_KIND => {
-            !substituted.contains(&op)
+            !leaves.substituted.contains(&op)
                 && matches!(
                     tool.lookup(op, &Context::empty(), false),
                     Obj::Value(value) if !matches!(value, Value::Ext(_) | Value::Undef | Value::Null)

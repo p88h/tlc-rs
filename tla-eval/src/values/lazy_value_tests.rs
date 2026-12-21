@@ -37,6 +37,8 @@ P == LET a == Print(\"lazy-p\", x + 1) IN a + a + a = 3
 Q == LET a == Print(\"lazy-q\", {x + 2}) IN (a \\cup a) \\ a = {}
 R == LET a == Print(\"lazy-r\", x + 1) IN a + a = 2
 S == LET b == x + 6 IN b = 6
+T(p) == LET c == x + p IN c = p
+U == T(1)
 ====
 ";
 
@@ -48,7 +50,7 @@ fn load() -> (Tool, State) {
     let source = SpecSource {
         spec_dir: dir.clone(),
         root_name: "LazyCell".to_string(),
-        config_text: "INIT Init\nNEXT Next\nINVARIANT P\nINVARIANT Q\nINVARIANT R\nINVARIANT S\n"
+        config_text: "INIT Init\nNEXT Next\nINVARIANT P\nINVARIANT Q\nINVARIANT R\nINVARIANT S\nINVARIANT U\n"
             .to_string(),
         standard_modules: None,
     };
@@ -217,6 +219,36 @@ fn a_closed_pure_lazy_value_ignores_only_the_next_state() {
         assert_eq!(hit(&state, &other, eval_control::CLEAR), next_hit);
         assert_eq!(hit(&other, &state, eval_control::CLEAR), None);
         assert_eq!(hit(&state, &state, eval_control::ENABLED), None);
+    }
+}
+
+#[test]
+fn a_parameter_lazy_value_ignores_the_next_state_only_for_safe_bindings() {
+    let _gate = tla_intern::exclusive();
+    let (tool, _) = load();
+    let pred = lock(&tool.spec).invariants[4].0.pred;
+    let op = tool.sema.op_appl(pred).operator;
+    let def = tool.sema.op_def(op);
+    let param = def.params.as_deref().expect("params")[0];
+    let Data::LetIn(let_in) = &tool.sema.node(def.body).data else {
+        panic!("LET expected")
+    };
+    let body = tool.sema.op_def(let_in.op_defs[0]).body;
+    let printing = LazyValue::new(&tool, let_body(&tool, 0), Context::empty(), true);
+    let closed = LazyValue::new(&tool, let_body(&tool, 3), Context::empty(), true);
+    for (binding, free) in [
+        (Some(Value::Int(1)), true),
+        (Some(closed), true),
+        (Some(printing), false),
+        (None, false),
+    ] {
+        let con = match binding {
+            Some(value) => Context::empty().cons(param, Obj::Value(value)),
+            None => Context::empty(),
+        };
+        let value = LazyValue::new(&tool, body, con, true);
+        let lazy = LazyValue::of(&value).expect("lazy");
+        assert_eq!(lazy.is_s1_free(), free);
     }
 }
 
