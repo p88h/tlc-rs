@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::collections::HashSet;
+
 use tla_sema::ast::*;
 use tla_sema::graph::{Data, Nid};
 use tla_value::Value;
@@ -9,7 +12,11 @@ use crate::values::MethodValue;
 
 use super::ToolInner;
 
-pub(super) fn detect_strict_params(tool: &ToolInner, op_def: Nid) -> Option<(u8, [Nid; 8], u8)> {
+pub(super) fn detect_strict_params(
+    tool: &ToolInner,
+    op_def: Nid,
+    substituted: &HashSet<Nid>,
+) -> Option<(u8, [Nid; 8], u8)> {
     let def = tool.sema.op_def(op_def);
     let params = def.params.as_deref()?;
     if params.is_empty() || params.len() > 8 {
@@ -18,7 +25,7 @@ pub(super) fn detect_strict_params(tool: &ToolInner, op_def: Nid) -> Option<(u8,
     if params.iter().any(|&p| tool.sema.arity(p) != 0) {
         return None;
     }
-    if !is_pure_s0_expr(tool, def.body, &[], 0, 0) {
+    if !is_pure_s0_expr(tool, def.body, &[], 0, substituted) {
         return None;
     }
     let mut arr = [Nid::NULL; 8];
@@ -26,11 +33,16 @@ pub(super) fn detect_strict_params(tool: &ToolInner, op_def: Nid) -> Option<(u8,
         arr[i] = p;
     }
     let mut mask = 0u64;
-    let _ = scan_infallible_prefix_u64(tool, def.body, params, u64::MAX, &mut mask);
+    let leaves = Leaves::strict(substituted);
+    let _ = scan_infallible_prefix_u64(tool, def.body, params, u64::MAX, &mut mask, leaves);
     Some((params.len() as u8, arr, mask as u8))
 }
 
-pub(super) fn detect_let_masks(tool: &ToolInner, let_node: Nid) -> (u64, u64) {
+pub(super) fn detect_let_masks(
+    tool: &ToolInner,
+    let_node: Nid,
+    substituted: &HashSet<Nid>,
+) -> (u64, u64) {
     let Data::LetIn(let_in) = &tool.sema.node(let_node).data else {
         return (0, 0);
     };
@@ -45,7 +57,7 @@ pub(super) fn detect_let_masks(tool: &ToolInner, let_node: Nid) -> (u64, u64) {
             let body = tool.sema.op_def(op_def).body;
             if !body.is_null()
                 && tool.sema.node(body).lvl.level <= VARIABLE_LEVEL
-                && is_pure_s0_expr(tool, body, &defs[..idx], pure_mask, 0)
+                && is_pure_s0_expr(tool, body, &defs[..idx], pure_mask, substituted)
             {
                 pure_mask |= 1u64 << idx;
             }
@@ -54,17 +66,39 @@ pub(super) fn detect_let_masks(tool: &ToolInner, let_node: Nid) -> (u64, u64) {
     if pure_mask == 0 {
         return (0, 0);
     }
+    let strict_mask = let_strict_mask(
+        tool,
+        let_in.body,
+        defs,
+        pure_mask,
+        Leaves::strict(substituted),
+    );
+    (pure_mask, strict_mask)
+}
+
+pub(super) fn let_strict_mask(
+    tool: &ToolInner,
+    body: Nid,
+    defs: &[Nid],
+    pure_mask: u64,
+    leaves: Leaves<'_>,
+) -> u64 {
     let mut strict_mask = 0u64;
-    let _ = scan_infallible_prefix_u64(tool, let_in.body, defs, pure_mask, &mut strict_mask);
-    for idx in (0..cap).rev() {
+    let _ = scan_infallible_prefix_u64(tool, body, defs, pure_mask, &mut strict_mask, leaves);
+    for idx in (0..defs.len()).rev() {
         if (strict_mask & (1u64 << idx)) != 0 {
-            let body = tool.sema.op_def(defs[idx]).body;
-            let _ =
-                scan_infallible_prefix_u64(tool, body, &defs[..idx], pure_mask, &mut strict_mask);
+            let def_body = tool.sema.op_def(defs[idx]).body;
+            let _ = scan_infallible_prefix_u64(
+                tool,
+                def_body,
+                &defs[..idx],
+                pure_mask,
+                &mut strict_mask,
+                leaves,
+            );
         }
     }
-    strict_mask &= pure_mask;
-    (pure_mask, strict_mask)
+    strict_mask & pure_mask
 }
 
 pub(super) fn is_pure_method_sig(sig: &str) -> bool {
@@ -83,19 +117,66 @@ fn is_pure_s0_expr(
     node: Nid,
     prior_lets: &[Nid],
     pure_mask: u64,
+    substituted: &HashSet<Nid>,
+) -> bool {
+    let scope = Scope {
+        params: None,
+        substituted,
+    };
+    is_pure_in_scope(tool, node, prior_lets, pure_mask, 0, scope)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Leaves<'a> {
+    pub substituted: &'a HashSet<Nid>,
+    pub params: Option<&'a RefCell<Vec<Nid>>>,
+}
+
+impl<'a> Leaves<'a> {
+    pub(super) fn strict(substituted: &'a HashSet<Nid>) -> Leaves<'a> {
+        Leaves {
+            substituted,
+            params: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Scope<'a> {
+    pub params: Option<&'a [Nid]>,
+    pub substituted: &'a HashSet<Nid>,
+}
+
+impl Scope<'_> {
+    fn refuses(&self, op: Nid, op_kind: i32) -> bool {
+        match op_kind {
+            FORMAL_PARAM_KIND => self.params.is_some_and(|params| !params.contains(&op)),
+            VARIABLE_DECL_KIND | CONSTANT_DECL_KIND => self.substituted.contains(&op),
+            _ => false,
+        }
+    }
+}
+
+pub(super) fn is_pure_in_scope(
+    tool: &ToolInner,
+    node: Nid,
+    prior_lets: &[Nid],
+    pure_mask: u64,
     depth: usize,
+    scope: Scope<'_>,
 ) -> bool {
     if node.is_null() || depth > 28 {
         return false;
     }
     match tool.sema.kind(node) {
         NUMERAL_KIND | DECIMAL_KIND | STRING_KIND => true,
-        LABEL_KIND => is_pure_s0_expr(
+        LABEL_KIND => is_pure_in_scope(
             tool,
             tool.sema.label_body(node),
             prior_lets,
             pure_mask,
             depth + 1,
+            scope,
         ),
         LET_IN_KIND => match &tool.sema.node(node).data {
             Data::LetIn(let_in) => {
@@ -108,15 +189,27 @@ fn is_pure_s0_expr(
                         return false;
                     }
                     let d_body = tool.sema.op_def(d).body;
-                    if !is_pure_s0_expr(tool, d_body, &let_in.op_defs[..i], inner_mask, depth + 1)
-                        && !is_pure_s0_expr(tool, d_body, prior_lets, pure_mask, depth + 1)
+                    if !is_pure_in_scope(
+                        tool,
+                        d_body,
+                        &let_in.op_defs[..i],
+                        inner_mask,
+                        depth + 1,
+                        scope,
+                    ) && !is_pure_in_scope(tool, d_body, prior_lets, pure_mask, depth + 1, scope)
                     {
                         return false;
                     }
                     inner_mask |= 1u64 << i;
                 }
-                is_pure_s0_expr(tool, let_in.body, &let_in.op_defs, inner_mask, depth + 1)
-                    || is_pure_s0_expr(tool, let_in.body, prior_lets, pure_mask, depth + 1)
+                is_pure_in_scope(
+                    tool,
+                    let_in.body,
+                    &let_in.op_defs,
+                    inner_mask,
+                    depth + 1,
+                    scope,
+                ) || is_pure_in_scope(tool, let_in.body, prior_lets, pure_mask, depth + 1, scope)
             }
             _ => false,
         },
@@ -137,17 +230,25 @@ fn is_pure_s0_expr(
                             return false;
                         }
                         if !pair_args[0].is_null()
-                            && !is_pure_s0_expr(
+                            && !is_pure_in_scope(
                                 tool,
                                 pair_args[0],
                                 prior_lets,
                                 pure_mask,
                                 depth + 1,
+                                scope,
                             )
                         {
                             return false;
                         }
-                        if !is_pure_s0_expr(tool, pair_args[1], prior_lets, pure_mask, depth + 1) {
+                        if !is_pure_in_scope(
+                            tool,
+                            pair_args[1],
+                            prior_lets,
+                            pure_mask,
+                            depth + 1,
+                            scope,
+                        ) {
                             return false;
                         }
                     }
@@ -173,8 +274,13 @@ fn is_pure_s0_expr(
                             }
                             Obj::Node(n) if n == appl.operator => {
                                 if op_kind == USER_DEFINED_OP_KIND {
-                                    let body = tool.sema.op_def(appl.operator).body;
-                                    if !is_pure_s0_expr(tool, body, &[], 0, depth + 1) {
+                                    let def = tool.sema.op_def(appl.operator);
+                                    let params = def.params.as_deref().unwrap_or(&[]);
+                                    let inner = Scope {
+                                        params: scope.params.map(|_| params),
+                                        ..scope
+                                    };
+                                    if !is_pure_in_scope(tool, def.body, &[], 0, depth + 1, inner) {
                                         return false;
                                     }
                                 } else if !matches!(
@@ -183,7 +289,8 @@ fn is_pure_s0_expr(
                                         | VARIABLE_DECL_KIND
                                         | CONSTANT_DECL_KIND
                                         | BOUND_SYMBOL_KIND
-                                ) {
+                                ) || scope.refuses(appl.operator, op_kind)
+                                {
                                     return false;
                                 }
                             }
@@ -195,11 +302,11 @@ fn is_pure_s0_expr(
             }
             appl.ranges
                 .iter()
-                .all(|&r| is_pure_s0_expr(tool, r, prior_lets, pure_mask, depth + 1))
+                .all(|&r| is_pure_in_scope(tool, r, prior_lets, pure_mask, depth + 1, scope))
                 && appl
                     .operands
                     .iter()
-                    .all(|&o| is_pure_s0_expr(tool, o, prior_lets, pure_mask, depth + 1))
+                    .all(|&o| is_pure_in_scope(tool, o, prior_lets, pure_mask, depth + 1, scope))
         }
         _ => false,
     }
@@ -211,6 +318,7 @@ pub(super) fn scan_infallible_prefix_u64(
     targets: &[Nid],
     eligible_mask: u64,
     mask: &mut u64,
+    leaves: Leaves<'_>,
 ) -> bool {
     if expr.is_null() {
         return false;
@@ -223,6 +331,7 @@ pub(super) fn scan_infallible_prefix_u64(
             targets,
             eligible_mask,
             mask,
+            leaves,
         ),
         OP_APPL_KIND => {
             let appl = tool.sema.op_appl(expr);
@@ -235,18 +344,20 @@ pub(super) fn scan_infallible_prefix_u64(
                     }
                     return false;
                 }
-                let okind = tool.sema.kind(appl.operator);
-                return matches!(
-                    okind,
-                    VARIABLE_DECL_KIND | CONSTANT_DECL_KIND | FORMAL_PARAM_KIND
-                );
+                return is_infallible_leaf(tool, appl.operator, leaves);
             }
             match opcode {
                 OPCODE_CL | OPCODE_DL | OPCODE_LAND | OPCODE_LOR | OPCODE_IMPLIES | OPCODE_ITE
                 | OPCODE_LNOT | OPCODE_DOMAIN | OPCODE_SUBSET | OPCODE_RS => {
                     if let Some(&first) = appl.operands.first() {
-                        let _ =
-                            scan_infallible_prefix_u64(tool, first, targets, eligible_mask, mask);
+                        let _ = scan_infallible_prefix_u64(
+                            tool,
+                            first,
+                            targets,
+                            eligible_mask,
+                            mask,
+                            leaves,
+                        );
                     }
                     false
                 }
@@ -261,6 +372,7 @@ pub(super) fn scan_infallible_prefix_u64(
                                     targets,
                                     eligible_mask,
                                     mask,
+                                    leaves,
                                 );
                             }
                         }
@@ -275,6 +387,7 @@ pub(super) fn scan_infallible_prefix_u64(
                         targets,
                         eligible_mask,
                         mask,
+                        leaves,
                     );
                     false
                 }
@@ -284,6 +397,7 @@ pub(super) fn scan_infallible_prefix_u64(
                     targets,
                     eligible_mask,
                     mask,
+                    leaves,
                 ),
                 OPCODE_RC => {
                     let values: Vec<Nid> = appl
@@ -291,8 +405,14 @@ pub(super) fn scan_infallible_prefix_u64(
                         .iter()
                         .map_while(|&pair_node| record_field_value(tool, pair_node))
                         .collect();
-                    scan_ordered_seq(tool, values.iter().copied(), targets, eligible_mask, mask)
-                        && values.len() == appl.operands.len()
+                    scan_ordered_seq(
+                        tool,
+                        values.iter().copied(),
+                        targets,
+                        eligible_mask,
+                        mask,
+                        leaves,
+                    ) && values.len() == appl.operands.len()
                 }
                 _ => {
                     if opcode == 0 && appl.operands.len() <= 2 && is_method_op(tool, appl.operator)
@@ -303,6 +423,7 @@ pub(super) fn scan_infallible_prefix_u64(
                             targets,
                             eligible_mask,
                             mask,
+                            leaves,
                         );
                     }
                     false
@@ -319,12 +440,13 @@ fn scan_ordered_seq(
     targets: &[Nid],
     eligible_mask: u64,
     mask: &mut u64,
+    leaves: Leaves<'_>,
 ) -> bool {
     let mut max_new: Option<u32> = None;
     for elem in elems {
         let mut elem_mask = 0u64;
         let complete =
-            scan_infallible_prefix_u64(tool, elem, targets, eligible_mask, &mut elem_mask);
+            scan_infallible_prefix_u64(tool, elem, targets, eligible_mask, &mut elem_mask, leaves);
         let new_bits = elem_mask & !*mask;
         if new_bits != 0 {
             if max_new.is_some_and(|max| new_bits.trailing_zeros() <= max) {
@@ -340,6 +462,24 @@ fn scan_ordered_seq(
     true
 }
 
+fn is_infallible_leaf(tool: &ToolInner, op: Nid, leaves: Leaves<'_>) -> bool {
+    match tool.sema.kind(op) {
+        VARIABLE_DECL_KIND => !leaves.substituted.contains(&op),
+        FORMAL_PARAM_KIND => leaves.params.is_some_and(|params| {
+            params.borrow_mut().push(op);
+            true
+        }),
+        CONSTANT_DECL_KIND => {
+            !leaves.substituted.contains(&op)
+                && matches!(
+                    tool.lookup(op, &Context::empty(), false),
+                    Obj::Value(value) if !matches!(value, Value::Ext(_) | Value::Undef | Value::Null)
+                )
+        }
+        _ => false,
+    }
+}
+
 fn record_field_value(tool: &ToolInner, pair_node: Nid) -> Option<Nid> {
     if tool.sema.kind(pair_node) != OP_APPL_KIND {
         return None;
@@ -352,80 +492,4 @@ fn record_field_value(tool: &ToolInner, pair_node: Nid) -> Option<Nid> {
 
 fn is_method_op(tool: &ToolInner, op: Nid) -> bool {
     matches!(tool.tool_object(op), Some(Obj::Value(val)) if MethodValue::of(&val).is_some())
-}
-
-pub(super) fn is_non_branching_guard(tool: &ToolInner, node: Nid) -> bool {
-    if tool.sema.kind(node) != OP_APPL_KIND {
-        return false;
-    }
-    matches!(
-        tool.op_code_of(tool.sema.op_appl(node).operator),
-        OPCODE_LNOT
-            | OPCODE_EQ
-            | OPCODE_NOTEQ
-            | OPCODE_IN
-            | OPCODE_NOTIN
-            | OPCODE_SUBSETEQ
-            | OPCODE_BF
-            | OPCODE_RS
-            | OPCODE_ENABLED
-    )
-}
-
-pub(super) fn expr_uses_only_mask(
-    tool: &ToolInner,
-    node: Nid,
-    defs: &[Nid],
-    allowed: u64,
-    depth: usize,
-) -> bool {
-    if node.is_null() || depth > 24 {
-        return false;
-    }
-    match tool.sema.kind(node) {
-        NUMERAL_KIND | DECIMAL_KIND | STRING_KIND => true,
-        LABEL_KIND => {
-            expr_uses_only_mask(tool, tool.sema.label_body(node), defs, allowed, depth + 1)
-        }
-        OP_APPL_KIND => {
-            let appl = tool.sema.op_appl(node);
-            if let Some(pos) = defs.iter().position(|&d| d == appl.operator) {
-                if (allowed & (1u64 << pos)) == 0 {
-                    return false;
-                }
-            }
-            appl.ranges
-                .iter()
-                .all(|&r| expr_uses_only_mask(tool, r, defs, allowed, depth + 1))
-                && appl
-                    .operands
-                    .iter()
-                    .all(|&o| expr_uses_only_mask(tool, o, defs, allowed, depth + 1))
-        }
-        LET_IN_KIND => match &tool.sema.node(node).data {
-            Data::LetIn(li) => {
-                expr_uses_only_mask(tool, li.body, defs, allowed, depth + 1)
-                    && li.op_defs.iter().all(|&d| {
-                        expr_uses_only_mask(
-                            tool,
-                            tool.sema.op_def(d).body,
-                            defs,
-                            allowed,
-                            depth + 1,
-                        )
-                    })
-            }
-            _ => false,
-        },
-        SUBST_IN_KIND | AP_SUBST_IN_KIND => match &tool.sema.node(node).data {
-            Data::SubstIn(s) | Data::ApSubstIn(s) => {
-                expr_uses_only_mask(tool, s.body, defs, allowed, depth + 1)
-                    && s.substs
-                        .iter()
-                        .all(|sub| expr_uses_only_mask(tool, sub.expr, defs, allowed, depth + 1))
-            }
-            _ => false,
-        },
-        _ => false,
-    }
 }
