@@ -10,7 +10,9 @@ use super::options::{canonical, positive, usage, Options};
 use super::{DEFAULT_CORPUS, DEFAULT_OUT};
 use crate::app::cli_check::parse_labels;
 use crate::app::jar::verify_pinned_jar;
-use crate::app::liveness_check::{describe, LivenessChecker};
+use crate::app::liveness_check::{
+    absent_from, describe, parse_fps, unmeasured, LivenessChecker, DEFAULT_FPS,
+};
 use crate::app::selection::select;
 use crate::domain::errors::{Result, XtaskError};
 use crate::domain::ports::CorpusSource;
@@ -31,6 +33,7 @@ pub(super) const LIVENESS_CHECK_FLAGS: &[&str] = &[
     "timeout-secs",
     "filter",
     "limit",
+    "fps",
 ];
 
 const DEFAULT_CENSUS: &str = "golden/check-census.tsv";
@@ -62,11 +65,15 @@ pub(super) fn liveness_check(options: &Options) -> Result<()> {
     let corpus_root = canonical(&options.path_or("corpus", DEFAULT_CORPUS))?;
     let census = parse_labels(&read(&options.path_or("census", DEFAULT_CENSUS))?);
     let exclusions = parse_labels(&read(&options.path_or("exclusions", DEFAULT_EXCLUSIONS))?);
-    let cases = select(
-        FsCorpus.discover(&corpus_root)?.cases,
-        options.get("filter"),
-        options.number("limit")?,
-    );
+    let fps = match options.get("fps") {
+        None => DEFAULT_FPS.to_vec(),
+        Some(text) => parse_fps(text).map_err(|e| usage(e.to_string()))?,
+    };
+    let discovered = FsCorpus.discover(&corpus_root)?.cases;
+    let absent = absent_from(&census, &discovered);
+    let limit = options.number("limit")?;
+    let filtered = options.get("filter").is_some() || limit.is_some();
+    let cases = select(discovered, options.get("filter"), limit);
     let sandboxer = FsSandboxer::new(work);
     let lncheck = match options.get("lncheck") {
         None => "final",
@@ -88,6 +95,7 @@ pub(super) fn liveness_check(options: &Options) -> Result<()> {
         } else {
             Some(lncheck)
         },
+        fps: &fps,
     };
     let verbose = std::env::var_os("TLARS_PROGRESS").is_some();
     let mut progress = |id: &str| {
@@ -95,16 +103,21 @@ pub(super) fn liveness_check(options: &Options) -> Result<()> {
             eprintln!("{id}");
         }
     };
-    let report = checker.check(&cases, &census, &exclusions, &mut progress)?;
+    let mut report = checker.check(&cases, &census, &exclusions, &mut progress)?;
+    report.absent = absent;
     println!("{}", describe(&report));
-    if !report.different.is_empty() || !report.incomplete.is_empty() {
+    if !report.different.is_empty() || !report.incomplete.is_empty() || !report.stale.is_empty() {
         return Err(XtaskError::Process(format!(
-            "o binário difere do jar em {} spec(s) de liveness e não termina em {}; veja acima",
+            "o binário difere do jar em {} spec(s) de liveness, não termina em {} e tem {} exclusão(ões) vencida(s); veja acima",
             report.different.len(),
-            report.incomplete.len()
+            report.incomplete.len(),
+            report.stale.len()
         )));
     }
-    Ok(())
+    match unmeasured(&report, filtered) {
+        Some(message) => Err(XtaskError::Process(message)),
+        None => Ok(()),
+    }
 }
 
 fn read(path: &Path) -> Result<String> {

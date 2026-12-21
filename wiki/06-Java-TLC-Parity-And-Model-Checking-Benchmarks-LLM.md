@@ -23,7 +23,7 @@ HOW_MUCH=tla_case_states=10800,tla_case_vars=37,tla_case_invariants=12,tla_case_
 | `xtask eval-check` | `297` evaluator & `ENABLED` pairs | `297/297` identical |
 | `xtask check-check` | `267` BFS/DFID search summaries | `267/267` identical |
 | `xtask cli-check --binary target/release/tlc-rs` | `295` corpus + `87` directed + `10` help | `392/392` identical |
-| `xtask liveness-check --jar .refs/tla2tools.jar` | `27` temporal `WF`/`SF` tableau specs | `27/27` identical |
+| `xtask liveness-check --jar .refs/tla2tools.jar` | `27` temporal `WF`/`SF` tableau specs at `-fp 0,3,12,46` | `104/104` runs identical (`4` spec/fp pairs excluded) |
 | `xtask pcal-port` / `pcal-labels` / `pcal-ast-raw` / `pcal-gen` / `pcal-crc` | `93` PlusCal specs | `0` regressions |
 | `xtask bench-check --jar .refs/tla2tools.jar --classes same` | `139` `tlaplus-examples` industrial specs | `139/139` identical |
 | `./examples/verify-oracle.sh` | `22` showcase TLA+ specs (`tlc-rs` vs `tla2tools.jar`) | `22/22` `BYTE-EXACT` |

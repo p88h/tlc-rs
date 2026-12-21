@@ -23,7 +23,7 @@ Every benchmark in this chapter compares TLA+ model-checking speed and RAM usage
 | `eval-check` | `tla-eval` expression & `ENABLED` engine | `297` spec/config pairs | `297 / 297` identical |
 | `check-check` | `tla-check` BFS & DFID state search | `267` model-checking pairs | `267 / 267` identical |
 | `cli-check` | `tlc-rs` process CLI & exit codes | `295` corpus + `87` directed + `10` help | `392 / 392` identical |
-| `liveness-check` | `tla-check` temporal tableau & Tarjan SCC | `27` temporal `WF`/`SF` specifications | `27 / 27` identical |
+| `liveness-check` | `tla-check` temporal tableau & Tarjan SCC | `27` temporal `WF`/`SF` specifications at `-fp 0,3,12,46` | `104 / 104` runs identical (`4` spec/fp pairs excluded) |
 | `pcal-*` (`5` rulers) | `tla-pcal` PlusCal AST, labels, TLA+, CRC | `93` PlusCal algorithms | `100%` match (`0` regressions) |
 | `bench-check` | Community industrial TLA+ specifications | `tlaplus-examples` (`Paxos`, `Raft`, `Flash`, `EWD998`) | `139 / 139` comparable match |
 | `examples/verify-oracle.sh` | End-to-end TLA+ showcase specifications | `22` TLA+ scenarios (`examples/01..09`) | `22 / 22` `BYTE-EXACT` |

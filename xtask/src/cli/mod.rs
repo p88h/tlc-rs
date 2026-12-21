@@ -76,8 +76,9 @@ Comandos:
   cli-check      roda o binário tlc-rs como processo sobre o corpus, na chamada da régua e na do ASB,
                  e sobre as linhas de comando dirigidas, e o compara com o que o jar deu
   liveness-check roda o jar pinado e o binário novo sobre as specs de liveness do censo, cada um
-                 no seu sandbox, com -lncheck final, e compara a saída normalizada inteira e o
-                 término; execução incompleta nunca conta como paridade
+                 no seu sandbox, com -lncheck final em cada índice de --fps (padrão 0,3,12,46),
+                 e compara a saída normalizada inteira e o término; execução incompleta nunca
+                 conta como paridade; uma exclusão id@fpN vale só para aquele índice
   pcal-oracle    roda o pcal.trans do jar pinado sobre cada spec com algoritmo e grava o AST
                  (-writeAST) e a saída de rótulos (-reportLabels) de cada uma
   pcal-check     compara o manifesto de uma implementação do front-end PlusCal com o golden
