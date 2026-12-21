@@ -89,3 +89,71 @@ fn a_function_application_checks_the_function_before_its_argument() {
     );
     assert!(!text.contains("wrong-error"), "{text}");
 }
+
+fn first_error(text: &str) -> Option<&str> {
+    text.lines().find(|line| line.starts_with("Error: "))
+}
+
+fn assert_eager_matches_lazy(label: &str, module: &str, cfg: &str) -> (Option<i32>, String) {
+    let folder = Folder::new(label, module, cfg);
+    let (code, text) = folder.run(&[]);
+    let (lazy_code, lazy_text) = folder.run(&["-coverage", "1"]);
+    assert_eq!(code, lazy_code, "{text}\n{lazy_text}");
+    assert_eq!(
+        first_error(&text),
+        first_error(&lazy_text),
+        "{text}\n{lazy_text}"
+    );
+    (code, text)
+}
+
+const ENABLED_LET_INIT: &str = r#"---- MODULE Spec ----
+EXTENDS Integers
+VARIABLES x, y
+Op(p) == ENABLED (LET v == 10 \div y IN <<p, x, v, v>> = <<1, 0, 1, 1>> /\ x' = 0)
+Init == y = 0 /\ x = IF Op(1) THEN 1 ELSE 2
+Next == UNCHANGED <<x, y>>
+====
+"#;
+
+#[test]
+fn an_enabled_let_in_a_partial_initial_state_stays_lazy() {
+    let (code, text) = assert_eager_matches_lazy(
+        "enabled-let-init",
+        ENABLED_LET_INIT,
+        "INIT Init\nNEXT Next\n",
+    );
+    assert_eq!(code, Some(75), "{text}");
+    assert!(
+        text.contains(
+            "Error: In evaluation, the identifier x is either undefined or not an operator."
+        ),
+        "{text}"
+    );
+}
+
+const PRIMED_FORWARD: &str = r#"---- MODULE Spec ----
+EXTENDS Integers, TLC
+VARIABLE x
+Use(a, b) == b + 1
+Outer(p) == p = 10 /\ (Use(p, 1))' = 2
+Init == x = 1
+Next == x = 1 /\ x' = 0 /\ Outer(10 \div x) /\ PrintT(x')
+====
+"#;
+
+const ENABLED_PRIMED_CALL: &str = r#"---- MODULE Spec ----
+EXTENDS Integers, TLC
+VARIABLE x
+Use(a, b) == b + 1
+Init == x = 1
+Next == x = 1 /\ ENABLED ((Use(x, 1))' = 2) /\ x' = 2
+====
+"#;
+
+#[test]
+fn primed_calls_give_the_result_of_the_lazy_path() {
+    let cfg = "INIT Init\nNEXT Next\nCHECK_DEADLOCK FALSE\n";
+    assert_eager_matches_lazy("primed-forward", PRIMED_FORWARD, cfg);
+    assert_eager_matches_lazy("enabled-primed-call", ENABLED_PRIMED_CALL, cfg);
+}

@@ -11,7 +11,7 @@ use crate::tool::compiled::EnvBuf;
 use crate::tool::ToolInner;
 use crate::values::LazyValue;
 
-fn fully_assigned(state: &State) -> bool {
+pub(super) fn fully_assigned(state: &State) -> bool {
     matches!(state, State::Mut(_)) && state.all_assigned()
 }
 

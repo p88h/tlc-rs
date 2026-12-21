@@ -9,6 +9,7 @@ use crate::context::Context;
 use crate::obj::Obj;
 use crate::opcode::*;
 use crate::state::{State, StateFun};
+use crate::tool::eager_args::fully_assigned;
 use crate::tool::enabled::EnabledActs;
 use crate::tool::ToolInner;
 use crate::values::{FcnLambdaValue, LazyValue};
@@ -25,7 +26,10 @@ impl ToolInner {
         let Data::LetIn(let_in) = &self.sema.node(pred).data else {
             unreachable!("LetInNode")
         };
-        if !crate::callstack::recording_threads() && !crate::coverage::enabled() {
+        if fully_assigned(s0)
+            && !crate::callstack::recording_threads()
+            && !crate::coverage::enabled()
+        {
             if let Some(info) = self.info(pred) {
                 let strict =
                     strict_mask_in(info.strict_if_concrete.as_deref(), info.let_strict_mask, c);
