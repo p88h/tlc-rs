@@ -19,6 +19,7 @@ mod logic;
 mod loops;
 mod mult;
 mod nondet;
+mod precheck;
 mod purity;
 mod records;
 mod rfs;

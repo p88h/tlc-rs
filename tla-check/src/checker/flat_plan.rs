@@ -11,6 +11,7 @@ use crate::engine::{self, EngineChoice, EngineFactory, EngineKind, EngineReport}
 use crate::store::{FingerprintSet, PARALLEL_FP_SHARDS, PARALLEL_FP_SHIFT};
 
 const LAYOUT_SAMPLE: usize = 4096;
+const AUTO_LAYOUT_BUDGET: std::time::Duration = std::time::Duration::from_millis(250);
 
 static NEXT_FLAT_STATE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -102,7 +103,12 @@ impl Checker {
                 "temporal properties on Metal GPU are not supported yet".into(),
             ]);
         }
-        let layout = self.tool.flat_layout(LAYOUT_SAMPLE)?;
+        let static_refusals = self.tool.flat_static_precheck();
+        if !static_refusals.is_empty() {
+            return Err(static_refusals);
+        }
+        let budget = (choice.kind == EngineKind::Auto).then_some(AUTO_LAYOUT_BUDGET);
+        let layout = self.tool.flat_layout_bounded(LAYOUT_SAMPLE, budget)?;
         let symmetry = match perms.as_deref() {
             Some(list) if !list.is_empty() => SymmetryPlan::build(&layout, list)
                 .map_err(|error| vec![error.to_string()])?

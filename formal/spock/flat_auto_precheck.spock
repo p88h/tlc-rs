@@ -1,0 +1,267 @@
+const BUG_LEARN_BEFORE_PRECHECK: Bool;
+const BUG_UNBOUNDED_AUTO_LEARN: Bool;
+const BUG_REFUSE_CONST_OPCODE: Bool;
+const BUG_BUDGET_ON_EXPLICIT_FLAT: Bool;
+
+struct State {
+    phase: Int,
+    is_auto: Bool,
+    has_nonconst_unsupported: Bool,
+    has_const_unsupported: Bool,
+    static_refused: Bool,
+    hard_refused: Bool,
+    learn_wall_bounded: Bool,
+    learn_states: Int,
+    auto_budget_exhausted: Bool,
+    selected_interp: Bool,
+    selected_flat: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: 0,
+            is_auto: false,
+            has_nonconst_unsupported: false,
+            has_const_unsupported: false,
+            static_refused: false,
+            hard_refused: false,
+            learn_wall_bounded: false,
+            learn_states: 0,
+            auto_budget_exhausted: false,
+            selected_interp: false,
+            selected_flat: false,
+        }
+    }
+
+    action run_precheck(
+        self,
+        is_auto: Bool,
+        has_nonconst_unsupported: Bool,
+        has_const_unsupported: Bool,
+    ) -> State {
+        require self.phase == 0;
+        let refused = has_nonconst_unsupported
+            || (BUG_REFUSE_CONST_OPCODE && has_const_unsupported);
+        if BUG_LEARN_BEFORE_PRECHECK {
+            State {
+                phase: 1,
+                is_auto,
+                has_nonconst_unsupported,
+                has_const_unsupported,
+                static_refused: false,
+                hard_refused: false,
+                learn_wall_bounded: is_auto && !BUG_UNBOUNDED_AUTO_LEARN,
+                learn_states: 1,
+                auto_budget_exhausted: false,
+                selected_interp: false,
+                selected_flat: false,
+            }
+        } else if refused {
+            State {
+                phase: 3,
+                is_auto,
+                has_nonconst_unsupported,
+                has_const_unsupported,
+                static_refused: true,
+                hard_refused: !is_auto,
+                learn_wall_bounded: false,
+                learn_states: 0,
+                auto_budget_exhausted: false,
+                selected_interp: is_auto,
+                selected_flat: false,
+            }
+        } else {
+            State {
+                phase: 1,
+                is_auto,
+                has_nonconst_unsupported,
+                has_const_unsupported,
+                static_refused: false,
+                hard_refused: false,
+                learn_wall_bounded: if is_auto {
+                    !BUG_UNBOUNDED_AUTO_LEARN
+                } else {
+                    BUG_BUDGET_ON_EXPLICIT_FLAT
+                },
+                learn_states: 0,
+                auto_budget_exhausted: false,
+                selected_interp: false,
+                selected_flat: false,
+            }
+        }
+    }
+
+    action run_learn(self, exhausted: Bool, seen: Int) -> State {
+        require self.phase == 1;
+        require !exhausted || self.learn_wall_bounded;
+        require exhausted || seen == 1;
+        State {
+            ..self,
+            phase: 2,
+            learn_states: seen,
+            auto_budget_exhausted: exhausted,
+        }
+    }
+
+    action finalize(self) -> State {
+        require self.phase == 2;
+        let refused_late = BUG_LEARN_BEFORE_PRECHECK && self.has_nonconst_unsupported;
+        if refused_late {
+            State {
+                ..self,
+                phase: 3,
+                static_refused: true,
+                hard_refused: !self.is_auto,
+                selected_interp: self.is_auto,
+                selected_flat: false,
+            }
+        } else if self.auto_budget_exhausted && self.learn_states == 0 {
+            State {
+                ..self,
+                phase: 3,
+                hard_refused: false,
+                selected_interp: true,
+                selected_flat: false,
+            }
+        } else {
+            State {
+                ..self,
+                phase: 3,
+                hard_refused: false,
+                selected_interp: false,
+                selected_flat: true,
+            }
+        }
+    }
+
+    action next(self) -> State {
+        if self.phase == 0 {
+            any is_auto: Bool {
+                any has_nc: Bool {
+                    any has_c: Bool {
+                        self.run_precheck(is_auto, has_nc, has_c)
+                    }
+                }
+            }
+        } else if self.phase == 1 {
+            any exh: Bool {
+                any seen in {0, 1} {
+                    self.run_learn(exh, seen)
+                }
+            }
+        } else {
+            self.finalize()
+        }
+    }
+
+    fn inv_no_learn_when_static_refused(self) -> Bool {
+        !self.static_refused || self.learn_states == 0
+    }
+
+    fn inv_const_op_not_refused(self) -> Bool {
+        self.has_nonconst_unsupported || !self.static_refused
+    }
+
+    fn inv_auto_learn_is_bounded(self) -> Bool {
+        if self.phase >= 1 && self.phase < 3 && self.is_auto && !self.static_refused {
+            self.learn_wall_bounded
+        } else {
+            true
+        }
+    }
+
+    fn inv_explicit_flat_unbounded(self) -> Bool {
+        if self.phase >= 1 && self.phase < 3 && !self.is_auto && !self.static_refused {
+            !self.learn_wall_bounded
+        } else {
+            true
+        }
+    }
+
+    fn inv_empty_timeout_selects_interp(self) -> Bool {
+        if self.phase == 3 && self.auto_budget_exhausted && self.learn_states == 0 {
+            self.selected_interp && !self.selected_flat && !self.hard_refused
+        } else {
+            true
+        }
+    }
+
+    fn inv_outcome_exclusive(self) -> Bool {
+        if self.phase == 3 {
+            let count = (if self.selected_interp { 1 } else { 0 })
+                + (if self.selected_flat { 1 } else { 0 })
+                + (if self.hard_refused { 1 } else { 0 });
+            count == 1
+        } else {
+            !self.selected_interp && !self.selected_flat && !self.hard_refused
+        }
+    }
+}
+
+model bug_learn_before_precheck {
+    const BUG_LEARN_BEFORE_PRECHECK = true;
+    const BUG_UNBOUNDED_AUTO_LEARN = false;
+    const BUG_REFUSE_CONST_OPCODE = false;
+    const BUG_BUDGET_ON_EXPLICIT_FLAT = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_no_learn_when_static_refused];
+    deadlock = false;
+    expect = invariant(State::inv_no_learn_when_static_refused);
+}
+
+model bug_unbounded_auto_learn {
+    const BUG_LEARN_BEFORE_PRECHECK = false;
+    const BUG_UNBOUNDED_AUTO_LEARN = true;
+    const BUG_REFUSE_CONST_OPCODE = false;
+    const BUG_BUDGET_ON_EXPLICIT_FLAT = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_auto_learn_is_bounded];
+    deadlock = false;
+    expect = invariant(State::inv_auto_learn_is_bounded);
+}
+
+model bug_refuse_const_opcode {
+    const BUG_LEARN_BEFORE_PRECHECK = false;
+    const BUG_UNBOUNDED_AUTO_LEARN = false;
+    const BUG_REFUSE_CONST_OPCODE = true;
+    const BUG_BUDGET_ON_EXPLICIT_FLAT = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_const_op_not_refused];
+    deadlock = false;
+    expect = invariant(State::inv_const_op_not_refused);
+}
+
+model bug_budget_on_explicit_flat {
+    const BUG_LEARN_BEFORE_PRECHECK = false;
+    const BUG_UNBOUNDED_AUTO_LEARN = false;
+    const BUG_REFUSE_CONST_OPCODE = false;
+    const BUG_BUDGET_ON_EXPLICIT_FLAT = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_explicit_flat_unbounded];
+    deadlock = false;
+    expect = invariant(State::inv_explicit_flat_unbounded);
+}
+
+model fixed_flat_auto_precheck {
+    const BUG_LEARN_BEFORE_PRECHECK = false;
+    const BUG_UNBOUNDED_AUTO_LEARN = false;
+    const BUG_REFUSE_CONST_OPCODE = false;
+    const BUG_BUDGET_ON_EXPLICIT_FLAT = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_no_learn_when_static_refused,
+        State::inv_const_op_not_refused,
+        State::inv_auto_learn_is_bounded,
+        State::inv_explicit_flat_unbounded,
+        State::inv_empty_timeout_selects_interp,
+        State::inv_outcome_exclusive,
+    ];
+    deadlock = false;
+    expect = ok;
+}

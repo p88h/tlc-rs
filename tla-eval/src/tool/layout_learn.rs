@@ -15,6 +15,8 @@ struct Sampler<'a> {
     seen: HashSet<u64>,
     queue: VecDeque<Arc<StateMut>>,
     limit: usize,
+    deadline: Option<std::time::Instant>,
+    timed_out: bool,
     failure: Option<String>,
 }
 
@@ -28,6 +30,13 @@ fn values_of(state: &StateMut) -> Vec<Value> {
 
 impl Sampler<'_> {
     fn admit(&mut self, state: Arc<StateMut>) -> VResult<()> {
+        if self
+            .deadline
+            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        {
+            self.timed_out = true;
+            return Err(ValueError::stop());
+        }
         let view = State::Mut(Arc::clone(&state));
         if !self.tool.is_good_state(&view) {
             return Ok(());
@@ -178,13 +187,21 @@ impl ToolInner {
     }
 
     pub fn flat_layout(&self, sample: usize) -> Result<StateLayout, Vec<String>> {
+        self.flat_layout_bounded(sample, None)
+    }
+
+    pub fn flat_layout_bounded(
+        &self,
+        sample: usize,
+        budget: Option<std::time::Duration>,
+    ) -> Result<StateLayout, Vec<String>> {
         let inferred = self.infer_layout();
         if let Some(layout) = inferred.layout {
             return Ok(layout);
         }
         crate::modules::with_isolated_checker_view(|| {
             crate::modules::with_saved_random(|| {
-                tla_msg::sink::silenced(|| self.learn_layout(sample))
+                tla_msg::sink::silenced(|| self.learn_layout_bounded(sample, budget))
             })
         })
         .map(|learned| merge_partial_layout(&inferred.partial, learned))
@@ -200,16 +217,33 @@ impl ToolInner {
     }
 
     pub fn learn_layout(&self, sample: usize) -> Result<StateLayout, String> {
+        self.learn_layout_bounded(sample, None)
+    }
+
+    pub fn learn_layout_bounded(
+        &self,
+        sample: usize,
+        budget: Option<std::time::Duration>,
+    ) -> Result<StateLayout, String> {
+        let deadline = budget.map(|duration| std::time::Instant::now() + duration);
         let mut sampler = Sampler {
             tool: self,
             shape: StateShape::new(self.variable_toks()),
             seen: HashSet::new(),
             queue: VecDeque::new(),
             limit: sample.max(1),
+            deadline,
+            timed_out: false,
             failure: None,
         };
         let _ = catch_throwable(|| self.get_init_states(&mut sampler));
-        while sampler.failure.is_none() && sampler.seen.len() < sampler.limit {
+        while sampler.failure.is_none()
+            && !sampler.timed_out
+            && sampler.seen.len() < sampler.limit
+            && !sampler
+                .deadline
+                .is_some_and(|limit| std::time::Instant::now() >= limit)
+        {
             let Some(current) = sampler.queue.pop_front() else {
                 break;
             };
@@ -222,7 +256,11 @@ impl ToolInner {
             return Err(reason);
         }
         if sampler.seen.is_empty() {
-            return Err("no state was reached to learn a layout".to_string());
+            return Err(if sampler.timed_out {
+                "layout sampling exceeded auto budget".to_string()
+            } else {
+                "no state was reached to learn a layout".to_string()
+            });
         }
         sampler
             .shape
