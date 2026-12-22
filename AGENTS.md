@@ -62,3 +62,15 @@
 6. Verify correctness locally with workspace tests, PlusCal rulers, differential oracles, and `spock test`.
 7. Measure the claimed premise locally with same-machine A/B benchmarks or reproductions before accepting performance or fix claims.
 8. Report all audit findings, measurements, and risks to the repository owner before merging.
+
+## 7. Pre-PR Oracle, Re-entrancy, and Pre-RC Release Gate Protocol
+
+1. Run `xtask eval-check`, `xtask check-check`, and `xtask cli-check` locally before merging PRs touching `tla-value`, `tla-eval`, or `tla-check`.
+2. Trigger `Oracle (Tier 2)` on every Pull Request targeting `rc/v*` or `main`.
+3. Do not hold any `thread_local! RefCell` borrow guard across recursion, closures, or external callbacks.
+4. Audit every `thread_local! RefCell` in `tla-value` and `tla-eval` during adversarial review.
+5. Model state-identity and concurrency lifecycles in `formal/spock/` before editing checker or evaluator state tracking.
+6. Run `scripts/pre-rc-gate.sh` before proposing any Release Candidate cut.
+7. Audit `gh issue list --state open` before proposing any Release Candidate cut.
+8. Do not propose a Release Candidate while any `P0` issue, oracle regression, or Spock failure remains open.
+9. Verify `tlc-rs` and `tlc-rs-jit` parity against `TLC 1.8.0` on `benchmark/tlaplus-examples/` before cutting `rc/vX.Y.Z`.

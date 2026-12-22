@@ -4,6 +4,10 @@
 name: Oracle (Tier 2)
 
 on:
+  pull_request:
+    branches:
+      - "rc/v*"
+      - main
   schedule:
     - cron: "17 3 * * *"
     - cron: "17 4 * * 0"
@@ -22,8 +26,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: oracle-tier-2-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'scheduled' }}
-  cancel-in-progress: false
+  group: oracle-tier-2-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || (github.event_name == 'pull_request' && 'pr' || 'scheduled') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
