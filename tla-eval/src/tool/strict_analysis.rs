@@ -63,6 +63,7 @@ pub(super) fn detect_let_masks(
             }
         }
     }
+    pure_mask &= !super::let_primed::primed_let_mask(tool, let_in.body, defs);
     if pure_mask == 0 {
         return (0, 0);
     }

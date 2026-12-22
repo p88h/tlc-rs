@@ -27,6 +27,7 @@ Card: `CD-TLCRS-015`. Epic: `EP-TLCRS-002`. Gate: `G1`.
 3. Keep the enumeration order of successors.
 4. Keep the generated-state count and the distinct-state count.
 5. Bail to the interpreter on any warning, error, or lazy value.
+   A register read under a prime bails too, unless the register holds a bound symbol. A `LET` definition or an inlined parameter keeps the value of the current state, and TLC evaluates it again in the next state.
 6. Keep every source file at `540` lines or fewer.
 
 ## 4. Acceptance criteria
