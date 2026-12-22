@@ -264,28 +264,8 @@ impl Checker {
             }
             // `doPeriodicWork`: a checagem periódica do liveness, quando o grafo cresceu 10% desde
             // a última e o liveness ainda não consumiu 20% do runtime.
-            let started = self.search_started;
-            let periodic_started = self.periodic_started;
-            // `doLiveness()`: com `-lncheck final` o jar não faz a checagem periódica.
-            let periodic = match self.liveness.as_mut() {
-                Some(liveness) if self.lncheck == crate::run::LnCheck::Default => {
-                    liveness.maybe_check(&tool, started, periodic_started, 1)
-                }
-                _ => Ok(None),
-            };
-            match periodic {
-                Ok(Some((found, elapsed))) => {
-                    if let Err(error) = self.emit_liveness(found, elapsed) {
-                        self.liveness_failed(&error);
-                    }
-                    self.done = true;
-                    return;
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    self.late_failed(&error);
-                    return;
-                }
+            if self.periodic_liveness(&tool) {
+                return;
             }
             // `TLCSet("exit", TRUE)`: a fila está encerrada, e o worker termina ao voltar a ela.
             if tla_eval::modules::stop_requested() {

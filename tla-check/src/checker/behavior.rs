@@ -120,6 +120,31 @@ impl Checker {
         Ok(())
     }
 
+    pub(crate) fn periodic_liveness(&mut self, tool: &tla_eval::tool::ToolInner) -> bool {
+        let started = self.search_started;
+        let periodic_started = self.periodic_started;
+        let periodic = match self.liveness.as_mut() {
+            Some(liveness) if self.lncheck == crate::run::LnCheck::Default => {
+                liveness.maybe_check(tool, started, periodic_started, 1)
+            }
+            _ => Ok(None),
+        };
+        match periodic {
+            Ok(Some((found, elapsed))) => {
+                if let Err(error) = self.emit_liveness(found, elapsed) {
+                    self.liveness_failed(&error);
+                }
+                self.done = true;
+                true
+            }
+            Ok(None) => false,
+            Err(error) => {
+                self.late_failed(&error);
+                true
+            }
+        }
+    }
+
     pub(crate) fn liveness_failed(&mut self, error: &tla_value::error::ValueError) {
         self.error_code = report::general_failure(error);
         self.exit_now = Some(1);
