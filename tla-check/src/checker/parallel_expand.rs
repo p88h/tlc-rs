@@ -59,7 +59,11 @@ pub(super) fn expand(
             level,
         } => {
             let worker = flat.as_deref().expect("a slot row needs a flat worker");
-            tla_eval::modules::set_current_state(Some((0, fingerprint, level)));
+            tla_eval::modules::set_current_state(Some((
+                tla_eval::modules::StateId::from_flat(super::flat_plan::next_flat_state_id()),
+                fingerprint,
+                level,
+            )));
             (
                 Entry {
                     state: Arc::clone(worker.dummy()),
@@ -72,7 +76,7 @@ pub(super) fn expand(
         }
         PoppedItem::State(entry) => {
             tla_eval::modules::set_current_state(Some((
-                Arc::as_ptr(&entry.state) as usize,
+                tla_eval::modules::StateId::from_state(&entry.state),
                 entry.fingerprint,
                 entry.level,
             )));
@@ -148,11 +152,6 @@ pub(super) fn expand(
                     if row_live {
                         let worker = flat.as_deref_mut().expect("a slot row needs a flat worker");
                         current.state = worker.decode_row();
-                        tla_eval::modules::set_current_state(Some((
-                            Arc::as_ptr(&current.state) as usize,
-                            current.fingerprint,
-                            current.level,
-                        )));
                         row_live = false;
                     }
                     let state = State::Mut(Arc::clone(&current.state));
@@ -188,11 +187,6 @@ pub(super) fn expand(
                     if row_live {
                         let worker = flat.as_deref_mut().expect("a slot row needs a flat worker");
                         current.state = worker.decode_row();
-                        tla_eval::modules::set_current_state(Some((
-                            Arc::as_ptr(&current.state) as usize,
-                            current.fingerprint,
-                            current.level,
-                        )));
                         row_live = false;
                     }
                     match stage {
@@ -312,15 +306,8 @@ impl Adapter<'_> {
         if !self.row_live {
             return;
         }
-        let state = worker.decode_row();
-        let ptr = Arc::as_ptr(&state) as usize;
-        self.current.state = state;
+        self.current.state = worker.decode_row();
         self.row_live = false;
-        tla_eval::modules::set_current_state(Some((
-            ptr,
-            self.current.fingerprint,
-            self.current.level,
-        )));
     }
 
     fn settle(&mut self, res: VResult<()>) -> VResult<()> {

@@ -12,6 +12,12 @@ use crate::store::{FingerprintSet, PARALLEL_FP_SHARDS, PARALLEL_FP_SHIFT};
 
 const LAYOUT_SAMPLE: usize = 4096;
 
+static NEXT_FLAT_STATE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub(crate) fn next_flat_state_id() -> u64 {
+    NEXT_FLAT_STATE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) struct FlatPlan {
     pub layout: StateLayout,
     pub symmetry: Option<Arc<SymmetryPlan>>,
@@ -206,11 +212,6 @@ impl Checker {
             .decode(&plan.row)
             .unwrap_or_else(|error| panic!("the flat queue holds a bad row: {error}"));
         current.state = Arc::new(StateMut::from_values(values));
-        tla_eval::modules::set_current_state(Some((
-            Arc::as_ptr(&current.state) as usize,
-            current.fingerprint,
-            current.level,
-        )));
         plan.row_live = false;
     }
 

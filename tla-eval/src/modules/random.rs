@@ -4,7 +4,9 @@
 //! NOTICE.
 
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+
+use crate::state::StateMut;
 
 use tla_msg::ec;
 use tla_value::error::{fail, VResult};
@@ -76,13 +78,41 @@ impl JavaRandom {
     }
 }
 
+#[derive(Clone)]
+pub enum StateId {
+    State(Weak<StateMut>),
+    Flat(u64),
+}
+
+impl StateId {
+    pub fn from_state(state: &Arc<StateMut>) -> Self {
+        Self::State(Arc::downgrade(state))
+    }
+
+    pub fn from_flat(id: u64) -> Self {
+        Self::Flat(id)
+    }
+}
+
+impl PartialEq for StateId {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::State(a), Self::State(b)) => Weak::ptr_eq(a, b),
+            (Self::Flat(a), Self::Flat(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for StateId {}
+
 /// O gerador de uma thread do jar (`RandomEnumerableValues.RANDOMS`), mais o estado corrente da
 /// thread (`IdThread.currentState`).
 #[derive(Clone)]
 struct Slot {
     rng: Option<JavaRandom>,
-    current: Option<(usize, i64, u32)>,
-    initialized_for: Option<usize>,
+    current: Option<(StateId, i64, u32)>,
+    initialized_for: Option<StateId>,
 }
 
 impl Slot {
@@ -173,7 +203,7 @@ pub fn with_saved_random<R>(run: impl FnOnce() -> R) -> R {
 /// `IdThread.setCurrentState(state)` e `resetCurrentState()`: o estado cujos sucessores a thread
 /// corrente gera, com a impressão digital e o nível dele. Sem ele (estados iniciais) o gerador do
 /// worker também segue a sequência da semente.
-pub fn set_current_state(state: Option<(usize, u64, u32)>) {
+pub fn set_current_state(state: Option<(StateId, u64, u32)>) {
     RANDOM.with(|random| {
         let mut random = random.borrow_mut();
         let slot = if random.in_worker {
@@ -183,7 +213,6 @@ pub fn set_current_state(state: Option<(usize, u64, u32)>) {
         };
         slot.current =
             state.map(|(state_id, fingerprint, level)| (state_id, fingerprint as i64, level));
-        slot.initialized_for = None;
     });
 }
 
@@ -220,9 +249,9 @@ fn with_random<T>(use_random: impl FnOnce(&mut JavaRandom) -> T) -> T {
         if worker {
             // `TLCStateRandom.initialize()`: um estado novo (por identidade) reinicia o gerador.
             if let Some((state_id, fingerprint, _)) = current {
-                if *initialized_for != Some(*state_id) {
+                if initialized_for.as_ref() != Some(state_id) {
                     *rng = JavaRandom::new(*fingerprint ^ seed);
-                    *initialized_for = Some(*state_id);
+                    *initialized_for = Some(state_id.clone());
                 }
             }
         }

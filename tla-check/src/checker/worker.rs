@@ -153,12 +153,13 @@ impl Checker {
                 self.done = true;
                 return;
             };
-            let mut current = match taken {
+            let (mut current, state_id) = match taken {
                 Taken::State(entry) => {
                     if let Some(plan) = self.flat.as_mut() {
                         plan.row_live = false;
                     }
-                    entry
+                    let id = tla_eval::modules::StateId::from_state(&entry.state);
+                    (entry, id)
                 }
                 Taken::Row {
                     loc,
@@ -167,21 +168,22 @@ impl Checker {
                 } => {
                     let plan = self.flat.as_mut().expect("a flat row needs the plan");
                     plan.row_live = true;
-                    Entry {
-                        state: Arc::clone(&plan.dummy),
-                        loc,
-                        fingerprint,
-                        level,
-                    }
+                    (
+                        Entry {
+                            state: Arc::clone(&plan.dummy),
+                            loc,
+                            fingerprint,
+                            level,
+                        },
+                        tla_eval::modules::StateId::from_flat(
+                            super::flat_plan::next_flat_state_id(),
+                        ),
+                    )
                 }
             };
             let fingerprint = self.trace.record(current.loc).fingerprint;
             let level = self.trace.level(current.loc);
-            tla_eval::modules::set_current_state(Some((
-                Arc::as_ptr(&current.state) as usize,
-                fingerprint,
-                level,
-            )));
+            tla_eval::modules::set_current_state(Some((state_id, fingerprint, level)));
             self.publish();
             let before = self.generated;
             let mut handled = false;

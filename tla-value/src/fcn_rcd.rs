@@ -234,11 +234,14 @@ impl FcnRcd {
     pub fn unshared_domain(&self) -> Arc<SharedList<Value>> {
         if self.is_normalized() {
             let domain = self.domain_list();
-            if let Some(local) = LOCAL_DOMAINS.with(|cell| {
-                cell.borrow_mut().get_or_insert(domain, |items| {
-                    items.iter().map(Value::unshared_copy).collect()
-                })
-            }) {
+            if let Some(items) = domain.frozen() {
+                if let Some(local) = LOCAL_DOMAINS.with(|cell| cell.borrow().get(domain)) {
+                    return local;
+                }
+                let local = Arc::new(SharedList::sealed(
+                    items.iter().map(Value::unshared_copy).collect(),
+                ));
+                LOCAL_DOMAINS.with(|cell| cell.borrow_mut().insert(domain, Arc::clone(&local)));
                 return local;
             }
         }

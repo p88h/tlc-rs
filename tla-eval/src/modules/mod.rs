@@ -129,7 +129,7 @@ pub use checker_view::{
 };
 pub use random::{
     current_level, random_worker, reset_random, set_current_state, set_random_seed,
-    set_random_worker, with_saved_random, JavaRandom,
+    set_random_worker, with_saved_random, JavaRandom, StateId,
 };
 pub use support::set_fp64;
 

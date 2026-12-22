@@ -20,12 +20,7 @@ impl<T> LocalSealedCache<T> {
     }
 
     #[inline]
-    pub(crate) fn get_or_insert(
-        &mut self,
-        source: &Arc<SharedList<T>>,
-        clone_items: impl FnOnce(&[T]) -> Vec<T>,
-    ) -> Option<Arc<SharedList<T>>> {
-        let items = source.frozen()?;
+    pub(crate) fn get(&self, source: &Arc<SharedList<T>>) -> Option<Arc<SharedList<T>>> {
         let ptr = Arc::as_ptr(source);
         let addr = ptr as usize;
         let idx = ((addr >> 4) ^ (addr >> 12)) & 15;
@@ -34,8 +29,28 @@ impl<T> LocalSealedCache<T> {
                 return Some(Arc::clone(local));
             }
         }
+        None
+    }
+
+    #[inline]
+    pub(crate) fn insert(&mut self, source: &Arc<SharedList<T>>, local: Arc<SharedList<T>>) {
+        let addr = Arc::as_ptr(source) as usize;
+        let idx = ((addr >> 4) ^ (addr >> 12)) & 15;
+        self.slots[idx] = Some((Arc::downgrade(source), local));
+    }
+
+    #[inline]
+    pub(crate) fn get_or_insert(
+        &mut self,
+        source: &Arc<SharedList<T>>,
+        clone_items: impl FnOnce(&[T]) -> Vec<T>,
+    ) -> Option<Arc<SharedList<T>>> {
+        let items = source.frozen()?;
+        if let Some(local) = self.get(source) {
+            return Some(local);
+        }
         let local = Arc::new(SharedList::sealed(clone_items(items)));
-        self.slots[idx] = Some((Arc::downgrade(source), Arc::clone(&local)));
+        self.insert(source, Arc::clone(&local));
         Some(local)
     }
 }
