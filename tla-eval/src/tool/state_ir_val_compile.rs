@@ -43,6 +43,15 @@ impl<'a> Compiler<'a> {
         None
     }
 
+    pub(super) fn push_reg(&mut self, sym: Nid) -> Option<u8> {
+        if self.regs.len() >= self.reg_limit {
+            return None;
+        }
+        let reg = self.regs.len() as u8;
+        self.regs.push(sym);
+        Some(reg)
+    }
+
     pub(super) fn compile_reg(&self, op: Nid, pos: usize, primed: bool) -> Option<ValIr> {
         let fresh = !primed || self.tool.sema.kind(op) == BOUND_SYMBOL_KIND;
         fresh.then_some(ValIr::Reg(pos as u8))
@@ -150,11 +159,7 @@ impl<'a> Compiler<'a> {
             for &k in cmpts {
                 keys.push(self.compile_val(k, primed, depth + 1)?);
             }
-            if self.regs.len() >= self.reg_limit {
-                return None;
-            }
-            let reg = self.regs.len() as u8;
-            self.regs.push(Nid::NULL);
+            let reg = self.push_reg(Nid::NULL)?;
             self.at_regs.push(reg);
             let saved = std::mem::replace(&mut self.at_used, false);
             let rhs = self.compile_val(rhs_node, primed, depth + 1);

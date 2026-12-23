@@ -256,11 +256,17 @@ impl<'a> Compiler<'a> {
                 arg_vals.push(self.compile_any_val(elem_nid, primed, depth + 1)?);
             }
         }
+        let mut dom_vals = Vec::with_capacity(arity);
+        for i in 0..arity {
+            dom_vals.push(self.compile_val(df.domains[i], primed, depth + 1)?);
+        }
         let base = self.regs.len();
+        if base + arity > self.reg_limit {
+            return None;
+        }
         let mut assigned = Vec::with_capacity(arity);
         let mut guards = Vec::with_capacity(arity);
-        for (i, val) in arg_vals.into_iter().enumerate() {
-            let dom_val = self.compile_val(df.domains[i], primed, depth + 1)?;
+        for (i, (val, dom_val)) in arg_vals.into_iter().zip(dom_vals).enumerate() {
             let ValIr::Const(ref cval) = dom_val else {
                 return None;
             };
@@ -344,8 +350,7 @@ impl<'a> Compiler<'a> {
             return None;
         }
         let bound = self.compile_bound(appl.ranges[0], primed, depth + 1)?;
-        let reg = self.regs.len() as u8;
-        self.regs.push(symbols[0][0]);
+        let reg = self.push_reg(symbols[0][0])?;
         let body = self.compile_bool(appl.operands[0], primed, depth + 1);
         let top = self.regs.len() - 1;
         self.pop_scope(top);
