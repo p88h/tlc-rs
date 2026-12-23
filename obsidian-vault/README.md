@@ -17,6 +17,7 @@ All documents in this vault follow the ASD-STE100 Simplified Technical English s
 |---|---|---|
 | **Architecture** | [`01-Architecture/ARCHITECTURE.md`](01-Architecture/ARCHITECTURE.md) | `11` workspace crates, execution pipeline, data layouts, and lock-free search |
 | **CLI & Seals** | [`01-Architecture/CLI-REFERENCE.md`](01-Architecture/CLI-REFERENCE.md) | `tlc2.TLC` flags, exit codes, `--tlcrs-*` extensions, and `tla-seal` help |
+| **Beyond-TLC RFC** | [`01-Architecture/RFC-V060-BEYOND-TLC.md`](01-Architecture/RFC-V060-BEYOND-TLC.md) | `--tlcrs-ext` contract, Wave 1 architecture, independent oracles, and proposed `AGENTS.md` §3 update |
 | **Verification** | [`02-Verification/PARITY-AND-EQUIVALENCE.md`](02-Verification/PARITY-AND-EQUIVALENCE.md) | Oracle pin, `Fp64` and `Tok` invariants, normalization, and `12` `xtask` rulers |
 | **Strict Arguments** | [`02-Verification/STRICT-ARGUMENTS.md`](02-Verification/STRICT-ARGUMENTS.md) | When an eager argument equals the TLC `1.7.4` lazy argument, and the goldens |
 | **Limits** | [`02-Verification/DECLARED-LIMITS.md`](02-Verification/DECLARED-LIMITS.md) | Platform boundaries, non-deterministic jar cases, exit-`2` refusals, and filters |
@@ -24,6 +25,7 @@ All documents in this vault follow the ASD-STE100 Simplified Technical English s
 | **Census** | [`03-Performance/PERFORMANCE-CENSUS.md`](03-Performance/PERFORMANCE-CENSUS.md) | Measured optimizations, rejected dead ends, and benchmark rules |
 | **Infrastructure** | [`03-Performance/INFRASTRUCTURE-IMPACT.md`](03-Performance/INFRASTRUCTURE-IMPACT.md) | Cloud `vCPU·s`, Peak RSS, `GiB·s`, and tier sizing on complex state machines |
 | **Operations** | [`04-Operations/PROJECT-STATUS.md`](04-Operations/PROJECT-STATUS.md) | Measured `v0.2.0` status, verified platforms, and CI runbooks |
+| **External PR Review** | [`04-Operations/EXTERNAL-PR-REVIEW-106-100.md`](04-Operations/EXTERNAL-PR-REVIEW-106-100.md) | Zero-trust dossier, A/B metrics, and cross-model verdicts for PRs `#106` and `#100` |
 | **Roadmap** | [`04-Operations/ROADMAP-V050-TEKO.md`](04-Operations/ROADMAP-V050-TEKO.md) | `v0.5.0+` compiled engine, TLC `1.8.0` parity, and Teko orchestrator plan |
 | **Security** | [`04-Operations/SECURITY-POSTURE.md`](04-Operations/SECURITY-POSTURE.md) | Zero-dependency supply chain, isolated `unsafe` audit, MCP confinement, and SAST baseline |
 
