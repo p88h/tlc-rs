@@ -49,6 +49,8 @@ For condition 2, `scan_infallible_prefix_u64` (`tla-eval/src/tool/strict_analysi
 
 A function application `f[a]` scans only `f`. TLC checks that `f` is a function before it reads `a`.
 
+An operator has strict parameters only when its body is pure. `OpPurity` gives the purity of each callee by call-graph SCC, so a recursive operator and its callers can have strict parameters (`03-Performance/OP-PURITY-SCC.md`). The conditions in this section apply to them without change.
+
 A parameter of an enclosing operator can be a lazy value that fails or has an effect. A second scan also reads through such parameters (`tla-eval/src/tool/strict_cond.rs`):
 
 1. The second scan records each enclosing parameter that it reads.

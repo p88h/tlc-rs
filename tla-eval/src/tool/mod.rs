@@ -7,6 +7,7 @@ mod action_dispatch;
 mod action_ir;
 mod action_ir_compile;
 mod bitset;
+pub(crate) mod call_scc;
 mod checks;
 mod compiled;
 mod compiled_build;
@@ -39,6 +40,9 @@ mod next_arms;
 mod next_tail;
 mod next_unchanged;
 mod node_info;
+mod op_purity;
+#[cfg(test)]
+mod op_purity_tests;
 pub(crate) mod pred_cache;
 mod quant_cache;
 mod range_plan;
