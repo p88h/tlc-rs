@@ -146,18 +146,33 @@ impl Checker {
     }
 
     pub(crate) fn liveness_failed(&mut self, error: &tla_value::error::ValueError) {
+        if self.limit_failure(error) {
+            return;
+        }
         self.error_code = report::general_failure(error);
         self.exit_now = Some(1);
         self.done = true;
     }
 
     pub(crate) fn late_failed(&mut self, error: &tla_value::error::ValueError) {
+        if self.limit_failure(error) {
+            return;
+        }
         self.error_code = report::general_failure(error);
         self.error = Some(super::ErrorState {
             pred: None,
             keep_call_stack: false,
         });
         self.done = true;
+    }
+
+    pub(crate) fn limit_failure(&mut self, error: &tla_value::error::ValueError) -> bool {
+        if error.class != tla_value::error::ErrorClass::LimitReached {
+            return false;
+        }
+        self.stopped_by_limit = true;
+        self.done = true;
+        true
     }
 
     /// `LiveWorker.printTrace`: as duas mensagens do jar, os estados do comportamento (prefixo mais

@@ -77,6 +77,7 @@ HOW_MUCH=steps=4,outputs=7,mcp_tools=5,deps=0
 | `0` | `DFID_BOUNDED_VALID` \| `SIMULATION_COMPLETED` \| `EARLY_EXIT_INCOMPLETE` | `no` | Report bounded/partial check only; run exhaustive BFS for proof. |
 | `0` | `SANY_VALID` \| `PCAL_TRANSLATED` \| `PCAL_SYNCED` | `no` | Proceed to `tlc-rs --tlcrs-llm` (`tlcrs_check_run`). |
 | `1` | `USAGE_OR_IO_ERROR` \| `PCAL_DRIFT` | `no` | Fix CLI syntax or run `--tlcrs-pcal` to resync checksums. |
+| `1` | `TRACE_REPLAY_FAILED` | `no` | Report the spec: a liveness counterexample state did not replay. |
 | `2` | `REFUSED_UNSUPPORTED` | `no` | Read `stderr` refusal reason (`--help-llm refused-options`). |
 | `3` | `INTERNAL_DEFECT` | `no` | Halt immediately and report binary or seal integrity failure. |
 | `4` | `LIMIT_STOPPED` \| `PAUSED_CHECKPOINT` \| `CLIENT_STOPPED` | `no` | Narrow `CONSTANT` bounds or resume from checkpoint via `-recover` / `recover_from`. |

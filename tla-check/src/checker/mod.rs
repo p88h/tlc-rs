@@ -435,6 +435,9 @@ impl Checker {
                             let elapsed = started.elapsed().as_millis() as u64;
                             if let Err(error) = self.emit_liveness(found, elapsed) {
                                 self.liveness_failed(&error);
+                                if self.stopped_by_limit {
+                                    return self.stopped_by_limit_now();
+                                }
                                 sink::debug_line("exiting error status on liveness check");
                                 return self.error_code;
                             }
@@ -445,6 +448,9 @@ impl Checker {
                             );
                         }
                         Ok(None) => {}
+                        Err(error) if self.limit_failure(&error) => {
+                            return self.stopped_by_limit_now();
+                        }
                         Err(error) => {
                             self.error_code = report::general_failure(&error);
                             self.print_summary(true);

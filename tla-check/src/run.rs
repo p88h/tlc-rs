@@ -279,7 +279,7 @@ fn process_unlimited(request: &ProcessRequest) -> Outcome {
             if let Some(message) = outcome.refused {
                 return Outcome::Refused(message);
             }
-            if let Some(code) = outcome.exited {
+            if let (None, Some(code)) = (outcome.limit.as_ref(), outcome.exited) {
                 return Outcome::Exited(code);
             }
             match outcome.limit {

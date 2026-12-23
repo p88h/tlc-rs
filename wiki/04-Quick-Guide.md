@@ -190,6 +190,7 @@ Start the confined STDIO MCP server with `tlc-rs --tlcrs-mcp [--tlcrs-mcp-root <
 | **`0`** | `DFID_BOUNDED_VALID` / `SIMULATION_COMPLETED` | Bounded `-dfid` or random `-simulate` passed (`proof=no`: non-exhaustive). |
 | **`0`** | `SANY_VALID` / `PCAL_TRANSLATED` / `PCAL_SYNCED` | Static preflight or PlusCal subcommand succeeded (`proof=no`). |
 | **`1`** | `USAGE_OR_IO_ERROR` / `PCAL_DRIFT` | Invalid CLI flag, missing file, or PlusCal `--check` checksum drift. |
+| **`1`** | `TRACE_REPLAY_FAILED` | A liveness counterexample state did not replay (`TLC_FAILED_TO_RECOVER_NEXT` or `_INIT`). |
 | **`2`** | `REFUSED_UNSUPPORTED` | Unsupported flag combination refused explicitly on `stderr` (nothing checked). |
 | **`3`** | `INTERNAL_DEFECT` | Internal invariant fault or failed `tla-seal` integrity check. |
 | **`4`** | `LIMIT_STOPPED` / `PAUSED_CHECKPOINT` / `CLIENT_STOPPED` | Stopped by `--tlcrs-max-*`, `pause` (checkpoint written), or `stop` (`proof=no`). |

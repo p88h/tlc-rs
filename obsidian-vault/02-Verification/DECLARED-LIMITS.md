@@ -58,13 +58,19 @@ Issue `#103` is closed in `tlc-rs`. No `id@fpN` row remains in `golden/liveness-
 | Lifetime | A concrete state lives while a pending late node or the expansion that lists it holds it; `release` frees the rest |
 | Representative cache | At most `16,384` replayed BFS states (`representatives.rs`); on overflow the older half goes, and a miss replays the chain again |
 | Scope | Only runs with `SYMMETRY` or `VIEW` and a tableau; other runs keep the stored path |
-| Count line | Adds, per branch, each late successor fingerprint that the search never reached (the jar's `UNDONE` node, `LiveCheck.java:750`) |
+| Count line | `tlc-rs` adds, per branch, each late successor fingerprint that the search did not reach (the jar's `UNDONE` node, `LiveCheck.java:750`) |
 | Count cost | The line prints after every branch product is walked; a violation in an early branch still walks the other branches |
 | Evaluation error | An error in a late expansion stops the check: jar text `TLC threw an unexpected exception`, exit `255` |
+| Replay error | An error while `tlc-rs` replays a BFS state or its successors also stops the check, with the same text and exit |
+| Limit | A `--tlcrs-max-*` limit that trips in a late expansion stops the run with exit `4`, as in the search |
 | Trace replay | A trace state that does not replay ends with `EvalException` `TLC_FAILED_TO_RECOVER_NEXT` (or `_INIT`), exit `1`, no `Finished` line |
 | Stuttering | A cycle that ends on the start fingerprint prints `State <start + 1>: Stuttering` (`LiveWorker.java:959-961`) |
 | Random values | A late expansion runs in its own worker random context, seeded from the expanding BFS state after its own successors |
-| Random limit | The jar draws again for each late node; `tlc-rs` draws once for each concrete state, so a count line can differ by the late successors |
+| Random limit | The jar draws again for each late node. `tlc-rs` draws once for each concrete state and keeps that result. A count line can then differ by the late successors |
+| Initial states | A late initial state replays `Init` from the seed in the main random context, as the search does |
+| `TLCSet` | A late expansion saves the `TLCSet` values and the stop request first and restores them after. It does not change what the search reads |
+| Discovery parent | `tlc-rs` rebuilds a BFS state from its first parent in expansion order. With `-workers 1` this parent made the state first |
+| Parent race | With `-workers N`, another parent can store the state first. The adapter compares each successor with the BFS fingerprint and uses the stored path on a mismatch |
 | Current state | `TLCGet("level")` in a late expansion reads the expanding BFS state, as `IdThread` does in the jar |
 | Directed cases | `liveness-late-unknown-successor-fp0`, `liveness-view-unrecoverable-fp0`, `liveness-stuttering-cycle-state-fp0`, `liveness-late-random-successor-fp12` |
 | Gate | `liveness-check` at `-fp 0,3,12,46`: `92` of `92` runs equal on the `23` census specs of the review corpus (`5` census specs absent there) |
@@ -104,4 +110,4 @@ Multi-worker measurements (not a declared limit):
 | `LivenessSymmetryOrder`, `-workers 4` | Exit `0` in `5` of `6` runs (drops the violation) | Exit `13` in `6` of `6` runs |
 | `NQ/MC`, `NQ/MCa`, `-workers 2 -fp 0` | `6` states, `3` of `3` runs equal | `7` states, `3` of `3` runs equal |
 
-Jar parity for counterexamples is claimed at `-workers 1` only.
+This page claims jar parity for counterexamples at `-workers 1` only.

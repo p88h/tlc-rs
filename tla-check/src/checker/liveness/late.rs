@@ -106,7 +106,7 @@ impl<'t> ConcreteLateStates<'t> {
         for &link in chain.iter().rev() {
             let fp = behavior.node_fp(link);
             let (state, level) = match self.parents[link] {
-                INITIAL => (quietly(|| first_initial(self.tool, fp)).ok()??, 1),
+                INITIAL => (self.initial_representative(fp)?, 1),
                 parent => {
                     let level = self.representatives.get(parent as usize)?.1;
                     let state = self
@@ -131,11 +131,31 @@ impl<'t> ConcreteLateStates<'t> {
             let fp = behavior.node_fp(node);
             let current = Some((StateId::from_state(&state), fp, level));
             let mut random = RandomContext::worker_for(current);
-            let successors =
-                quietly(|| random.run(|| in_model_successors(self.tool, &state))).ok()?;
+            let outcome = quietly(|| random.run(|| in_model_successors(self.tool, &state)));
+            let successors = self.settle(outcome)?;
             self.generated.insert(node, successors);
         }
         self.generated.get(&node)
+    }
+
+    fn initial_representative(&mut self, fp: u64) -> Option<Arc<StateMut>> {
+        let outcome = quietly(|| {
+            tla_eval::modules::set_random_worker(false);
+            tla_eval::modules::reset_random();
+            tla_eval::modules::set_current_state(None);
+            first_initial(self.tool, fp)
+        });
+        self.settle(outcome)?
+    }
+
+    fn settle<T>(&mut self, outcome: VResult<T>) -> Option<T> {
+        match outcome {
+            Ok(found) => Some(found),
+            Err(error) => {
+                self.failure.get_or_insert(error);
+                None
+            }
+        }
     }
 
     fn expanding_state(
@@ -201,7 +221,7 @@ impl<'t> ConcreteLateStates<'t> {
             let (successors, step, generated) = match outcome {
                 Ok(found) => found,
                 Err(error) => {
-                    self.failure = Some(error);
+                    self.failure.get_or_insert(error);
                     return None;
                 }
             };
@@ -317,7 +337,9 @@ fn bits_at(bits: &[CheckBits], slot: usize) -> CheckBits {
 
 fn quietly<R>(run: impl FnOnce() -> R) -> R {
     tla_msg::sink::silenced(|| {
-        tla_eval::coverage::paused(|| tla_eval::modules::with_saved_random(run))
+        tla_eval::coverage::paused(|| {
+            tla_eval::modules::with_saved_checker_view(|| tla_eval::modules::with_saved_random(run))
+        })
     })
 }
 

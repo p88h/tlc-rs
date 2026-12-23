@@ -1,0 +1,217 @@
+const EARLY_FREE_BUG: Bool;
+const ROUTE_BUG: Bool;
+
+struct State {
+    p_live: Bool,
+    p_holders: Int,
+    p_expanded: Bool,
+    a_live: Bool,
+    a_holders: Int,
+    a_owners: Int,
+    a_pending: Int,
+    b_live: Bool,
+    b_holders: Int,
+    b_owners: Int,
+    b_pending: Int,
+    running: Bool,
+    limit: Bool,
+    late_error: Bool,
+    replay_error: Bool,
+    exit: Int,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            p_live: true,
+            p_holders: 1,
+            p_expanded: false,
+            a_live: false,
+            a_holders: 0,
+            a_owners: 0,
+            a_pending: 0,
+            b_live: false,
+            b_holders: 0,
+            b_owners: 0,
+            b_pending: 0,
+            running: true,
+            limit: false,
+            late_error: false,
+            replay_error: false,
+            exit: -1,
+        }
+    }
+
+    action expand(self) -> State {
+        require self.p_live && !self.p_expanded;
+        Self {
+            ..self,
+            p_expanded: true,
+            a_live: true,
+            a_owners: 1,
+            b_live: true,
+            b_owners: 1,
+        }
+    }
+
+    action hold_a(self) -> State {
+        require self.a_live && self.a_pending < 2;
+        Self { ..self, a_holders: self.a_holders + 1, a_pending: self.a_pending + 1 }
+    }
+
+    action hold_b(self) -> State {
+        require self.b_live && self.b_pending < 2;
+        Self { ..self, b_holders: self.b_holders + 1, b_pending: self.b_pending + 1 }
+    }
+
+    action release_a(self) -> State {
+        require self.a_pending > 0;
+        let holders = self.a_holders - 1;
+        let free = holders == 0 && (self.a_owners == 0 || EARLY_FREE_BUG);
+        Self {
+            ..self,
+            a_holders: holders,
+            a_pending: self.a_pending - 1,
+            a_live: self.a_live && !free,
+        }
+    }
+
+    action release_b(self) -> State {
+        require self.b_pending > 0;
+        let holders = self.b_holders - 1;
+        let free = holders == 0 && (self.b_owners == 0 || EARLY_FREE_BUG);
+        Self {
+            ..self,
+            b_holders: holders,
+            b_pending: self.b_pending - 1,
+            b_live: self.b_live && !free,
+        }
+    }
+
+    action release_p(self) -> State {
+        require self.p_live && self.p_holders > 0;
+        let holders = self.p_holders - 1;
+        let gone = holders == 0;
+        let drop = gone && self.p_expanded;
+        let a_owners = if drop && self.a_live { self.a_owners - 1 } else { self.a_owners };
+        let b_owners = if drop && self.b_live { self.b_owners - 1 } else { self.b_owners };
+        Self {
+            ..self,
+            p_holders: holders,
+            p_live: !gone,
+            a_owners: a_owners,
+            b_owners: b_owners,
+            a_live: self.a_live && !(drop && self.a_holders == 0 && (a_owners == 0 || EARLY_FREE_BUG)),
+            b_live: self.b_live && !(drop && self.b_holders == 0 && (b_owners == 0 || EARLY_FREE_BUG)),
+        }
+    }
+
+    action trip_limit(self) -> State {
+        require self.running && !self.limit;
+        Self { ..self, limit: true, running: false }
+    }
+
+    action fail_late(self) -> State {
+        require self.running;
+        Self { ..self, late_error: true, running: false }
+    }
+
+    action fail_replay(self) -> State {
+        require self.running;
+        Self { ..self, replay_error: true, running: false }
+    }
+
+    action limit_during_failure(self) -> State {
+        require !self.running && self.exit == -1 && !self.limit;
+        Self { ..self, limit: true }
+    }
+
+    action finish(self) -> State {
+        require self.exit == -1;
+        let stopped = self.limit && !ROUTE_BUG;
+        let exit = if stopped {
+            4
+        } else if self.replay_error {
+            1
+        } else if self.late_error || self.limit {
+            255
+        } else {
+            0
+        };
+        Self { ..self, running: false, exit: exit }
+    }
+
+    action next(self) -> State {
+        any {
+            self.expand(),
+            self.hold_a(),
+            self.hold_b(),
+            self.release_a(),
+            self.release_b(),
+            self.release_p(),
+            self.trip_limit(),
+            self.fail_late(),
+            self.fail_replay(),
+            self.limit_during_failure(),
+            self.finish(),
+        }
+    }
+
+    fn pending_slots_live(self) -> Bool {
+        (self.a_pending == 0 || self.a_live) && (self.b_pending == 0 || self.b_live)
+    }
+
+    fn expansion_lists_live_slots(self) -> Bool {
+        !(self.p_live && self.p_expanded) || (self.a_live && self.b_live)
+    }
+
+    fn no_unreachable_slot(self) -> Bool {
+        (!self.a_live || self.a_holders > 0 || self.a_owners > 0)
+            && (!self.b_live || self.b_holders > 0 || self.b_owners > 0)
+            && (!self.p_live || self.p_holders > 0)
+    }
+
+    fn limit_exits_four(self) -> Bool {
+        self.exit == -1 || (self.limit == (self.exit == 4))
+    }
+
+    fn replay_exit_only_without_limit(self) -> Bool {
+        self.exit != 1 || (self.replay_error && !self.limit)
+    }
+}
+
+model bug_early_free {
+    const EARLY_FREE_BUG = true;
+    const ROUTE_BUG = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::pending_slots_live, State::expansion_lists_live_slots];
+    deadlock = false;
+    expect = invariant(State::expansion_lists_live_slots);
+}
+
+model bug_limit_route {
+    const EARLY_FREE_BUG = false;
+    const ROUTE_BUG = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::limit_exits_four];
+    deadlock = false;
+    expect = invariant(State::limit_exits_four);
+}
+
+model fixed_late_lifecycle {
+    const EARLY_FREE_BUG = false;
+    const ROUTE_BUG = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::pending_slots_live,
+        State::expansion_lists_live_slots,
+        State::no_unreachable_slot,
+        State::limit_exits_four,
+        State::replay_exit_only_without_limit,
+    ];
+    deadlock = false;
+    expect = ok;
+}

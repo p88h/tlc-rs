@@ -125,7 +125,8 @@ fn catalog() -> &'static [&'static JavaModule] {
 pub use checker_view::{
     checker_installed, counts, install_checker, install_counts_provider, install_local_values,
     install_stop_provider, local_value, publish_counts, remove_checker, request_stop,
-    set_local_value, snapshot_local_values, stop_requested, with_isolated_checker_view, Counts,
+    set_local_value, snapshot_local_values, stop_requested, with_isolated_checker_view,
+    with_saved_checker_view, Counts,
 };
 pub use random::{
     current_level, random_worker, reset_random, set_current_state, set_random_seed,
