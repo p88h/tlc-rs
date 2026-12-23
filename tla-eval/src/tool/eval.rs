@@ -109,7 +109,7 @@ impl ToolInner {
         };
         let mut c1 = c.clone();
         for (idx, op_def) in let_in.op_defs.iter().enumerate() {
-            if self.sema.arity(*op_def) == 0 {
+            if self.sema.kind(*op_def) == USER_DEFINED_OP_KIND && self.sema.arity(*op_def) == 0 {
                 let body = self.sema.op_def(*op_def).body;
                 let rhs = if idx < 64 && (strict_mask & (1u64 << idx)) != 0 {
                     self.eval(body, &c1, s0, s1, control)?

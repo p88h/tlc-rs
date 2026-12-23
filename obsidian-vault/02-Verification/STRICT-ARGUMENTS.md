@@ -64,6 +64,7 @@ A parameter of an enclosing operator can be a lazy value that fails or has an ef
 | Compiled operator (`eval_compiled`) | Strict arguments: conditions 1 to 3. Other arguments must be pure. |
 | Compiled operator bail | A strict argument is not evaluated again. The body runs with the values already computed. |
 | Strict `LET` definitions in `eval_let_in` | Conditions 1 and 2. A pure definition at `VariableLevel` or lower is stored at its first read. |
+| `LET` definition read in the next state | `detect_let_masks` clears pure and strict bits for definitions read under next-state or temporal operators (`let_primed.rs`). The interprocedural scan handles parameters, nested `LET`, `SubstIn`, and over-64 definitions. |
 | Strict `LET` definitions in `get_next_states_let` | Condition 2. This path always has a complete `s0` and an `s1`. |
 | Strict `LET` definitions in the `ENABLED` `LET` path (`enabled_let`) | Condition 2, and `s0` is complete (`fully_assigned`). `ENABLED` passes on the `s0` of its caller, which is partial in `Init`. |
 | Liveness setup (`ast_to_live`, `tla-check`) | It evaluates with an empty `s0` and an empty `s1`, as `Tool.eval(expr, c, s0)` of TLC `1.7.4` does. Thus condition 1 fails, and a lazy argument is stored at its first read. |

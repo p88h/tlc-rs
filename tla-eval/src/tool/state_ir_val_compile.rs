@@ -1,4 +1,4 @@
-use tla_sema::ast::USER_DEFINED_OP_KIND;
+use tla_sema::ast::{BOUND_SYMBOL_KIND, USER_DEFINED_OP_KIND};
 use tla_sema::graph::{Data, Nid};
 use tla_value::Value;
 
@@ -41,6 +41,11 @@ impl<'a> Compiler<'a> {
             return Some(def.body);
         }
         None
+    }
+
+    pub(super) fn compile_reg(&self, op: Nid, pos: usize, primed: bool) -> Option<ValIr> {
+        let fresh = !primed || self.tool.sema.kind(op) == BOUND_SYMBOL_KIND;
+        fresh.then_some(ValIr::Reg(pos as u8))
     }
 
     pub(super) fn compile_at(&mut self) -> Option<ValIr> {

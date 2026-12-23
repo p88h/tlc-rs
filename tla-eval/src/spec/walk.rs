@@ -63,7 +63,11 @@ impl ToolInner {
                     unreachable!("LetInNode")
                 };
                 for op_def in &let_in.op_defs {
-                    self.process_constants(self.sema.op_def(*op_def).body)?;
+                    if self.sema.kind(*op_def) == USER_DEFINED_OP_KIND {
+                        self.process_constants(self.sema.op_def(*op_def).body)?;
+                    } else if let Data::ThmOrAssumpDef(thm) = &self.sema.node(*op_def).data {
+                        self.process_constants(thm.body)?;
+                    }
                 }
                 self.process_constants(let_in.body)?;
             }

@@ -152,7 +152,9 @@ impl<'a> OpBuilder<'a> {
                 let base = bindings.len();
                 let mut let_rhs = Vec::with_capacity(let_in.op_defs.len());
                 for &op_def in &let_in.op_defs {
-                    if self.tool.sema.arity(op_def) != 0 {
+                    if self.tool.sema.kind(op_def) != USER_DEFINED_OP_KIND
+                        || self.tool.sema.arity(op_def) != 0
+                    {
                         bindings.truncate(base);
                         return None;
                     }

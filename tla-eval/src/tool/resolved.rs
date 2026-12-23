@@ -508,10 +508,10 @@ fn may_use_at(sema: &tla_sema::sema::Sema, node: Nid) -> bool {
         LET_IN_KIND => match &sema.node(node).data {
             Data::LetIn(let_in) => {
                 may_use_at(sema, let_in.body)
-                    || let_in
-                        .op_defs
-                        .iter()
-                        .any(|&def| may_use_at(sema, sema.op_def(def).body))
+                    || let_in.op_defs.iter().any(|&def| {
+                        sema.kind(def) != USER_DEFINED_OP_KIND
+                            || may_use_at(sema, sema.op_def(def).body)
+                    })
             }
             _ => true,
         },

@@ -1,0 +1,180 @@
+const BUG_MISS_PARAM_CALL: Bool;
+const BUG_MISS_NESTED_LET: Bool;
+const BUG_MISS_SUBST_IN: Bool;
+const BUG_MISS_OVER64_ALIAS: Bool;
+const BUG_IR_REUSES_PRIM_REG: Bool;
+
+struct State {
+    x: Int,
+    y_tlc: Int,
+    y_impl: Int,
+    shape: Int,
+    eager_bound: Bool,
+    ir_reused_reg: Bool,
+    checked: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            x: 0,
+            y_tlc: 0,
+            y_impl: 0,
+            shape: 0,
+            eager_bound: false,
+            ir_reused_reg: false,
+            checked: false,
+        }
+    }
+
+    action step_shape(self, shape: Int) -> State {
+        require shape in {0, 1, 2, 3, 4, 5, 6};
+        let next_x = (self.x + 1) % 3;
+        let needs_next_eval = shape != 6;
+        let analyzer_flags_primed =
+            if shape == 0 {
+                true
+            } else if shape == 1 {
+                !BUG_MISS_PARAM_CALL
+            } else if shape == 2 {
+                !BUG_MISS_PARAM_CALL
+            } else if shape == 3 {
+                !BUG_MISS_NESTED_LET
+            } else if shape == 4 {
+                !BUG_MISS_SUBST_IN
+            } else if shape == 5 {
+                !BUG_MISS_OVER64_ALIAS
+            } else {
+                false
+            };
+        let eager_bound = !analyzer_flags_primed;
+        let ir_reused_reg = BUG_IR_REUSES_PRIM_REG && shape == 0;
+        let tlc_val = if needs_next_eval {
+            if next_x == 2 { 1 } else { 0 }
+        } else {
+            if self.x == 2 { 1 } else { 0 }
+        };
+        let impl_val = if eager_bound || ir_reused_reg {
+            if self.x == 2 { 1 } else { 0 }
+        } else {
+            tlc_val
+        };
+        State {
+            x: next_x,
+            y_tlc: tlc_val,
+            y_impl: impl_val,
+            shape,
+            eager_bound,
+            ir_reused_reg,
+            checked: true,
+        }
+    }
+
+    action next(self) -> State {
+        any s in {0, 1, 2, 3, 4, 5, 6} {
+            self.step_shape(s)
+        }
+    }
+
+    fn inv_eager_matches_tlc(self) -> Bool {
+        if self.checked && self.eager_bound && !self.ir_reused_reg {
+            self.y_impl == self.y_tlc
+        } else {
+            true
+        }
+    }
+
+    fn inv_total_parity(self) -> Bool {
+        if self.checked {
+            self.y_impl == self.y_tlc
+        } else {
+            true
+        }
+    }
+
+    fn inv_no_stale_ir_reg(self) -> Bool {
+        !self.ir_reused_reg
+    }
+}
+
+model bug_miss_param_call {
+    const BUG_MISS_PARAM_CALL = true;
+    const BUG_MISS_NESTED_LET = false;
+    const BUG_MISS_SUBST_IN = false;
+    const BUG_MISS_OVER64_ALIAS = false;
+    const BUG_IR_REUSES_PRIM_REG = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_eager_matches_tlc];
+    deadlock = false;
+    expect = invariant(State::inv_eager_matches_tlc);
+}
+
+model bug_miss_nested_let {
+    const BUG_MISS_PARAM_CALL = false;
+    const BUG_MISS_NESTED_LET = true;
+    const BUG_MISS_SUBST_IN = false;
+    const BUG_MISS_OVER64_ALIAS = false;
+    const BUG_IR_REUSES_PRIM_REG = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_eager_matches_tlc];
+    deadlock = false;
+    expect = invariant(State::inv_eager_matches_tlc);
+}
+
+model bug_miss_subst_in {
+    const BUG_MISS_PARAM_CALL = false;
+    const BUG_MISS_NESTED_LET = false;
+    const BUG_MISS_SUBST_IN = true;
+    const BUG_MISS_OVER64_ALIAS = false;
+    const BUG_IR_REUSES_PRIM_REG = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_eager_matches_tlc];
+    deadlock = false;
+    expect = invariant(State::inv_eager_matches_tlc);
+}
+
+model bug_miss_over64_alias {
+    const BUG_MISS_PARAM_CALL = false;
+    const BUG_MISS_NESTED_LET = false;
+    const BUG_MISS_SUBST_IN = false;
+    const BUG_MISS_OVER64_ALIAS = true;
+    const BUG_IR_REUSES_PRIM_REG = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_eager_matches_tlc];
+    deadlock = false;
+    expect = invariant(State::inv_eager_matches_tlc);
+}
+
+model bug_ir_reuses_prim_reg {
+    const BUG_MISS_PARAM_CALL = false;
+    const BUG_MISS_NESTED_LET = false;
+    const BUG_MISS_SUBST_IN = false;
+    const BUG_MISS_OVER64_ALIAS = false;
+    const BUG_IR_REUSES_PRIM_REG = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_total_parity];
+    deadlock = false;
+    expect = invariant(State::inv_total_parity);
+}
+
+model fixed_let_prime_soundness {
+    const BUG_MISS_PARAM_CALL = false;
+    const BUG_MISS_NESTED_LET = false;
+    const BUG_MISS_SUBST_IN = false;
+    const BUG_MISS_OVER64_ALIAS = false;
+    const BUG_IR_REUSES_PRIM_REG = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_eager_matches_tlc,
+        State::inv_total_parity,
+        State::inv_no_stale_ir_reg,
+    ];
+    deadlock = false;
+    expect = ok;
+}

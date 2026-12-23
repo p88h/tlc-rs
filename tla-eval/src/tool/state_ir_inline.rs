@@ -235,7 +235,9 @@ impl<'a> Compiler<'a> {
         let base_len = self.regs.len();
         let mut bound_regs = Vec::with_capacity(op_defs.len());
         for &op_def in op_defs {
-            if self.tool.sema.arity(op_def) != 0 {
+            if self.tool.sema.kind(op_def) != USER_DEFINED_OP_KIND
+                || self.tool.sema.arity(op_def) != 0
+            {
                 self.pop_scope(base_len);
                 return None;
             }
@@ -274,7 +276,9 @@ impl<'a> Compiler<'a> {
         let base_len = self.regs.len();
         let mut bound_regs = Vec::with_capacity(op_defs.len());
         for &op_def in op_defs {
-            if self.tool.sema.arity(op_def) != 0 {
+            if self.tool.sema.kind(op_def) != USER_DEFINED_OP_KIND
+                || self.tool.sema.arity(op_def) != 0
+            {
                 self.pop_scope(base_len);
                 return None;
             }

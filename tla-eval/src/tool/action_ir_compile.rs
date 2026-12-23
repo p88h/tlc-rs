@@ -83,11 +83,10 @@ impl<'a> Compiler<'a> {
         match &self.tool.sema.node(node).data {
             Data::Label(lbl) => self.branchy(lbl.body, depth + 1, seen),
             Data::LetIn(let_in) => {
-                let_in
-                    .op_defs
-                    .iter()
-                    .any(|&d| self.branchy(self.tool.sema.op_def(d).body, depth + 1, seen))
-                    || self.branchy(let_in.body, depth + 1, seen)
+                let_in.op_defs.iter().any(|&d| {
+                    self.tool.sema.kind(d) != USER_DEFINED_OP_KIND
+                        || self.branchy(self.tool.sema.op_def(d).body, depth + 1, seen)
+                }) || self.branchy(let_in.body, depth + 1, seen)
             }
             Data::OpAppl(appl) => {
                 let opcode = self.tool.op_code_of(appl.operator);
@@ -333,7 +332,9 @@ impl<'a> Compiler<'a> {
         let base = self.regs.len();
         let mut res = Some(());
         for &op_def in op_defs {
-            if self.tool.sema.arity(op_def) != 0 {
+            if self.tool.sema.kind(op_def) != USER_DEFINED_OP_KIND
+                || self.tool.sema.arity(op_def) != 0
+            {
                 res = None;
                 break;
             }

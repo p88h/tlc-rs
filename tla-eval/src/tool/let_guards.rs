@@ -57,13 +57,13 @@ pub(super) fn expr_uses_only_mask(
             Data::LetIn(li) => {
                 expr_uses_only_mask(tool, li.body, defs, allowed, depth + 1)
                     && li.op_defs.iter().all(|&d| {
-                        expr_uses_only_mask(
-                            tool,
-                            tool.sema.op_def(d).body,
-                            defs,
-                            allowed,
-                            depth + 1,
-                        )
+                        let body = match &tool.sema.node(d).data {
+                            Data::OpDef(od) if od.body.is_null() => return true,
+                            Data::OpDef(od) => od.body,
+                            Data::ThmOrAssumpDef(t) => t.body,
+                            _ => return false,
+                        };
+                        expr_uses_only_mask(tool, body, defs, allowed, depth + 1)
                     })
             }
             _ => false,

@@ -420,7 +420,7 @@ impl<'a> Compiler<'a> {
                 let opcode = self.tool.op_code_of(op);
                 if opcode == 0 && args.is_empty() {
                     if let Some(r_pos) = self.regs.iter().rposition(|&r| r == op) {
-                        return Some(ValIr::Reg(r_pos as u8));
+                        return self.compile_reg(op, r_pos, primed);
                     }
                     if let Some(con) = self.con {
                         if let Some(obj) = con.lookup_ref(op) {

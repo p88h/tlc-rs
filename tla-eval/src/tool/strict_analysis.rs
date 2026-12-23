@@ -53,7 +53,7 @@ pub(super) fn detect_let_masks(
     let defs = &let_in.op_defs[..cap];
     let mut pure_mask = 0u64;
     for (idx, &op_def) in defs.iter().enumerate() {
-        if tool.sema.arity(op_def) == 0 {
+        if tool.sema.kind(op_def) == USER_DEFINED_OP_KIND && tool.sema.arity(op_def) == 0 {
             let body = tool.sema.op_def(op_def).body;
             if !body.is_null()
                 && tool.sema.node(body).lvl.level <= VARIABLE_LEVEL
@@ -63,6 +63,7 @@ pub(super) fn detect_let_masks(
             }
         }
     }
+    pure_mask &= !super::let_primed::primed_let_mask(tool, let_in.body, &let_in.op_defs);
     if pure_mask == 0 {
         return (0, 0);
     }
@@ -185,7 +186,7 @@ pub(super) fn is_pure_in_scope(
                 }
                 let mut inner_mask = 0u64;
                 for (i, &d) in let_in.op_defs.iter().enumerate() {
-                    if tool.sema.arity(d) != 0 {
+                    if tool.sema.kind(d) != USER_DEFINED_OP_KIND || tool.sema.arity(d) != 0 {
                         return false;
                     }
                     let d_body = tool.sema.op_def(d).body;

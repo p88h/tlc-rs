@@ -256,8 +256,11 @@ impl ToolInner {
                 let mut c1 = c.clone();
                 let mut level = 0;
                 for op_def in &let_in.op_defs {
-                    level = level.max(self.get_level_bound(self.sema.op_def(*op_def).body, &c1));
-                    c1.push(*op_def, Obj::Value(Value::Int(1)));
+                    if self.sema.kind(*op_def) == USER_DEFINED_OP_KIND {
+                        level =
+                            level.max(self.get_level_bound(self.sema.op_def(*op_def).body, &c1));
+                        c1.push(*op_def, Obj::Value(Value::Int(1)));
+                    }
                 }
                 level.max(self.get_level_bound(let_in.body, &c1))
             }

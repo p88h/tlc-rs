@@ -1,5 +1,6 @@
 use crate::tool::strict_cond::strict_mask_in;
 use tla_msg::ec;
+use tla_sema::ast::USER_DEFINED_OP_KIND;
 use tla_sema::graph::{Data, Nid};
 use tla_value::error::{fail, fail_params, VResult};
 use tla_value::Value;
@@ -120,7 +121,7 @@ impl ToolInner {
         }
         let mut c1 = c.clone();
         for op_def in &let_in.op_defs {
-            if self.sema.arity(*op_def) == 0 {
+            if self.sema.kind(*op_def) == USER_DEFINED_OP_KIND && self.sema.arity(*op_def) == 0 {
                 let body = self.sema.op_def(*op_def).body;
                 let rhs = LazyValue::new(&self.handle(), body, c1.clone(), true);
                 c1.push(*op_def, Obj::Value(rhs));
