@@ -1,6 +1,6 @@
 [package]
 name = "tlc-rs-jit"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 publish = false
 description = "tlc-rs with the native Cranelift engine connected to the model checker"

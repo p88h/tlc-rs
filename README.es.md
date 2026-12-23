@@ -85,7 +85,7 @@ curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/ins
 O descargue un paquete de lanzamiento y verifique `SHA256SUMS.txt` manualmente desde [**GitHub Releases**](https://github.com/samuraisatoshi/tlc-rs/releases/latest) (consulte [`wiki/01-Install-tlc-rs.md`](wiki/01-Install-tlc-rs.md)):
 
 ```sh
-TAG="v0.4.0"
+TAG="v0.5.0"
 TARGET="x86_64-unknown-linux-gnu"   # o aarch64-apple-darwin, x86_64-apple-darwin, aarch64-unknown-linux-gnu
 curl -fsSLO "https://github.com/samuraisatoshi/tlc-rs/releases/download/${TAG}/tlc-rs-${TAG}-${TARGET}.tar.gz"
 curl -fsSLO "https://github.com/samuraisatoshi/tlc-rs/releases/download/${TAG}/SHA256SUMS.txt"
@@ -241,7 +241,8 @@ cargo run --release -q -p xtask -- robust-check --jar .refs/tla2tools.jar --bina
 
 - **Tren protegido `main` y `next`**: Los *Pull Requests* rutinarios de funcionalidades y correcciones apuntan a `next` (o `rc/vX.Y.Z` durante la estabilización), requieren aprobación de [`CODEOWNERS`](.github/CODEOWNERS) (`@samuraisatoshi`), superan todas las compuertas de CI y paridad con Java TLC, y se promueven a `main` protegida sin *force-pushes*.
 - **Divulgación responsable de seguridad**: Reporte en privado cualquier defecto de seguridad de memoria o de solidez de verificación según [`SECURITY.md`](SECURITY.md).
-- **Colaboradores**: Consulte [`CONTRIBUTORS.md`](CONTRIBUTORS.md) para ver al mantenedor y los colaboradores de la comunidad, incluido **Staszek Paśko ([`@p88h`](https://github.com/p88h))**.
+- **Colaboradores**: Consulte [`CONTRIBUTORS.md`](CONTRIBUTORS.md). Gracias a **Staszek Paśko ([`@p88h`](https://github.com/p88h))** y **`@BeLazy167`** por sus aportes y reportes en `v0.5.0`.
+- **Notas de la Release y Benchmarks (`v0.5.0`)**: Consulte [`obsidian-vault/04-Operations/RELEASE-NOTES-v0.5.0.md`](obsidian-vault/04-Operations/RELEASE-NOTES-v0.5.0.md) y [`obsidian-vault/03-Performance/V050-OFFICIAL-EXAMPLES-BENCHMARK.md`](obsidian-vault/03-Performance/V050-OFFICIAL-EXAMPLES-BENCHMARK.md). Cada release incluye `tlc-rs` y `tlc-rs-jit`.
 
 `tlc-rs` utiliza la **Licencia MIT** — consulte [`LICENSE`](LICENSE) y [`NOTICE`](NOTICE):
 

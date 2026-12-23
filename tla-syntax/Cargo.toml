@@ -1,6 +1,6 @@
 [package]
 name = "tla-syntax"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 publish = false
 description = "Sintaxe de TLA+ e do .cfg para o tla-rs: léxico, e depois gramática e árvore sintática"

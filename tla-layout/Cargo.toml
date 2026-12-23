@@ -1,6 +1,6 @@
 [package]
 name = "tla-layout"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 publish = false
 description = "Tipos finitos e layout plano de estados do tla-rs, com impressao digital identica a do Value"

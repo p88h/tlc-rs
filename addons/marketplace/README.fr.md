@@ -14,5 +14,5 @@
 ## 2. Procédure de Soumission
 
 1. Générez les bundles complets avec `./addons/pack-plugins.sh dist-plugins`.
-2. Soumettez `https://github.com/samuraisatoshi/tlc-rs` (`v0.4.0`) au catalogue communautaire cible.
+2. Soumettez `https://github.com/samuraisatoshi/tlc-rs` (`v0.5.0`) au catalogue communautaire cible.
 3. Gardez le champ `version` synchronisé avec `Cargo.toml` lors des futures versions `v0.1.x`.
