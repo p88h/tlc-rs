@@ -92,7 +92,7 @@ jobs:
     name: build (${{ matrix.target }})
     needs: preflight
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -107,16 +107,12 @@ jobs:
             archive: tar.gz
             ext: ""
             native: true
-          - target: aarch64-apple-darwin
-            os: macos-latest
+          - target: x86_64-apple-darwin
+            extra_target: aarch64-apple-darwin
+            os: macos-15-intel
             archive: tar.gz
             ext: ""
             native: true
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            archive: tar.gz
-            ext: ""
-            native: false
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             archive: zip
@@ -140,21 +136,28 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          EXTRA_TARGET: ${{ matrix.extra_target || '' }}
         run: |
           set -euo pipefail
           rustup toolchain install 1.97.1 --profile minimal --target "${TARGET}"
+          if [ -n "${EXTRA_TARGET}" ]; then
+            rustup target add --toolchain 1.97.1 "${EXTRA_TARGET}"
+          fi
           rustup default 1.97.1
 
       - name: Build release binaries
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          EXTRA_TARGET: ${{ matrix.extra_target || '' }}
         run: |
           set -euo pipefail
           rustc --version
           cargo --version
-          cargo build --release --locked -p tla-cli --target "${TARGET}"
-          cargo build --manifest-path jit/Cargo.toml --release --locked -p tlc-rs-jit --target "${TARGET}"
+          for BUILD_TARGET in ${TARGET} ${EXTRA_TARGET}; do
+            cargo build --release --locked -p tla-cli --target "${BUILD_TARGET}"
+            cargo build --manifest-path jit/Cargo.toml --release --locked -p tlc-rs-jit --target "${BUILD_TARGET}"
+          done
 
       - name: Smoke-check native binary seals and flat-jit engine
         if: matrix.native
@@ -188,6 +191,7 @@ jobs:
         env:
           TAG: ${{ inputs.tag || github.event.release.tag_name }}
           TARGET: ${{ matrix.target }}
+          EXTRA_TARGET: ${{ matrix.extra_target || '' }}
           ARCHIVE: ${{ matrix.archive }}
           EXT: ${{ matrix.ext }}
         run: |
@@ -197,21 +201,23 @@ jobs:
             exit 1
           fi
           mkdir -p dist
-          for PKG_NAME in tlc-rs tlc-rs-jit; do
-            PKG="${PKG_NAME}-${TAG}-${TARGET}"
-            if [ "${PKG_NAME}" = "tlc-rs" ]; then
-              SRC="target/${TARGET}/release/tlc-rs${EXT}"
-            else
-              SRC="jit/target/${TARGET}/release/tlc-rs-jit${EXT}"
-            fi
-            mkdir -p "stage/${PKG}"
-            cp "${SRC}" "stage/${PKG}/"
-            cp LICENSE NOTICE README.md "stage/${PKG}/"
-            if [ "${ARCHIVE}" = "tar.gz" ]; then
-              tar -C stage -czf "dist/${PKG}.tar.gz" "${PKG}"
-            else
-              (cd stage && 7z a -tzip "../dist/${PKG}.zip" "${PKG}")
-            fi
+          for BUILD_TARGET in ${TARGET} ${EXTRA_TARGET}; do
+            for PKG_NAME in tlc-rs tlc-rs-jit; do
+              PKG="${PKG_NAME}-${TAG}-${BUILD_TARGET}"
+              if [ "${PKG_NAME}" = "tlc-rs" ]; then
+                SRC="target/${BUILD_TARGET}/release/tlc-rs${EXT}"
+              else
+                SRC="jit/target/${BUILD_TARGET}/release/tlc-rs-jit${EXT}"
+              fi
+              mkdir -p "stage/${PKG}"
+              cp "${SRC}" "stage/${PKG}/"
+              cp LICENSE NOTICE README.md "stage/${PKG}/"
+              if [ "${ARCHIVE}" = "tar.gz" ]; then
+                tar -C stage -czf "dist/${PKG}.tar.gz" "${PKG}"
+              else
+                (cd stage && 7z a -tzip "../dist/${PKG}.zip" "${PKG}")
+              fi
+            done
           done
           ls -lh dist/
 
