@@ -63,7 +63,7 @@ Fan ==
   /\\ pc' = \"tail\"
 
 Next == Slow \\/ Fast \\/ Mid \\/ Fan
-LevelConstraint == TLCGet(\"level\") <= 2
+LevelConstraint == TLCGet(\"level\") <= 3
 ====
 ",
     )
