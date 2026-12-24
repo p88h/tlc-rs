@@ -195,7 +195,7 @@ fn enqueue_failing_roots<V: ProductView>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn is_counterexample_view<V: ProductView>(
+pub(crate) fn is_counterexample_view<V: ProductView>(
     tableau: Option<&TBGraph>,
     view: &V,
     component: &[usize],

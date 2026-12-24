@@ -460,7 +460,7 @@ With the option off, output, errors, and exit codes match TLC 2.19.
 
 @topic --tlcrs-check-machine-closure
 --tlcrs-check-machine-closure[=on|off]   (or TLCRS_CHECK_MACHINE_CLOSURE=1 or 0)
-Off by default. Reserves the flag for the fairness machine-closure linter.
+Off by default. Checks that every reachable state has a fair continuation under fairness and temporal assumptions.
 
 @alias TLCRS_EXT --tlcrs-ext
 @alias TLCRS_CHECK_MACHINE_CLOSURE --tlcrs-check-machine-closure

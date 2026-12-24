@@ -216,6 +216,17 @@ fn process_unlimited(request: &ProcessRequest) -> Outcome {
                 );
             }
 
+            if request.options.ext.check_machine_closure
+                && (request.options.recover.is_some()
+                    || request.options.dfid.is_some()
+                    || matches!(request.options.mode, Mode::Simulate { .. }))
+            {
+                return Outcome::Refused(
+                    "Error: --tlcrs-check-machine-closure requires breadth-first model checking (do not combine with -recover, -simulate, or -dfid)."
+                        .to_string(),
+                );
+            }
+
             if request.options.coverage.is_some() {
                 tool.install_coverage();
             }

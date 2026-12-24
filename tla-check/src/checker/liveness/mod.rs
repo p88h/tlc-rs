@@ -1,4 +1,5 @@
 mod atoms;
+mod machine_closure;
 mod order;
 mod plan;
 mod scratch;
@@ -15,10 +16,12 @@ use tla_value::error::VResult;
 
 use crate::liveness::ast_to_live;
 use crate::liveness::compact_graph::{CompactBehaviorGraph, CompactStep};
+use crate::liveness::machine_closure::MachineClosureResult;
 use crate::liveness::solution::process_liveness;
 use crate::liveness::{Counterexample, LiveExpr, LiveWorker};
 use crate::report;
 
+use self::machine_closure::MachineClosureTrack;
 use self::order::graph_grew;
 pub(crate) use self::plan::EvalPlan;
 pub(crate) use self::scratch::{EvalScratch, PreparedLiveStep};
@@ -32,6 +35,8 @@ pub(crate) struct Liveness {
     worker: LiveWorker,
     plan: EvalPlan,
     scratch: EvalScratch,
+    has_properties: bool,
+    machine_closure: Option<MachineClosureTrack>,
     nodes_at_last_check: usize,
     next_periodic: Option<Instant>,
     spent: Duration,
@@ -40,9 +45,18 @@ pub(crate) struct Liveness {
 
 impl Liveness {
     pub(crate) fn new(tool: &ToolInner) -> VResult<Option<Liveness>> {
-        let Some(temporal) = parse_liveness(tool)? else {
+        Self::new_with_machine_closure(tool, false)
+    }
+
+    pub(crate) fn new_with_machine_closure(
+        tool: &ToolInner,
+        check_machine_closure: bool,
+    ) -> VResult<Option<Liveness>> {
+        let temporal = parse_liveness(tool)?;
+        let has_temporals = check_machine_closure && !lock(&tool.spec).temporals.is_empty();
+        if temporal.is_none() && !has_temporals {
             return Ok(None);
-        };
+        }
         let has_dup_fps = {
             let config = &lock(&tool.spec).config;
             let has_symmetry = !config.symmetry.is_empty();
@@ -54,17 +68,37 @@ impl Liveness {
             }
             has_symmetry || !config.view.is_empty()
         };
-        let solutions = process_liveness(&temporal)?;
-        if !solutions.is_empty() {
-            report::implied_branches(solutions.len());
+        let machine_closure = if has_temporals {
+            MachineClosureTrack::new(tool, has_dup_fps)?
+        } else {
+            None
+        };
+        let has_properties = temporal.is_some();
+        let solutions = match &temporal {
+            Some(expr) => {
+                let sols = process_liveness(expr)?;
+                if !sols.is_empty() {
+                    report::implied_branches(sols.len());
+                }
+                sols
+            }
+            None => Vec::new(),
+        };
+        if !has_properties && machine_closure.is_none() {
+            return Ok(None);
         }
         let graph = CompactBehaviorGraph::from_solutions(&solutions, has_dup_fps);
-        let plan = EvalPlan::new(&solutions);
+        let mut plan = EvalPlan::new(&solutions);
+        if let Some(mc) = &machine_closure {
+            plan.attach_machine_closure(mc.plan_unshared_copy());
+        }
         Ok(Some(Liveness {
             graph,
             worker: LiveWorker::new(solutions),
             plan,
             scratch: EvalScratch::default(),
+            has_properties,
+            machine_closure,
             nodes_at_last_check: 0,
             next_periodic: None,
             spent: Duration::ZERO,
@@ -73,7 +107,21 @@ impl Liveness {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.worker.is_empty()
+        self.has_properties && self.worker.is_empty()
+    }
+
+    pub(crate) fn has_properties(&self) -> bool {
+        self.has_properties
+    }
+
+    pub(crate) fn has_machine_closure(&self) -> bool {
+        self.machine_closure.is_some()
+    }
+
+    pub(crate) fn check_machine_closure(&self) -> Option<MachineClosureResult> {
+        self.machine_closure
+            .as_ref()
+            .map(MachineClosureTrack::check)
     }
 
     pub(crate) fn node_count(&self) -> usize {
@@ -94,8 +142,13 @@ impl Liveness {
         state: &State,
         fingerprint: u64,
     ) -> VResult<()> {
-        let bits = self.plan.eval_init_bits(tool, state)?;
-        self.graph.add_init(fingerprint, &bits);
+        if self.has_properties {
+            let bits = self.plan.eval_init_bits(tool, state)?;
+            self.graph.add_init(fingerprint, &bits);
+        }
+        if let Some(mc) = self.machine_closure.as_mut() {
+            mc.add_init_state(tool, state, fingerprint)?;
+        }
         Ok(())
     }
 
@@ -118,16 +171,21 @@ impl Liveness {
         Ok(())
     }
 
-    pub(crate) fn record_prepared_step(&mut self, step: PreparedLiveStep) {
-        self.graph.record_step(CompactStep {
-            current_fp: step.current_fp,
-            state_bits: &step.state_bits,
-            target_fps: &step.target_fps,
-            per_solution_actions: &step.per_solution_actions,
-            per_solution_consistent: &step.per_solution_consistent,
-            generation: &step.generation,
-            has_dup_fp: step.has_dup_fp,
-        });
+    pub(crate) fn record_prepared_step(&mut self, mut step: PreparedLiveStep) {
+        if let (Some(mc), Some(mc_step)) = (self.machine_closure.as_mut(), step.mc_step.take()) {
+            mc.record_prepared_step(*mc_step);
+        }
+        if self.has_properties {
+            self.graph.record_step(CompactStep {
+                current_fp: step.current_fp,
+                state_bits: &step.state_bits,
+                target_fps: &step.target_fps,
+                per_solution_actions: &step.per_solution_actions,
+                per_solution_consistent: &step.per_solution_consistent,
+                generation: &step.generation,
+                has_dup_fp: step.has_dup_fp,
+            });
+        }
     }
 
     pub(crate) fn record_prepared_batch(&mut self, steps: Vec<PreparedLiveStep>) {
@@ -137,6 +195,9 @@ impl Liveness {
     }
 
     pub(crate) fn verdict(&self, threads: usize) -> Option<Counterexample> {
+        if !self.has_properties {
+            return None;
+        }
         if std::env::var_os("TLARS_LOCK_STATS").is_some() {
             eprintln!("tlc-rs lock stats: liveness_threads={threads}");
         }
@@ -148,9 +209,15 @@ impl Liveness {
         tool: &ToolInner,
         trace: &[Arc<StateMut>],
     ) -> VResult<Option<Counterexample>> {
+        if !self.has_properties {
+            return Ok(None);
+        }
         self.graph.clear();
         self.scratch = EvalScratch::default();
         self.multiplier = 1;
+        if let Some(mc) = self.machine_closure.as_mut() {
+            mc.reset_scratch();
+        }
         let Some(first) = trace.first() else {
             return Ok(None);
         };
@@ -239,6 +306,9 @@ impl Liveness {
         periodic_started: Instant,
         threads: usize,
     ) -> Option<(Counterexample, u64)> {
+        if !self.has_properties {
+            return None;
+        }
         let now = Instant::now();
         let due = *self
             .next_periodic

@@ -96,6 +96,7 @@ pub(super) struct Shared {
     pub(super) periodic_started: std::time::Instant,
     pub(super) fault: Mutex<Option<Fault>>,
     pub(super) stop: AtomicBool,
+    pub(super) user_stop: AtomicBool,
     pub(super) warnings: bool,
     pub(super) flat: Option<super::parallel_expand::FlatShared>,
 }
@@ -419,6 +420,9 @@ impl Shared {
             .get_mut()
             .unwrap_or_else(|e| e.into_inner())
             .take();
+        if owned.user_stop.load(Ordering::Acquire) {
+            tla_eval::modules::request_stop();
+        }
         (fault, periodic)
     }
 }

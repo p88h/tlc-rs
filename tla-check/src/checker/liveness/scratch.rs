@@ -19,9 +19,9 @@ pub(crate) struct PreparedLiveStep {
     pub(crate) per_solution_consistent: Vec<Vec<CheckBits>>,
     pub(crate) generation: Box<[u32]>,
     pub(crate) has_dup_fp: bool,
+    pub(crate) mc_step: Option<Box<PreparedLiveStep>>,
 }
 
-#[derive(Default)]
 pub(crate) struct EvalScratch {
     s0_memo: Vec<Option<bool>>,
     s0_subs: Vec<Option<Value>>,
@@ -30,6 +30,24 @@ pub(crate) struct EvalScratch {
     slot_next_state: Vec<Option<bool>>,
     leaf_vals: Vec<bool>,
     next_states: Vec<(State, u64)>,
+    mc_scratch: Option<Box<EvalScratch>>,
+    mc_multiplier: usize,
+}
+
+impl Default for EvalScratch {
+    fn default() -> Self {
+        Self {
+            s0_memo: Vec::new(),
+            s0_subs: Vec::new(),
+            slot_edge_memo: Vec::new(),
+            slot_sub_changed: Vec::new(),
+            slot_next_state: Vec::new(),
+            leaf_vals: Vec::new(),
+            next_states: Vec::new(),
+            mc_scratch: None,
+            mc_multiplier: 1,
+        }
+    }
 }
 
 impl EvalPlan {
@@ -51,6 +69,10 @@ impl EvalPlan {
                 .map(ActionAtom::unshared_copy)
                 .collect(),
             solutions: self.solutions.clone(),
+            mc_plan: self
+                .mc_plan
+                .as_ref()
+                .map(|plan| Box::new(plan.unshared_copy())),
         }
     }
 
@@ -167,6 +189,19 @@ impl EvalPlan {
             per_solution_consistent.push(consistent_vec);
         }
         scratch.next_states.clear();
+        let mc_step = if let Some(mc_plan) = &self.mc_plan {
+            let mc_scratch = scratch.mc_scratch.get_or_insert_with(Default::default);
+            Some(Box::new(mc_plan.prepare_step(
+                tool,
+                current,
+                current_fp,
+                successors,
+                &mut scratch.mc_multiplier,
+                mc_scratch,
+            )?))
+        } else {
+            None
+        };
         Ok(PreparedLiveStep {
             current_fp,
             state_bits,
@@ -175,6 +210,7 @@ impl EvalPlan {
             per_solution_consistent,
             generation,
             has_dup_fp,
+            mc_step,
         })
     }
 }

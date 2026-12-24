@@ -23,6 +23,7 @@ pub(crate) struct EvalPlan {
     pub(super) subscripts: Vec<SubscriptAtom>,
     pub(super) action_atoms: Vec<ActionAtom>,
     pub(super) solutions: Vec<SolutionPlan>,
+    pub(super) mc_plan: Option<Box<EvalPlan>>,
 }
 
 impl EvalPlan {
@@ -32,6 +33,7 @@ impl EvalPlan {
             subscripts: Vec::new(),
             action_atoms: Vec::new(),
             solutions: Vec::with_capacity(solutions.len()),
+            mc_plan: None,
         };
         for solution in solutions {
             let state_bin = solution
@@ -52,6 +54,10 @@ impl EvalPlan {
             });
         }
         plan
+    }
+
+    pub(super) fn attach_machine_closure(&mut self, plan: EvalPlan) {
+        self.mc_plan = Some(Box::new(plan));
     }
 
     fn intern_state_atom(

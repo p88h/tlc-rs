@@ -86,6 +86,7 @@ impl Checker {
             periodic_started: self.periodic_started,
             fault: Mutex::new(None),
             stop: AtomicBool::new(false),
+            user_stop: AtomicBool::new(false),
             warnings: self.warnings,
             flat: flat_shared,
         });
@@ -192,6 +193,7 @@ fn worker(
     let stop_shared = weak_shared.clone();
     tla_eval::modules::install_stop_provider(Arc::new(move || {
         if let Some(shared) = stop_shared.upgrade() {
+            shared.user_stop.store(true, Ordering::SeqCst);
             shared.stop.store(true, Ordering::SeqCst);
             let _guard = shared.wait_lock.lock().unwrap_or_else(|e| e.into_inner());
             shared.available.notify_all();
@@ -289,6 +291,7 @@ fn worker(
             }
             if tla_eval::modules::stop_requested() {
                 let _guard = shared.wait_lock.lock().unwrap_or_else(|e| e.into_inner());
+                shared.user_stop.store(true, Ordering::SeqCst);
                 shared.stop.store(true, Ordering::SeqCst);
                 shared.available.notify_all();
                 drop(_guard);

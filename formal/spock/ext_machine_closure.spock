@@ -1,0 +1,487 @@
+const BUG_IGNORE_FLAG: Bool;
+const BUG_BROKEN_SCC_ACCEPT: Bool;
+const BUG_FILTERED_BACKWARD_BFS: Bool;
+const BUG_EXISTS_FORALL_SWAP: Bool;
+const BUG_FAIR_PREFIX_WITNESS: Bool;
+
+struct State {
+    phase: Int,
+    check_enabled: Bool,
+    ran: Bool,
+    scenario: Int,
+    acc_0: Bool,
+    acc_1: Bool,
+    acc_2: Bool,
+    acc_3: Bool,
+    good_0: Bool,
+    good_1: Bool,
+    good_2: Bool,
+    good_3: Bool,
+    prefix_good_shared: Bool,
+    dead_prefix_found: Bool,
+    witness_len: Int,
+    witness_mid: Int,
+    witness_target: Int,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: 0,
+            check_enabled: false,
+            ran: false,
+            scenario: 0,
+            acc_0: false,
+            acc_1: false,
+            acc_2: false,
+            acc_3: false,
+            good_0: false,
+            good_1: false,
+            good_2: false,
+            good_3: false,
+            prefix_good_shared: false,
+            dead_prefix_found: false,
+            witness_len: -1,
+            witness_mid: -1,
+            witness_target: -1,
+        }
+    }
+
+    fn has_edge(s: Int, u: Int, v: Int) -> Bool {
+        if s == 0 {
+            (u == 0 && v == 1)
+                || (u == 1 && v == 2)
+                || (u == 2 && v == 2)
+                || (u == 2 && v == 1)
+        } else if s == 1 {
+            (u == 0 && v == 1)
+                || (u == 1 && v == 1)
+                || (u == 0 && v == 2)
+                || (u == 2 && v == 3)
+                || (u == 3 && v == 3)
+        } else if s == 2 {
+            (u == 0 && v == 1) || (u == 1 && v == 2) || (u == 2 && v == 2)
+        } else if s == 3 {
+            (u == 0 && v == 1)
+                || (u == 0 && v == 2)
+                || (u == 1 && v == 3)
+                || (u == 2 && v == 3)
+                || (u == 3 && v == 3)
+        } else if s == 4 {
+            (u == 0 && v == 2)
+                || (u == 0 && v == 1)
+                || (u == 1 && v == 2)
+                || (u == 1 && v == 3)
+                || (u == 2 && v == 2)
+                || (u == 3 && v == 3)
+        } else {
+            u == 0 && v == 1
+        }
+    }
+
+    fn edge_passes_ea(s: Int, u: Int, v: Int) -> Bool {
+        if s == 2 {
+            (u == 1 && v == 2) || (u == 2 && v == 2)
+        } else {
+            State::has_edge(s, u, v)
+        }
+    }
+
+    fn self_loop_accepts(s: Int, u: Int) -> Bool {
+        if s == 0 {
+            u == 2
+        } else if s == 1 {
+            u == 1
+        } else if s == 2 {
+            u == 2
+        } else if s == 3 {
+            u == 3
+        } else if s == 4 {
+            u == 3
+        } else {
+            false
+        }
+    }
+
+    fn node_in_cycle(s: Int, u: Int) -> Bool {
+        if s == 0 {
+            u == 1 || u == 2
+        } else {
+            State::self_loop_accepts(s, u)
+        }
+    }
+
+    fn true_good_0(s: Int) -> Bool {
+        s != 5
+    }
+
+    fn true_good_1(s: Int) -> Bool {
+        s != 5
+    }
+
+    fn true_good_2(s: Int) -> Bool {
+        s == 0 || s == 2 || s == 3
+    }
+
+    fn true_good_3(s: Int) -> Bool {
+        s == 3 || s == 4
+    }
+
+    fn true_dead_prefix(s: Int) -> Bool {
+        s == 1 || s == 4 || s == 5
+    }
+
+    fn true_witness_len(s: Int) -> Int {
+        if s == 1 {
+            1
+        } else if s == 4 {
+            2
+        } else if s == 5 {
+            0
+        } else {
+            -1
+        }
+    }
+
+    fn true_witness_mid(s: Int) -> Int {
+        if s == 4 {
+            1
+        } else {
+            -1
+        }
+    }
+
+    fn true_witness_target(s: Int) -> Int {
+        if s == 1 || s == 4 {
+            2
+        } else if s == 5 {
+            0
+        } else {
+            -1
+        }
+    }
+
+    action configure(self, enabled: Bool, scenario: Int) -> State {
+        require self.phase == 0;
+        let should_run = if BUG_IGNORE_FLAG { true } else { enabled };
+        if !should_run {
+            State {
+                ..self,
+                phase: 5,
+                check_enabled: enabled,
+                ran: false,
+                scenario,
+            }
+        } else {
+            State {
+                ..self,
+                phase: 1,
+                check_enabled: enabled,
+                ran: true,
+                scenario,
+            }
+        }
+    }
+
+    action compute_sccs(self) -> State {
+        require self.phase == 1;
+        let s = self.scenario;
+        let a0 = State::node_in_cycle(s, 0);
+        let a1 = if s == 5 && BUG_BROKEN_SCC_ACCEPT {
+            true
+        } else {
+            State::node_in_cycle(s, 1)
+        };
+        let a2 = State::node_in_cycle(s, 2);
+        let a3 = State::node_in_cycle(s, 3);
+        State {
+            ..self,
+            phase: 2,
+            acc_0: a0,
+            acc_1: a1,
+            acc_2: a2,
+            acc_3: a3,
+        }
+    }
+
+    fn can_step(s: Int, u: Int, v: Int) -> Bool {
+        if BUG_FILTERED_BACKWARD_BFS {
+            State::edge_passes_ea(s, u, v)
+        } else {
+            State::has_edge(s, u, v)
+        }
+    }
+
+    action backward_bfs(self) -> State {
+        require self.phase == 2;
+        let s = self.scenario;
+        let g3 = self.acc_3;
+        let g2 = self.acc_2 || (State::can_step(s, 2, 3) && g3);
+        let g1 = self.acc_1 || (State::can_step(s, 1, 2) && g2) || (State::can_step(s, 1, 3) && g3);
+        let g0 = self.acc_0
+            || (State::can_step(s, 0, 1) && g1)
+            || (State::can_step(s, 0, 2) && g2)
+            || (State::can_step(s, 0, 3) && g3);
+        State {
+            ..self,
+            phase: 3,
+            good_0: g0,
+            good_1: g1,
+            good_2: g2,
+            good_3: g3,
+        }
+    }
+
+    action evaluate_disjunction(self) -> State {
+        require self.phase == 3;
+        let s = self.scenario;
+        let joint_ok = if s == 3 {
+            let sol0_all = false;
+            let sol1_all = false;
+            let exists_after_prefix = true;
+            if BUG_EXISTS_FORALL_SWAP {
+                sol0_all || sol1_all
+            } else {
+                exists_after_prefix
+            }
+        } else {
+            true
+        };
+        State {
+            ..self,
+            phase: 4,
+            prefix_good_shared: joint_ok,
+        }
+    }
+
+    action extract_witness(self) -> State {
+        require self.phase == 4;
+        let s = self.scenario;
+        let dead_state_0 = !self.good_0;
+        let dead_state_1 = !self.good_1;
+        let dead_state_2 = (s == 0 || s == 1 || s == 2 || s == 3) && !self.good_2;
+        let dead_state_3 = (s == 1 || s == 3 || s == 4) && !self.good_3;
+        let dead_disj = s == 3 && !self.prefix_good_shared;
+        let dead_shared = s == 4;
+        let found = dead_state_0 || dead_state_1 || dead_state_2 || dead_state_3 || dead_disj || dead_shared;
+        let wlen = if !found {
+            -1
+        } else if dead_state_0 {
+            0
+        } else if dead_shared {
+            if BUG_FAIR_PREFIX_WITNESS { 1 } else { 2 }
+        } else if dead_state_1 || dead_state_2 || dead_disj {
+            1
+        } else {
+            2
+        };
+        let wmid = if dead_shared && !BUG_FAIR_PREFIX_WITNESS {
+            1
+        } else {
+            -1
+        };
+        let wtarget = if !found {
+            -1
+        } else if dead_state_0 {
+            0
+        } else if dead_shared {
+            2
+        } else if dead_state_1 {
+            1
+        } else if dead_state_2 || dead_disj {
+            2
+        } else {
+            3
+        };
+        State {
+            ..self,
+            phase: 5,
+            dead_prefix_found: found,
+            witness_len: wlen,
+            witness_mid: wmid,
+            witness_target: wtarget,
+        }
+    }
+
+    action next(self) -> State {
+        if self.phase == 0 {
+            any enabled in {false, true} {
+                any scenario in 0..=5 {
+                    self.configure(enabled, scenario)
+                }
+            }
+        } else if self.phase == 1 {
+            self.compute_sccs()
+        } else if self.phase == 2 {
+            self.backward_bfs()
+        } else if self.phase == 3 {
+            self.evaluate_disjunction()
+        } else if self.phase == 4 {
+            self.extract_witness()
+        } else {
+            self
+        }
+    }
+
+    fn flag_respected(self) -> Bool {
+        self.phase == 0 || self.ran == self.check_enabled
+    }
+
+    fn scc_acceptance_sound(self) -> Bool {
+        if self.phase < 2 || !self.ran {
+            true
+        } else {
+            let s = self.scenario;
+            self.acc_0 == State::node_in_cycle(s, 0)
+                && self.acc_1 == State::node_in_cycle(s, 1)
+                && self.acc_2 == State::node_in_cycle(s, 2)
+                && self.acc_3 == State::node_in_cycle(s, 3)
+        }
+    }
+
+    fn backward_reach_sound(self) -> Bool {
+        if self.phase < 3 || !self.ran {
+            true
+        } else {
+            let s = self.scenario;
+            self.good_0 == State::true_good_0(s)
+                && self.good_1 == State::true_good_1(s)
+                && self.good_2 == State::true_good_2(s)
+                && self.good_3 == State::true_good_3(s)
+        }
+    }
+
+    fn disjunction_sound(self) -> Bool {
+        if self.phase < 4 || !self.ran {
+            true
+        } else {
+            self.prefix_good_shared
+        }
+    }
+
+    fn witness_is_dead_prefix(self) -> Bool {
+        if self.phase < 5 || !self.ran {
+            true
+        } else {
+            let s = self.scenario;
+            self.dead_prefix_found == State::true_dead_prefix(s)
+                && self.witness_len == State::true_witness_len(s)
+                && self.witness_mid == State::true_witness_mid(s)
+                && self.witness_target == State::true_witness_target(s)
+        }
+    }
+}
+
+model bug_ignore_flag {
+    const BUG_IGNORE_FLAG = true;
+    const BUG_BROKEN_SCC_ACCEPT = false;
+    const BUG_FILTERED_BACKWARD_BFS = false;
+    const BUG_EXISTS_FORALL_SWAP = false;
+    const BUG_FAIR_PREFIX_WITNESS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::flag_respected,
+        State::scc_acceptance_sound,
+        State::backward_reach_sound,
+        State::disjunction_sound,
+        State::witness_is_dead_prefix,
+    ];
+    deadlock = false;
+    expect = invariant(State::flag_respected);
+}
+
+model bug_broken_scc_accept {
+    const BUG_IGNORE_FLAG = false;
+    const BUG_BROKEN_SCC_ACCEPT = true;
+    const BUG_FILTERED_BACKWARD_BFS = false;
+    const BUG_EXISTS_FORALL_SWAP = false;
+    const BUG_FAIR_PREFIX_WITNESS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::flag_respected,
+        State::scc_acceptance_sound,
+        State::backward_reach_sound,
+        State::disjunction_sound,
+        State::witness_is_dead_prefix,
+    ];
+    deadlock = false;
+    expect = invariant(State::scc_acceptance_sound);
+}
+
+model bug_filtered_backward_bfs {
+    const BUG_IGNORE_FLAG = false;
+    const BUG_BROKEN_SCC_ACCEPT = false;
+    const BUG_FILTERED_BACKWARD_BFS = true;
+    const BUG_EXISTS_FORALL_SWAP = false;
+    const BUG_FAIR_PREFIX_WITNESS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::flag_respected,
+        State::scc_acceptance_sound,
+        State::backward_reach_sound,
+        State::disjunction_sound,
+        State::witness_is_dead_prefix,
+    ];
+    deadlock = false;
+    expect = invariant(State::backward_reach_sound);
+}
+
+model bug_exists_forall_swap {
+    const BUG_IGNORE_FLAG = false;
+    const BUG_BROKEN_SCC_ACCEPT = false;
+    const BUG_FILTERED_BACKWARD_BFS = false;
+    const BUG_EXISTS_FORALL_SWAP = true;
+    const BUG_FAIR_PREFIX_WITNESS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::flag_respected,
+        State::scc_acceptance_sound,
+        State::backward_reach_sound,
+        State::disjunction_sound,
+        State::witness_is_dead_prefix,
+    ];
+    deadlock = false;
+    expect = invariant(State::disjunction_sound);
+}
+
+model bug_fair_prefix_witness {
+    const BUG_IGNORE_FLAG = false;
+    const BUG_BROKEN_SCC_ACCEPT = false;
+    const BUG_FILTERED_BACKWARD_BFS = false;
+    const BUG_EXISTS_FORALL_SWAP = false;
+    const BUG_FAIR_PREFIX_WITNESS = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::flag_respected,
+        State::scc_acceptance_sound,
+        State::backward_reach_sound,
+        State::disjunction_sound,
+        State::witness_is_dead_prefix,
+    ];
+    deadlock = false;
+    expect = invariant(State::witness_is_dead_prefix);
+}
+
+model fixed_machine_closure {
+    const BUG_IGNORE_FLAG = false;
+    const BUG_BROKEN_SCC_ACCEPT = false;
+    const BUG_FILTERED_BACKWARD_BFS = false;
+    const BUG_EXISTS_FORALL_SWAP = false;
+    const BUG_FAIR_PREFIX_WITNESS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::flag_respected,
+        State::scc_acceptance_sound,
+        State::backward_reach_sound,
+        State::disjunction_sound,
+        State::witness_is_dead_prefix,
+    ];
+    deadlock = false;
+    expect = ok;
+}
