@@ -1,18 +1,27 @@
 pub mod exec;
 pub mod jsonrpc;
 pub mod policy;
+pub mod schema;
+pub mod stream;
 pub mod tools;
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
 
 use crate::llm::json::json_escape;
 use crate::llm::trace::shell_arg;
 use jsonrpc::{parse_json, read_message, rpc_err, rpc_ok, write_message, Framing, JVal};
 use policy::ToolError;
 pub use policy::{McpMode, McpPolicy};
-use tools::{call_tool, tools_list_json};
+use stream::{SharedWriter, StreamCtx};
+use tools::{call_tool, call_tool_streaming, tools_list_json, ToolCallOutcome};
+
+const MAX_INFLIGHT_RPC: usize = 16;
 
 pub const OPTION_MCP: &str = "--tlcrs-mcp";
 pub const OPTION_MCP_CONFIG: &str = "--tlcrs-mcp-config";
@@ -205,30 +214,187 @@ pub fn print_mcp_config(target: &HostTarget) -> i32 {
     0
 }
 
+struct InflightGuard {
+    map: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    key: String,
+}
+
+impl Drop for InflightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.map.lock() {
+            guard.remove(&self.key);
+        }
+    }
+}
+
+fn write_shared(writer: &SharedWriter, framing: Framing, payload: &str) -> bool {
+    writer
+        .lock()
+        .is_ok_and(|mut w| write_message(&mut **w, framing, payload).is_ok())
+}
+
+fn extract_progress_token(params: Option<&JVal>) -> Option<String> {
+    let tok = params
+        .and_then(|p| p.get("_meta"))
+        .and_then(|m| m.get("progressToken"))?;
+    match tok {
+        JVal::Str(_) | JVal::Num(_) => Some(tok.to_id_json()),
+        _ => None,
+    }
+}
+
 pub fn serve_stdio(policy: &McpPolicy) -> i32 {
     let stdin = io::stdin();
-    let stdout = io::stdout();
     let mut reader = BufReader::new(stdin.lock());
-    let mut writer = stdout.lock();
+    let writer: SharedWriter = Arc::new(Mutex::new(Box::new(io::stdout())));
+    let inflight: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    let mut handles: Vec<JoinHandle<()>> = Vec::new();
     let mut framing_hint = Framing::Line;
+    let mut exit_code = 0;
     loop {
+        handles.retain(|h| !h.is_finished());
         match read_message(&mut reader, &mut framing_hint) {
             Ok(Some((raw, framing))) => {
-                if let Some(reply) = handle_rpc(&raw, policy) {
-                    if write_message(&mut writer, framing, &reply).is_err() {
-                        break;
-                    }
+                if !dispatch_stdio(&raw, framing, policy, &writer, &inflight, &mut handles) {
+                    break;
                 }
             }
-            Ok(None) => return 0,
+            Ok(None) => break,
             Err(err) => {
                 let msg = rpc_err("null", -32700, &format!("parse/framing error: {err}"));
-                let _ = write_message(&mut writer, framing_hint, &msg);
-                return 1;
+                let _ = write_shared(&writer, framing_hint, &msg);
+                exit_code = 1;
+                break;
             }
         }
     }
-    0
+    if let Ok(map) = inflight.lock() {
+        for flag in map.values() {
+            flag.store(true, Ordering::Release);
+        }
+    }
+    for handle in handles {
+        let _ = handle.join();
+    }
+    exit_code
+}
+
+fn dispatch_stdio(
+    raw: &str,
+    framing: Framing,
+    policy: &McpPolicy,
+    writer: &SharedWriter,
+    inflight: &Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    handles: &mut Vec<JoinHandle<()>>,
+) -> bool {
+    let doc = match parse_json(raw) {
+        Ok(v) => v,
+        Err(e) => {
+            return write_shared(
+                writer,
+                framing,
+                &rpc_err("null", -32700, &format!("Invalid JSON: {e}")),
+            )
+        }
+    };
+    if !doc.is_object() {
+        return write_shared(
+            writer,
+            framing,
+            &rpc_err("null", -32600, "JSON-RPC request must be a JSON object"),
+        );
+    }
+    let method = doc.get("method").and_then(JVal::as_str).unwrap_or("");
+    let params = doc.get("params");
+    if method == "notifications/cancelled" {
+        if let Some(req_id) = params
+            .and_then(|p| p.get("requestId"))
+            .filter(|v| v.is_valid_id())
+        {
+            let key = req_id.to_id_json();
+            if let Ok(map) = inflight.lock() {
+                if let Some(flag) = map.get(&key) {
+                    flag.store(true, Ordering::Release);
+                }
+            }
+        }
+        return true;
+    }
+    if method == "tools/call" && doc.get("jsonrpc").and_then(JVal::as_str) == Some("2.0") {
+        let Some(id_val) = doc.get("id") else {
+            return true;
+        };
+        if id_val.is_valid_id()
+            && matches!(
+                params,
+                None | Some(JVal::Obj(_) | JVal::Arr(_) | JVal::Null)
+            )
+        {
+            let id_json = id_val.to_id_json();
+            let Some(tool_name) = params.and_then(|p| p.get("name")).and_then(JVal::as_str) else {
+                return write_shared(
+                    writer,
+                    framing,
+                    &rpc_err(&id_json, -32602, "Missing tool 'name' in tools/call"),
+                );
+            };
+            let cancel = Arc::new(AtomicBool::new(false));
+            let reg_err = match inflight.lock() {
+                Ok(mut map) => {
+                    if map.contains_key(&id_json) {
+                        Some((-32600, "Duplicate in-flight request id".to_string()))
+                    } else if map.len() >= MAX_INFLIGHT_RPC {
+                        Some((
+                            -32000,
+                            format!("Too many concurrent requests (max {MAX_INFLIGHT_RPC})"),
+                        ))
+                    } else {
+                        map.insert(id_json.clone(), Arc::clone(&cancel));
+                        None
+                    }
+                }
+                Err(_) => Some((-32603, "Internal inflight lock error".to_string())),
+            };
+            if let Some((code, msg)) = reg_err {
+                return write_shared(writer, framing, &rpc_err(&id_json, code, &msg));
+            }
+            let guard = InflightGuard {
+                map: Arc::clone(inflight),
+                key: id_json.clone(),
+            };
+            let token_json = extract_progress_token(params);
+            let ctx = StreamCtx::new(Arc::clone(writer), framing, token_json, cancel);
+            let tool_name = tool_name.to_string();
+            let tool_args = params.and_then(|p| p.get("arguments")).cloned();
+            let policy = policy.clone();
+            handles.push(thread::spawn(move || {
+                let _guard = guard;
+                match call_tool_streaming(&tool_name, tool_args.as_ref(), &policy, Some(&ctx)) {
+                    Ok(ToolCallOutcome::Finished(text, is_err)) => {
+                        let result = format!(
+                            "{{\"content\":[{{\"type\":\"text\",\"text\":\"{}\"}}],\"isError\":{}}}",
+                            json_escape(&text),
+                            if is_err { "true" } else { "false" }
+                        );
+                        ctx.write_reply_if_active(&rpc_ok(&id_json, &result));
+                    }
+                    Ok(ToolCallOutcome::Cancelled) => {}
+                    Err(ToolError::InvalidParams(msg)) => {
+                        ctx.write_reply_if_active(&rpc_err(&id_json, -32602, &msg));
+                    }
+                    Err(ToolError::Internal(msg)) => {
+                        ctx.write_reply_if_active(&rpc_err(&id_json, -32603, &msg));
+                    }
+                }
+            }));
+            return true;
+        }
+    }
+    if let Some(reply) = handle_rpc(raw, policy) {
+        return write_shared(writer, framing, &reply);
+    }
+    true
 }
 
 pub fn handle_rpc(raw: &str, policy: &McpPolicy) -> Option<String> {

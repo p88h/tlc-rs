@@ -17,54 +17,14 @@ use crate::mcp::policy::{
     parse_max_memory, parse_max_time, parse_workers, resolve_checked_path, resolve_mcp_home,
     validate_run_id, verify_regular_spec_inputs, McpMode, McpPolicy, ToolError,
 };
+pub use crate::mcp::schema::tools_list_json;
+use crate::mcp::stream::{exec_sync_streaming, extract_decision, ExecOutcome, StreamCtx};
 
 const FAST_SUBCMD_TIMEOUT: Duration = Duration::from_secs(15);
 
-pub fn tools_list_json() -> &'static str {
-    concat!(
-        "{\"tools\":[",
-        "{\"name\":\"tlcrs_sany_check\",",
-        "\"description\":\"Validate TLA+ module and .cfg syntax and semantics in milliseconds without JVM (proof=no).\",",
-        "\"inputSchema\":{\"type\":\"object\",\"properties\":{",
-        "\"spec\":{\"type\":\"string\",\"description\":\"Path to <Spec>.tla\"},",
-        "\"config\":{\"type\":\"string\",\"description\":\"Optional path to <Cfg>.cfg\"}",
-        "},\"required\":[\"spec\"]}},",
-        "{\"name\":\"tlcrs_pcal_translate\",",
-        "\"description\":\"Translate PlusCal (--algorithm) to TLA+ or check CRC-32 drift without JVM.\",",
-        "\"inputSchema\":{\"type\":\"object\",\"properties\":{",
-        "\"spec\":{\"type\":\"string\",\"description\":\"Path to <Spec>.tla\"},",
-        "\"check_only\":{\"type\":\"boolean\",\"description\":\"Check translation checksum without modifying disk\"}",
-        "},\"required\":[\"spec\"]}},",
-        "{\"name\":\"tlcrs_check_run\",",
-        "\"description\":\"Run bounded TLC model checking returning ASD-STE100 5W2H, tlcrs.trace.v1 JSON, and Mermaid stateDiagram-v2.\",",
-        "\"inputSchema\":{\"type\":\"object\",\"properties\":{",
-        "\"spec\":{\"type\":\"string\",\"description\":\"Path to <Spec>.tla\"},",
-        "\"config\":{\"type\":\"string\",\"description\":\"Optional path to <Cfg>.cfg\"},",
-        "\"translate_pcal\":{\"type\":\"boolean\",\"description\":\"Translate PlusCal before checking\"},",
-        "\"action_params\":{\"type\":\"boolean\",\"description\":\"Show action parameter values in trace headers (Step(p1))\"},",
-        "\"workers\":{\"type\":\"integer\",\"description\":\"Worker count (1..64; omit for automatic multi-core CPU parallelism)\"},",
-        "\"max_time\":{\"type\":\"string\",\"description\":\"Wall-clock limit (default 60s, max 300s sync / 24h async)\"},",
-        "\"max_memory\":{\"type\":\"string\",\"description\":\"Memory limit (e.g. 2GiB)\"},",
-        "\"coverage\":{\"type\":\"boolean\",\"description\":\"Enable dead-action vacuity detection (default true)\"},",
-        "\"recover_from\":{\"type\":\"string\",\"description\":\"Checkpoint directory for lossless resume\"},",
-        "\"async_run\":{\"type\":\"boolean\",\"description\":\"Launch in background and return run_id for tlcrs_runs_query\"},",
-        "\"home\":{\"type\":\"string\",\"description\":\"Optional absolute --tlcrs-home directory\"}",
-        "},\"required\":[\"spec\"]}},",
-        "{\"name\":\"tlcrs_runs_query\",",
-        "\"description\":\"Query 250ms live 5W2H telemetry and DECISION (KEEP|PAUSE|STOP|STOP_OR_PAUSE) for an active or saved run.\",",
-        "\"inputSchema\":{\"type\":\"object\",\"properties\":{",
-        "\"run_id\":{\"type\":\"string\",\"description\":\"Optional run ID\"},",
-        "\"home\":{\"type\":\"string\",\"description\":\"Optional absolute --tlcrs-home directory\"}",
-        "}}},",
-        "{\"name\":\"tlcrs_runs_control\",",
-        "\"description\":\"Send cooperative pause (atomic checkpoint) or stop, or list runs.\",",
-        "\"inputSchema\":{\"type\":\"object\",\"properties\":{",
-        "\"action\":{\"type\":\"string\",\"description\":\"pause, stop, or list\"},",
-        "\"run_id\":{\"type\":\"string\",\"description\":\"Optional run ID\"},",
-        "\"home\":{\"type\":\"string\",\"description\":\"Optional absolute --tlcrs-home directory\"}",
-        "},\"required\":[\"action\"]}}",
-        "]}"
-    )
+pub enum ToolCallOutcome {
+    Finished(String, bool),
+    Cancelled,
 }
 
 pub fn call_tool(
@@ -72,6 +32,18 @@ pub fn call_tool(
     args: Option<&JVal>,
     policy: &McpPolicy,
 ) -> Result<(String, bool), ToolError> {
+    match call_tool_streaming(name, args, policy, None)? {
+        ToolCallOutcome::Finished(text, is_err) => Ok((text, is_err)),
+        ToolCallOutcome::Cancelled => Err(ToolError::Internal("request cancelled".to_string())),
+    }
+}
+
+pub fn call_tool_streaming(
+    name: &str,
+    args: Option<&JVal>,
+    policy: &McpPolicy,
+    stream: Option<&StreamCtx>,
+) -> Result<ToolCallOutcome, ToolError> {
     let empty = JVal::Obj(Vec::new());
     let args = match args {
         None | Some(JVal::Null) => &empty,
@@ -82,14 +54,15 @@ pub fn call_tool(
             ))
         }
     };
-    match name {
+    let res = match name {
         "tlcrs_sany_check" => run_sany(args, policy),
         "tlcrs_pcal_translate" => run_pcal(args, policy),
-        "tlcrs_check_run" => run_check(args, policy),
+        "tlcrs_check_run" => return run_check(args, policy, stream),
         "tlcrs_runs_query" => run_query(args, policy),
         "tlcrs_runs_control" => run_control(args, policy),
         _ => Err(ToolError::InvalidParams(format!("unknown tool: {name}"))),
-    }
+    }?;
+    Ok(ToolCallOutcome::Finished(res.0, res.1))
 }
 
 fn req_str<'a>(args: &'a JVal, key: &str) -> Result<&'a str, ToolError> {
@@ -159,7 +132,11 @@ fn run_pcal(args: &JVal, policy: &McpPolicy) -> Result<(String, bool), ToolError
     Ok((body, code != 0))
 }
 
-fn run_check(args: &JVal, policy: &McpPolicy) -> Result<(String, bool), ToolError> {
+fn run_check(
+    args: &JVal,
+    policy: &McpPolicy,
+    stream: Option<&StreamCtx>,
+) -> Result<ToolCallOutcome, ToolError> {
     let async_run = args
         .get("async_run")
         .and_then(JVal::as_bool)
@@ -202,7 +179,7 @@ fn run_check(args: &JVal, policy: &McpPolicy) -> Result<(String, bool), ToolErro
     };
 
     if async_run {
-        return spawn_async_check(
+        let (body, is_err) = spawn_async_check(
             args,
             policy,
             &spec_abs,
@@ -213,7 +190,8 @@ fn run_check(args: &JVal, policy: &McpPolicy) -> Result<(String, bool), ToolErro
             workers,
             max_time,
             max_mem,
-        );
+        )?;
+        return Ok(ToolCallOutcome::Finished(body, is_err));
     }
 
     let explicit_home = match opt_str(args, "home") {
@@ -244,6 +222,21 @@ fn run_check(args: &JVal, policy: &McpPolicy) -> Result<(String, bool), ToolErro
     if args.get("action_params").and_then(JVal::as_bool) == Some(true) {
         cmd_args.push("--tlcrs-action-params".to_string());
     }
+    if args.get("ext").and_then(JVal::as_bool) == Some(true) {
+        cmd_args.push("--tlcrs-ext".to_string());
+    }
+    if args.get("check_machine_closure").and_then(JVal::as_bool) == Some(true) {
+        cmd_args.push("--tlcrs-check-machine-closure".to_string());
+    }
+    let tmp_prog = if stream.is_some_and(StreamCtx::has_progress_token) {
+        Some(make_tmp_guard("prog")?)
+    } else {
+        None
+    };
+    let prog_path = tmp_prog.as_ref().map(|g| g.0.join("progress.ndjson"));
+    if let Some(p) = &prog_path {
+        cmd_args.push(format!("--tlcrs-progress-json={}", p.display()));
+    }
     if coverage && rec_abs.is_none() {
         cmd_args.push("-coverage".to_string());
         cmd_args.push("1".to_string());
@@ -267,11 +260,17 @@ fn run_check(args: &JVal, policy: &McpPolicy) -> Result<(String, bool), ToolErro
     cmd_args.push(spec_abs.display().to_string());
 
     let started = Instant::now();
-    let (code, stdout, stderr) = exec_sync(
+    let outcome = exec_sync_streaming(
         &cmd_args,
         policy.root.as_deref(),
         Duration::from_secs(max_secs + 15),
+        prog_path.as_deref(),
+        stream,
     )?;
+    let (code, stdout, stderr) = match outcome {
+        ExecOutcome::Finished(c, out, err) => (c, out, err),
+        ExecOutcome::Cancelled => return Ok(ToolCallOutcome::Cancelled),
+    };
     let elapsed_ms = started.elapsed().as_millis();
     let digest = build_in_memory_digest(
         &spec_abs,
@@ -304,7 +303,7 @@ fn run_check(args: &JVal, policy: &McpPolicy) -> Result<(String, bool), ToolErro
         json_escape(mmd.trim_end()),
         json_escape(stderr.trim_end())
     );
-    Ok((body, is_fatal_err))
+    Ok(ToolCallOutcome::Finished(body, is_fatal_err))
 }
 
 fn build_in_memory_digest(
@@ -430,6 +429,12 @@ fn spawn_async_check(
     if args.get("action_params").and_then(JVal::as_bool) == Some(true) {
         cmd.arg("--tlcrs-action-params");
     }
+    if args.get("ext").and_then(JVal::as_bool) == Some(true) {
+        cmd.arg("--tlcrs-ext");
+    }
+    if args.get("check_machine_closure").and_then(JVal::as_bool) == Some(true) {
+        cmd.arg("--tlcrs-check-machine-closure");
+    }
     if coverage && rec_abs.is_none() {
         cmd.args(["-coverage", "1"]);
     }
@@ -518,19 +523,4 @@ fn run_control(args: &JVal, policy: &McpPolicy) -> Result<(String, bool), ToolEr
         json_escape(stderr.trim_end())
     );
     Ok((body, code != 0))
-}
-
-fn extract_decision(tsv: &str) -> Option<&str> {
-    for line in tsv.lines() {
-        if !line.starts_with("HOW\t") {
-            continue;
-        }
-        if let Some((_, rest)) = line.split_once("DECISION=") {
-            let tok = rest.split_whitespace().next().unwrap_or("");
-            if !tok.is_empty() {
-                return Some(tok);
-            }
-        }
-    }
-    None
 }

@@ -1,4 +1,5 @@
 pub mod hud;
+pub mod progress_json;
 pub mod sampler;
 
 use std::fs;
@@ -9,6 +10,7 @@ use tla_msg::limits::{Kind, LimitState, Settings};
 use tla_msg::telemetry::{self, Control};
 
 use crate::llm::write_atomic;
+use progress_json::{ProgressSink, ProgressTarget};
 use sampler::{render_live_5w2h, Sampler};
 
 pub const LIVE_FILE: &str = "live.tsv";
@@ -53,16 +55,56 @@ pub fn poll_control(run_dir: &Path) -> Option<ControlAction> {
     ControlAction::parse(&text)
 }
 
+pub fn open_progress(target: Option<&ProgressTarget>) -> Result<Option<ProgressSink>, String> {
+    match target {
+        Some(t) => ProgressSink::open(t),
+        None => Ok(None),
+    }
+}
+
+pub fn build_tracker(
+    run_dir: Option<PathBuf>,
+    run_id: Option<String>,
+    spec: String,
+    limits: Settings,
+    progress: Option<ProgressSink>,
+) -> Option<LiveTracker> {
+    if run_dir.is_none() && progress.is_none() {
+        return None;
+    }
+    Some(LiveTracker::new_with_progress(
+        run_dir,
+        spec,
+        run_id.unwrap_or_else(|| "live".to_string()),
+        limits,
+        progress,
+    ))
+}
+
 pub struct LiveTracker {
-    run_dir: PathBuf,
+    run_dir: Option<PathBuf>,
+    progress: Option<ProgressSink>,
+    progress_seq: u64,
     sampler: Sampler,
     last_written_ms: Option<u128>,
 }
 
 impl LiveTracker {
     pub fn new(run_dir: PathBuf, spec: String, run_id: String, limits: Settings) -> Self {
+        Self::new_with_progress(Some(run_dir), spec, run_id, limits, None)
+    }
+
+    pub fn new_with_progress(
+        run_dir: Option<PathBuf>,
+        spec: String,
+        run_id: String,
+        limits: Settings,
+        progress: Option<ProgressSink>,
+    ) -> Self {
         Self {
             run_dir,
+            progress,
+            progress_seq: 0,
             sampler: Sampler::new(spec, run_id, limits),
             last_written_ms: None,
         }
@@ -70,17 +112,19 @@ impl LiveTracker {
 
     pub fn tick(&mut self, state: &LimitState, started: Instant, ram_bytes: u64) {
         let elapsed_ms = started.elapsed().as_millis();
-        if let Some(action) = poll_control(&self.run_dir) {
-            let elapsed_s = (elapsed_ms / 1_000) as u64;
-            match action {
-                ControlAction::Stop => {
-                    telemetry::state().request(Control::Stop);
-                    state.trip(Kind::Client, 0, elapsed_s);
-                }
-                ControlAction::Pause => {
-                    if !state.stopped() {
-                        telemetry::state().set_pause_dir(Some(self.run_dir.join(CHECKPOINT_DIR)));
-                        telemetry::state().request(Control::Pause);
+        if let Some(run_dir) = &self.run_dir {
+            if let Some(action) = poll_control(run_dir) {
+                let elapsed_s = (elapsed_ms / 1_000) as u64;
+                match action {
+                    ControlAction::Stop => {
+                        telemetry::state().request(Control::Stop);
+                        state.trip(Kind::Client, 0, elapsed_s);
+                    }
+                    ControlAction::Pause => {
+                        if !state.stopped() {
+                            telemetry::state().set_pause_dir(Some(run_dir.join(CHECKPOINT_DIR)));
+                            telemetry::state().request(Control::Pause);
+                        }
                     }
                 }
             }
@@ -91,9 +135,26 @@ impl LiveTracker {
         if due {
             let snap = telemetry::state().snapshot();
             let metrics = self.sampler.observe(elapsed_ms, snap, ram_bytes);
-            let _ = write_atomic(&self.run_dir.join(LIVE_FILE), &render_live_5w2h(&metrics));
+            if let Some(run_dir) = &self.run_dir {
+                let _ = write_atomic(&run_dir.join(LIVE_FILE), &render_live_5w2h(&metrics));
+            }
+            if let Some(progress) = self.progress.as_mut() {
+                self.progress_seq = self.progress_seq.saturating_add(1);
+                progress.emit(self.progress_seq, &metrics, false);
+            }
             self.last_written_ms = Some(elapsed_ms);
         }
+    }
+
+    pub fn finish(&mut self, started: Instant, ram_bytes: u64) {
+        let Some(progress) = self.progress.as_mut() else {
+            return;
+        };
+        let elapsed_ms = started.elapsed().as_millis();
+        let snap = telemetry::state().snapshot();
+        let metrics = self.sampler.observe(elapsed_ms, snap, ram_bytes);
+        self.progress_seq = self.progress_seq.saturating_add(1);
+        progress.emit(self.progress_seq, &metrics, true);
     }
 }
 

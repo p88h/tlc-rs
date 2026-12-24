@@ -28,6 +28,7 @@ const SCRUBBED_ENV: &[&str] = &[
     "TLCRS_ACTION_PARAMS",
     "TLCRS_EXT",
     "TLCRS_CHECK_MACHINE_CLOSURE",
+    "TLCRS_PROGRESS_JSON",
 ];
 
 static MCP_TMP_SEQ: AtomicU64 = AtomicU64::new(0);

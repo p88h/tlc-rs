@@ -85,6 +85,13 @@ impl Reader<'_> {
                 .apply_action_params(val.as_deref(), crate::llm::OPTION_ACTION_PARAMS)
                 .map_err(Stop::Usage);
         }
+        if name == crate::llm::OPTION_PROGRESS_JSON {
+            let val = inline.or_else(|| self.optional_progress_value());
+            return self
+                .llm_ux
+                .apply_progress_json(val.as_deref(), crate::llm::OPTION_PROGRESS_JSON)
+                .map_err(Stop::Usage);
+        }
         if name == super::ext::OPTION_EXT {
             let val = inline.or_else(|| self.optional_bool_value());
             return self
@@ -144,6 +151,26 @@ impl Reader<'_> {
     fn optional_bool_value(&mut self) -> Option<String> {
         let next = self.args.get(self.index)?;
         if matches!(next.as_str(), "0" | "1" | "on" | "off" | "true" | "false") {
+            self.index += 1;
+            return Some(next.clone());
+        }
+        None
+    }
+
+    fn optional_progress_value(&mut self) -> Option<String> {
+        let next = self.args.get(self.index)?;
+        let known = matches!(
+            next.as_str(),
+            "-" | "0" | "1" | "on" | "off" | "stderr" | "stdout"
+        );
+        if known {
+            self.index += 1;
+            return Some(next.clone());
+        }
+        if next.starts_with('-') || next.ends_with(".tla") {
+            return None;
+        }
+        if self.main_file.is_some() || self.index + 1 < self.args.len() {
             self.index += 1;
             return Some(next.clone());
         }

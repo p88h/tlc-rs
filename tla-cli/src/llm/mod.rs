@@ -36,6 +36,8 @@ pub const ENV_DUMP_MERMAID_MAX: &str = "TLCRS_DUMP_MERMAID_MAX";
 pub const DEFAULT_DUMP_MERMAID_MAX: usize = 200;
 pub const OPTION_ACTION_PARAMS: &str = "--tlcrs-action-params";
 pub const ENV_ACTION_PARAMS: &str = "TLCRS_ACTION_PARAMS";
+pub const OPTION_PROGRESS_JSON: &str = "--tlcrs-progress-json";
+pub const ENV_PROGRESS_JSON: &str = "TLCRS_PROGRESS_JSON";
 pub const MAX_DUMP_MERMAID_NODES: usize = 100_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -67,6 +69,7 @@ pub struct Requested {
     pub dump_mermaid_max: Option<usize>,
     pub translate: Option<bool>,
     pub action_params: Option<bool>,
+    pub progress_json: Option<crate::live::progress_json::ProgressTarget>,
 }
 
 fn parse_llm_target(value: Option<&str>, source: &str) -> Result<LlmTarget, String> {
@@ -175,6 +178,13 @@ impl Requested {
         Ok(())
     }
 
+    pub fn apply_progress_json(&mut self, value: Option<&str>, source: &str) -> Result<(), String> {
+        self.progress_json = Some(crate::live::progress_json::parse_progress_target(
+            value, source,
+        )?);
+        Ok(())
+    }
+
     pub fn fill_from_environment(
         &mut self,
         lookup: &dyn Fn(&str) -> Option<String>,
@@ -224,7 +234,22 @@ impl Requested {
                 self.apply_action_params(Some(&raw), ENV_ACTION_PARAMS)?;
             }
         }
+        if self.progress_json.is_none() {
+            if let Some(raw) = lookup(ENV_PROGRESS_JSON).filter(|s| !s.is_empty()) {
+                self.apply_progress_json(Some(&raw), ENV_PROGRESS_JSON)?;
+            }
+        }
         Ok(())
+    }
+
+    pub fn progress_active(&self) -> bool {
+        matches!(
+            self.progress_json,
+            Some(
+                crate::live::progress_json::ProgressTarget::Stderr
+                    | crate::live::progress_json::ProgressTarget::File(_)
+            )
+        )
     }
 
     pub fn dump_mermaid_active(&self) -> bool {

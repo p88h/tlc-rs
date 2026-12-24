@@ -34,7 +34,7 @@ TOPICS
   refused (exit 2):   none of the options (only some forms and combinations; topic refused-options)
   limits (off by default):   --tlcrs-max-time, --tlcrs-max-output, --tlcrs-max-memory, --tlcrs-max-disk and the variables TLCRS_MAX_TIME, TLCRS_MAX_OUTPUT, TLCRS_MAX_MEMORY, TLCRS_MAX_DISK
   history of runs (off by default):   --tlcrs-history, --tlcrs-home, --tlcrs-history-keep, --tlcrs-history-max-size, the variables TLCRS_HISTORY, TLCRS_HOME, TLCRS_HISTORY_KEEP, TLCRS_HISTORY_MAX_SIZE, and the command --tlcrs-runs with list, show, clean, query, summary, stop, pause and watch
-  llm and engineer reports (off by default):   --tlcrs-llm, --tlcrs-explain, --tlcrs-report-html, --tlcrs-trace-json, --tlcrs-mermaid, --tlcrs-dump-mermaid, --tlcrs-dump-mermaid-max, --tlcrs-action-params and the variables TLCRS_LLM, TLCRS_EXPLAIN, TLCRS_REPORT_HTML, TLCRS_TRACE_JSON, TLCRS_MERMAID, TLCRS_DUMP_MERMAID, TLCRS_DUMP_MERMAID_MAX, TLCRS_ACTION_PARAMS
+  llm and engineer reports (off by default):   --tlcrs-llm, --tlcrs-explain, --tlcrs-report-html, --tlcrs-trace-json, --tlcrs-mermaid, --tlcrs-dump-mermaid, --tlcrs-dump-mermaid-max, --tlcrs-action-params, --tlcrs-progress-json and the variables TLCRS_LLM, TLCRS_EXPLAIN, TLCRS_REPORT_HTML, TLCRS_TRACE_JSON, TLCRS_MERMAID, TLCRS_DUMP_MERMAID, TLCRS_DUMP_MERMAID_MAX, TLCRS_ACTION_PARAMS, TLCRS_PROGRESS_JSON
   static preflight and PlusCal (off by default):   --tlcrs-pcal, --tlcrs-sany, --tlcrs-translate and the variable TLCRS_TRANSLATE
   native MCP server (off by default):   --tlcrs-mcp, --tlcrs-mcp-config
   impact on the machine (off by default):   --tlcrs-priority and the variable TLCRS_PRIORITY
@@ -446,6 +446,14 @@ tlc-rs --tlcrs-mcp [--tlcrs-mcp-root <abs_dir>] [--tlcrs-mcp-mode full|stateless
 Runs a standalone Model Context Protocol (MCP) JSON-RPC 2.0 server over standard input and standard output.
 Requires zero external runtimes or orchestrators. Optional --tlcrs-mcp-root and --tlcrs-mcp-mode confine Security Proxy gateways.
 Exposes five tools: tlcrs_sany_check, tlcrs_pcal_translate, tlcrs_check_run, tlcrs_runs_query and tlcrs_runs_control.
+tlcrs_check_run streams live notifications/progress events when _meta.progressToken is set, supports notifications/cancelled, and accepts ext and check_machine_closure flags.
+
+@topic --tlcrs-progress-json
+--tlcrs-progress-json[=stderr|off|<file>]   (or TLCRS_PROGRESS_JSON=stderr|0|<file>)
+Off by default. Streams RFC 8259 tlcrs.progress.v1 NDJSON progress records every 250ms plus a final event.
+Refuses stdout to preserve classic TLC output on standard output.
+
+@alias TLCRS_PROGRESS_JSON --tlcrs-progress-json
 
 @topic --tlcrs-mcp-config
 tlc-rs --tlcrs-mcp-config [claude|opencode|antigravity|codex|grok|hermes|cursor|all]
@@ -604,6 +612,7 @@ Off by default. Checks that every reachable state has a fair continuation under 
 @synonym translate --tlcrs-translate
 @synonym json --tlcrs-trace-json
 @synonym trace-json --tlcrs-trace-json
+@synonym progress --tlcrs-progress-json
 @synonym mcp --tlcrs-mcp
 @synonym mcp-config --tlcrs-mcp-config
 @synonym mermaid --tlcrs-mermaid
