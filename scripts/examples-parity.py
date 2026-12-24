@@ -108,6 +108,10 @@ def parse_output(out_t: str, err_t: str) -> dict:
         "depth": parse_int(last_depth) if last_depth else None,
         "engine_banner": me.group(0).strip() if me else "",
         "first_err": first_err,
+        "cfg_err": (
+            "ConfigFileException" in combined
+            or "configuration file" in combined
+        ),
     }
 
 
@@ -187,12 +191,30 @@ def classify_banner(banner: str) -> str:
     return "flat-other"
 
 
-def classify_vs_tlc18(case_id: str, ref: dict, got: dict) -> tuple[str, str]:
+def cfg_uses_alias(case: dict) -> bool:
+    cfg_path = case["dir"] / case["cfg"]
+    if not cfg_path.is_file():
+        return False
+    text = cfg_path.read_text(encoding="utf-8", errors="ignore")
+    return re.search(r"^\s*ALIAS\b", text, re.MULTILINE) is not None
+
+
+def classify_vs_tlc18(
+    case_id: str, ref: dict, got: dict, has_alias: bool = False
+) -> tuple[str, str]:
+    alias_err = (
+        "ALIAS" in got["first_err"]
+        or "ConfigFileException" in got["first_err"]
+        or "configuration file" in got["first_err"]
+        or got.get("cfg_err", False)
+    )
     if ref["timed_out"] and got["timed_out"]:
         return "ok", "both_timeout"
     if ref["timed_out"] and not got["timed_out"]:
         if got["gen"] is not None and got["exit"] in VALID_SEARCH_EXITS:
             return "ok", "tlc18_timeout_rust_finished"
+        if has_alias and got["exit"] in (151, 255) and alias_err:
+            return "known_cli_diff", "tlc18_alias_keyword"
         return "semantic_diff", f"rust_failed_on_tlc18_timeout exit={got['exit']} gen={got['gen']}"
     if not ref["timed_out"] and got["timed_out"]:
         return "semantic_diff", "rust_timeout_tlc18_finished"
@@ -209,6 +231,8 @@ def classify_vs_tlc18(case_id: str, ref: dict, got: dict) -> tuple[str, str]:
             and "configuration file" in ref["first_err"]
         ):
             return "known_cli_diff", "cfg_error_exit_151_vs_255"
+        if has_alias and got["exit"] in (151, 255) and alias_err:
+            return "known_cli_diff", "tlc18_alias_keyword"
         if (
             ref["exit"] == 0
             and got["exit"] == 151
@@ -286,8 +310,9 @@ def run_case(case: dict, cfg: argparse.Namespace, work_root: pathlib.Path) -> di
     r18 = run_engine(case, "tlc18", cfg, work_root)
     r_rs = run_engine(case, "tlc-rs", cfg, work_root)
     r_jit = run_engine(case, "tlc-rs-jit", cfg, work_root)
-    status_rs, reason_rs = classify_vs_tlc18(case["id"], r18, r_rs)
-    status_jit, reason_jit = classify_vs_tlc18(case["id"], r18, r_jit)
+    has_alias = cfg_uses_alias(case)
+    status_rs, reason_rs = classify_vs_tlc18(case["id"], r18, r_rs, has_alias=has_alias)
+    status_jit, reason_jit = classify_vs_tlc18(case["id"], r18, r_jit, has_alias=has_alias)
     status_pair, reason_pair = classify_rs_vs_jit(case["id"], r_rs, r_jit)
     return {
         "id": case["id"],

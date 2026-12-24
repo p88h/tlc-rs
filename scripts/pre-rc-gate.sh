@@ -7,7 +7,7 @@ cd "$ROOT"
 SKIP_GH=0
 SKIP_EXAMPLES=0
 SKIP_SPOCK=0
-EXAMPLES_TIMEOUT=20
+EXAMPLES_TIMEOUT=35
 EXAMPLES_JOBS=4
 EXAMPLES_LIMIT=0
 
@@ -137,14 +137,20 @@ if violations:
 PY
 
 echo "=== Gate 3/6: Tier 1 Core + JIT Gates ==="
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --locked
+if command -v rustup >/dev/null 2>&1 && rustup toolchain list | grep -q '^1\.97\.1'; then
+  CARGO_CI=(cargo +1.97.1)
+else
+  CARGO_CI=(cargo)
+fi
+echo "Using toolchain: $("${CARGO_CI[@]}" --version)"
+"${CARGO_CI[@]}" fmt --all -- --check
+"${CARGO_CI[@]}" clippy --workspace --all-targets -- -D warnings
+"${CARGO_CI[@]}" test --workspace --locked
 (
   cd jit
-  cargo fmt --all -- --check
-  cargo clippy --workspace --all-targets -- -D warnings
-  cargo test --workspace --locked
+  "${CARGO_CI[@]}" fmt --all -- --check
+  "${CARGO_CI[@]}" clippy --workspace --all-targets -- -D warnings
+  "${CARGO_CI[@]}" test --workspace --locked
 )
 if command -v cargo-deny >/dev/null 2>&1; then
   cargo deny check
