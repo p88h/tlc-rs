@@ -20,8 +20,8 @@ pub const TLC18_TAG: &str = "v1.8.0";
 pub const TLC18_JAR_URL: &str =
     "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar";
 pub const TLC18_JAR_FILE: &str = "tla2tools-1.8.0.jar";
-pub const TLC18_JAR_BYTES: u64 = 4_515_105;
-pub const TLC18_GIT_REV: &str = "7c00e6c4f31e587b17fdd8a9a619ddd150d2bd6e";
+pub const TLC18_JAR_BYTES: u64 = 4_515_162;
+pub const TLC18_GIT_REV: &str = "865079098ff49444e6e0b814adf9f88699db9d61";
 pub const TLC18_STEP: &str = "jar-1.8";
 /// A pasta do corpus dentro do destino, a mesma que `oracle-run` usa como padrão.
 pub const CORPUS_DIR: &str = "tlaplus-v1.7.4";
@@ -214,16 +214,16 @@ mod tests {
         assert!(TLC18_JAR.sha256.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(TLC18_GIT_REV.len(), 40);
         assert!(TLC18_GIT_REV.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_eq!(TLC18_JAR_BYTES, 4_515_105);
+        assert_eq!(TLC18_JAR_BYTES, 4_515_162);
         assert_eq!(TLC174_JAR.step, "jar");
         assert_eq!(TLC174_JAR.url, JAR_URL);
         assert_eq!(TLC174_JAR.file, JAR_FILE);
         let provenance = tlc18_provenance();
         assert!(
-            provenance.starts_with("TLC 1.8.0 rev 7c00e6c4"),
+            provenance.starts_with("TLC 1.8.0 rev 86507909"),
             "{provenance}"
         );
-        assert!(provenance.contains("4515105 bytes"), "{provenance}");
+        assert!(provenance.contains("4515162 bytes"), "{provenance}");
     }
 
     #[test]

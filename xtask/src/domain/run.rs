@@ -9,7 +9,7 @@ use super::spec_case::Pairing;
 pub const PINNED_JAR_SHA256: &str =
     "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
 pub const PINNED_TLC18_JAR_SHA256: &str =
-    "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7";
+    "146093074e502bcb04763af8c32bb70d29f7ce7bc1a0f1107b139725385dcf89";
 
 /// Qual programa do jar é o oráculo: o verificador de modelo ou só o parser e a análise
 /// semântica (`tla2sany.SANY`), que mede L1 sem precisar de `.cfg`.

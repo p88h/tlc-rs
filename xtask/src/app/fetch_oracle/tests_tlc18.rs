@@ -61,7 +61,7 @@ fn the_tlc18_jar_is_fetched_beside_the_174_jar_and_renamed_after_the_hash_matche
     assert_eq!(names(&report), vec!["jar", TLC18_STEP, "corpus", "bench"]);
     assert_eq!(report.steps[1].state, StepState::Fetched, "{text}");
     assert!(text.contains(PINNED_TLC18_JAR_SHA256), "{text}");
-    assert!(text.contains("4515105 bytes"), "{text}");
+    assert!(text.contains("4515162 bytes"), "{text}");
     assert_eq!(
         sha_of(&world, &jar_18()).as_deref(),
         Some(PINNED_TLC18_JAR_SHA256)

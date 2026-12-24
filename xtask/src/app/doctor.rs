@@ -481,7 +481,7 @@ mod tests {
             item.detail.contains("não existe: /jar/tla2tools-1.8.0.jar"),
             "{text}"
         );
-        assert!(item.detail.contains("4515105 bytes"), "{text}");
+        assert!(item.detail.contains("4515162 bytes"), "{text}");
         assert_eq!(item.remedy.as_deref(), Some(REMEDY_TLC18));
         assert!(text.contains("fetch-oracle --with-tlc18"), "{text}");
     }
