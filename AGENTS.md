@@ -25,10 +25,12 @@
 1. Do not modify files or branches outside the active workspace repository.
 2. Preserve `100%` classic CLI behavior (`tlc-rs [options] <Spec>`).
 3. Keep the core workspace and the `tlc-rs` artifact at zero external crates (`0` dependencies).
-4. Allow external crates only in the separate `jit/` workspace and the `tlc-rs-jit` artifact.
-5. List every `jit/` crate with an exact version in `jit/deny.toml`.
-6. Require owner approval in a Pull Request for each new crate or version change in `jit/deny.toml`.
-7. Do not make any core crate depend on a `jit/` crate.
+4. Allow mature external crates only in isolated workspaces (`jit/`, `ontology/`, `ext/`).
+5. Prefer pure-Rust crates with permissive licenses (`MIT`/`Apache-2.0`) and zero `build.rs` C toolchains.
+6. Isolate each external crate behind hexagonal ports and adapters without leaking external types into core crates.
+7. List every isolated-workspace crate with an exact version in that workspace's `deny.toml`.
+8. Require owner approval in a Pull Request for each new crate or version change in any `deny.toml`.
+9. Do not make any core crate depend on an isolated workspace crate.
 
 ## 4. Architecture and Design Patterns
 

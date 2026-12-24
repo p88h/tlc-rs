@@ -36,6 +36,7 @@ mod eval_logic;
 mod eval_sets;
 mod eval_sso;
 mod init;
+mod init_bind;
 pub mod ir_stats;
 mod layout_learn;
 mod let_guards;

@@ -18,6 +18,7 @@ All documents in this vault follow the ASD-STE100 Simplified Technical English s
 | **Architecture** | [`01-Architecture/ARCHITECTURE.md`](01-Architecture/ARCHITECTURE.md) | `11` workspace crates, execution pipeline, data layouts, and lock-free search |
 | **CLI & Seals** | [`01-Architecture/CLI-REFERENCE.md`](01-Architecture/CLI-REFERENCE.md) | `tlc2.TLC` flags, exit codes, `--tlcrs-*` extensions, and `tla-seal` help |
 | **Beyond-TLC RFC** | [`01-Architecture/RFC-V060-BEYOND-TLC.md`](01-Architecture/RFC-V060-BEYOND-TLC.md) | `--tlcrs-ext` contract, Wave 1 architecture, independent oracles, and proposed `AGENTS.md` §3 update |
+| **Wave 2 RFC** | [`01-Architecture/RFC-V070-WAVE2.md`](01-Architecture/RFC-V070-WAVE2.md) | `v0.7.0` Wave 2 (`-+->`, `\cdot`, `SYMMETRY` Emerson–Sistla, discrete compaction, `--tlcrs-audit`) |
 | **Verification** | [`02-Verification/PARITY-AND-EQUIVALENCE.md`](02-Verification/PARITY-AND-EQUIVALENCE.md) | Oracle pin, `Fp64` and `Tok` invariants, normalization, and `12` `xtask` rulers |
 | **Strict Arguments** | [`02-Verification/STRICT-ARGUMENTS.md`](02-Verification/STRICT-ARGUMENTS.md) | When an eager argument equals the TLC `1.7.4` lazy argument, and the goldens |
 | **Limits** | [`02-Verification/DECLARED-LIMITS.md`](02-Verification/DECLARED-LIMITS.md) | Platform boundaries, non-deterministic jar cases, exit-`2` refusals, and filters |
