@@ -51,6 +51,10 @@ impl Checker {
             .map(|plan| FlatShared::new(plan, Arc::clone(&flat_counters)));
         let live_plan = self.liveness.as_ref().map(Liveness::plan_unshared_copy);
         let liveness = self.liveness.take().map(Mutex::new);
+        let level_exact = self.tool.needs_level_exact();
+        let busy = (0..threads)
+            .map(|_| CachePadded(AtomicU32::new(u32::MAX)))
+            .collect();
         let shared = Arc::new(Shared {
             tool: Arc::clone(&self.tool),
             invariants: Arc::clone(&self.invariants),
@@ -88,6 +92,8 @@ impl Checker {
             stop: AtomicBool::new(false),
             user_stop: AtomicBool::new(false),
             warnings: self.warnings,
+            level_exact,
+            busy,
             flat: flat_shared,
         });
         if std::env::var_os("TLARS_LOCK_STATS").is_some() {
@@ -215,6 +221,27 @@ fn worker(
         .flat
         .as_ref()
         .map(|template| FlatWorker::new(template, invariants.len()));
+    struct BusyGuard<'a> {
+        shared: &'a Shared,
+        worker_id: usize,
+    }
+    impl Drop for BusyGuard<'_> {
+        fn drop(&mut self) {
+            if std::thread::panicking() && self.shared.level_exact {
+                let _guard = self
+                    .shared
+                    .wait_lock
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                self.shared.busy[self.worker_id].store(u32::MAX, Ordering::SeqCst);
+                self.shared.stop.store(true, Ordering::SeqCst);
+                self.shared.available.notify_all();
+            } else {
+                self.shared.release_level(self.worker_id);
+            }
+        }
+    }
+    let _busy_guard = BusyGuard { shared, worker_id };
     'search: loop {
         if shared.stop.load(Ordering::Acquire) {
             break;
@@ -310,7 +337,8 @@ fn worker(
                 || drop_last_pending
                 || local_pending.len() >= BATCH
                 || local_live_steps.len() >= BATCH
-                || (!local_pending.is_empty()
+                || (!shared.level_exact
+                    && !local_pending.is_empty()
                     && (shared.waiting.load(Ordering::Relaxed) > 0
                         || shared.queue_len.load(Ordering::Relaxed) < 256))
             {
@@ -325,6 +353,9 @@ fn worker(
                 );
                 done_since_commit = 0;
                 generated_since_commit = 0;
+                if remaining == 0 {
+                    shared.release_level(worker_id);
+                }
             }
         }
     }

@@ -98,6 +98,8 @@ pub(super) struct Shared {
     pub(super) stop: AtomicBool,
     pub(super) user_stop: AtomicBool,
     pub(super) warnings: bool,
+    pub(super) level_exact: bool,
+    pub(super) busy: Box<[CachePadded<AtomicU32>]>,
     pub(super) flat: Option<super::parallel_expand::FlatShared>,
 }
 
@@ -132,14 +134,54 @@ impl Shared {
         tla_eval::modules::remove_checker();
     }
 
+    #[inline]
+    pub(super) fn blocked_below(&self, worker_id: usize, level: u32) -> bool {
+        if !self.level_exact {
+            return false;
+        }
+        self.busy
+            .iter()
+            .enumerate()
+            .any(|(id, b)| id != worker_id && b.load(Ordering::SeqCst) < level)
+    }
+
+    #[inline]
+    pub(super) fn ready_for(&self, worker_id: usize) -> bool {
+        if !self.level_exact {
+            return self.queues.any_ready(Ordering::SeqCst);
+        }
+        let min_lvl = self.queues.min_front_level(Ordering::SeqCst);
+        min_lvl < u32::MAX && !self.blocked_below(worker_id, min_lvl)
+    }
+
+    #[inline]
+    pub(super) fn release_level(&self, worker_id: usize) {
+        if !self.level_exact {
+            return;
+        }
+        let held = self.busy[worker_id].swap(u32::MAX, Ordering::SeqCst);
+        if held != u32::MAX && self.waiting.load(Ordering::SeqCst) > 0 {
+            let _guard = self.wait_lock.lock().unwrap_or_else(|e| e.into_inner());
+            self.available.notify_all();
+        }
+    }
+
     pub(super) fn take(&self, worker_id: usize, n: usize) -> PoppedBatch {
         let count = self.queues.len();
+        self.release_level(worker_id);
         loop {
             if self.stop.load(Ordering::Acquire) {
                 return self.queues.empty_batch();
             }
-            let min_lvl = self.queues.min_front_level(Ordering::Acquire);
-            if min_lvl < u32::MAX {
+            let min_lvl = self.queues.min_front_level(if self.level_exact {
+                Ordering::SeqCst
+            } else {
+                Ordering::Acquire
+            });
+            if min_lvl < u32::MAX && !self.blocked_below(worker_id, min_lvl) {
+                if self.level_exact {
+                    self.busy[worker_id].store(min_lvl, Ordering::SeqCst);
+                }
                 let counters = QueueCounters {
                     inflight: &self.inflight,
                     activity: &self.activity,
@@ -160,6 +202,13 @@ impl Shared {
                         return stolen;
                     }
                 }
+                self.release_level(worker_id);
+                if self.level_exact
+                    && self.queues.min_front_level(Ordering::Acquire) != min_lvl
+                    && self.ready_for(worker_id)
+                {
+                    continue;
+                }
             }
             let mut guard = self.wait_lock.lock().unwrap_or_else(|e| e.into_inner());
             if self.stop.load(Ordering::SeqCst) {
@@ -167,7 +216,7 @@ impl Shared {
             }
             self.waiting.fetch_add(1, Ordering::SeqCst);
             let e1 = self.activity.load(Ordering::SeqCst);
-            if self.queues.any_ready(Ordering::SeqCst) {
+            if self.ready_for(worker_id) {
                 self.waiting.fetch_sub(1, Ordering::SeqCst);
                 continue;
             }
@@ -242,7 +291,10 @@ impl Shared {
             self.inflight.load(Ordering::SeqCst)
         };
         let now_zero = done > 0 && prev_inflight == done;
-        if now_zero || (count > 0 && self.waiting.load(Ordering::SeqCst) > 0) {
+        let blocked_by_self = self.level_exact
+            && !now_zero
+            && self.busy[worker_id].load(Ordering::Relaxed) != u32::MAX;
+        if now_zero || (count > 0 && !blocked_by_self && self.waiting.load(Ordering::SeqCst) > 0) {
             let _guard = self.wait_lock.lock().unwrap_or_else(|e| e.into_inner());
             self.available.notify_all();
         }

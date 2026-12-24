@@ -40,6 +40,7 @@ pub mod ir_stats;
 mod layout_learn;
 mod let_guards;
 mod let_primed;
+mod level_exact;
 pub use layout_learn::merge_partial_layout;
 mod lookup;
 mod next;
