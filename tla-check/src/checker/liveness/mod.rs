@@ -6,6 +6,7 @@ mod order;
 mod plan;
 mod representatives;
 mod scratch;
+mod while_plus_track;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -29,6 +30,7 @@ use self::machine_closure::MachineClosureTrack;
 use self::order::graph_grew;
 pub(crate) use self::plan::EvalPlan;
 pub(crate) use self::scratch::{EvalScratch, PreparedLiveStep};
+use self::while_plus_track::WhilePlusTrack;
 
 const PERIODIC_FIRST: Duration = Duration::from_secs(3);
 const PERIODIC_PERIOD: Duration = Duration::from_secs(60);
@@ -41,6 +43,8 @@ pub(crate) struct Liveness {
     scratch: EvalScratch,
     has_properties: bool,
     machine_closure: Option<MachineClosureTrack>,
+    report_machine_closure: bool,
+    while_plus: Option<WhilePlusTrack>,
     nodes_at_last_check: usize,
     next_periodic: Option<Instant>,
     spent: Duration,
@@ -72,7 +76,10 @@ impl Liveness {
             }
             has_symmetry || !config.view.is_empty()
         };
-        let machine_closure = if has_temporals {
+        let while_plus = WhilePlusTrack::new(tool, has_dup_fps)?;
+        let need_fair_track =
+            has_temporals || (while_plus.is_some() && !lock(&tool.spec).temporals.is_empty());
+        let machine_closure = if need_fair_track {
             MachineClosureTrack::new(tool, has_dup_fps)?
         } else {
             None
@@ -88,13 +95,16 @@ impl Liveness {
             }
             None => Vec::new(),
         };
-        if !has_properties && machine_closure.is_none() {
+        if !has_properties && machine_closure.is_none() && while_plus.is_none() {
             return Ok(None);
         }
         let graph = CompactBehaviorGraph::from_solutions(&solutions, has_dup_fps);
         let mut plan = EvalPlan::new(&solutions);
         if let Some(mc) = &machine_closure {
             plan.attach_machine_closure(mc.plan_unshared_copy());
+        }
+        if let Some(wp) = &while_plus {
+            plan.attach_while_plus(wp.plan_unshared_copy());
         }
         Ok(Some(Liveness {
             graph,
@@ -103,6 +113,8 @@ impl Liveness {
             scratch: EvalScratch::default(),
             has_properties,
             machine_closure,
+            report_machine_closure: has_temporals,
+            while_plus,
             nodes_at_last_check: 0,
             next_periodic: None,
             spent: Duration::ZERO,
@@ -119,10 +131,13 @@ impl Liveness {
     }
 
     pub(crate) fn has_machine_closure(&self) -> bool {
-        self.machine_closure.is_some()
+        self.report_machine_closure && self.machine_closure.is_some()
     }
 
     pub(crate) fn check_machine_closure(&self) -> Option<MachineClosureResult> {
+        if !self.report_machine_closure {
+            return None;
+        }
         self.machine_closure
             .as_ref()
             .map(MachineClosureTrack::check)
@@ -153,6 +168,9 @@ impl Liveness {
         if let Some(mc) = self.machine_closure.as_mut() {
             mc.add_init_state(tool, state, fingerprint)?;
         }
+        if let Some(wp) = self.while_plus.as_mut() {
+            wp.add_init_state(tool, state, fingerprint)?;
+        }
         Ok(())
     }
 
@@ -178,6 +196,9 @@ impl Liveness {
     pub(crate) fn record_prepared_step(&mut self, mut step: PreparedLiveStep) {
         if let (Some(mc), Some(mc_step)) = (self.machine_closure.as_mut(), step.mc_step.take()) {
             mc.record_prepared_step(*mc_step);
+        }
+        if let (Some(wp), Some(wp_step)) = (self.while_plus.as_mut(), step.wp_step.take()) {
+            wp.record_prepared_step(*wp_step);
         }
         if self.has_properties {
             self.graph.record_step(CompactStep {
@@ -209,6 +230,15 @@ impl Liveness {
         if std::env::var_os("TLARS_LOCK_STATS").is_some() {
             eprintln!("tlc-rs lock stats: liveness_threads={threads}");
         }
+        if let Some(wp) = &self.while_plus {
+            let fair = self
+                .machine_closure
+                .as_ref()
+                .map(MachineClosureTrack::fair_reachable_fps);
+            if let Some(cex) = wp.check(fair.as_ref()) {
+                return Ok(Some(cex));
+            }
+        }
         self.check_all_solutions(tool, threads, true, true)
     }
 
@@ -225,6 +255,9 @@ impl Liveness {
         self.multiplier = 1;
         if let Some(mc) = self.machine_closure.as_mut() {
             mc.reset_scratch();
+        }
+        if let Some(wp) = self.while_plus.as_mut() {
+            wp.reset_scratch();
         }
         let Some(first) = trace.first() else {
             return Ok(None);
@@ -261,6 +294,15 @@ impl Liveness {
             &mut self.scratch,
         )?;
         self.record_prepared_step(step);
+        if let Some(wp) = &self.while_plus {
+            let fair = self
+                .machine_closure
+                .as_ref()
+                .map(MachineClosureTrack::fair_reachable_fps);
+            if let Some(cex) = wp.check(fair.as_ref()) {
+                return Ok(Some(cex));
+            }
+        }
         self.check_all_solutions(None, 1, true, false)
     }
 
@@ -278,6 +320,7 @@ impl Liveness {
         let mut unknown = 0;
         let mut plan = self.plan.unshared_copy();
         plan.mc_plan = None;
+        plan.wp_plan = None;
         let mut late = ConcreteLateStates::new(tool, plan);
         for index in 0..self.worker.solutions().len() {
             let graph = &self.graph;
@@ -412,14 +455,19 @@ fn parse_liveness(tool: &ToolInner) -> VResult<Option<LiveExpr>> {
     if checks.is_empty() {
         return Ok(None);
     }
+    let ext_mode = tool.ext_mode();
     let mut parts = Vec::with_capacity(temporals.len() + 1);
     for (action, _) in &temporals {
-        parts.push(ast_to_live::from_action(tool, action)?);
+        parts.push(ast_to_live::from_action_with_ext(tool, action, ext_mode)?);
     }
     match checks.len() {
         0 => {}
         1 => {
-            let negation = LiveExpr::Neg(Box::new(ast_to_live::from_action(tool, &checks[0].0)?));
+            let negation = LiveExpr::Neg(Box::new(ast_to_live::from_action_with_ext(
+                tool,
+                &checks[0].0,
+                ext_mode,
+            )?));
             if parts.is_empty() {
                 return Ok(Some(negation));
             }
@@ -428,8 +476,8 @@ fn parse_liveness(tool: &ToolInner) -> VResult<Option<LiveExpr>> {
         _ => {
             let mut negations = Vec::with_capacity(checks.len());
             for (action, _) in &checks {
-                negations.push(LiveExpr::Neg(Box::new(ast_to_live::from_action(
-                    tool, action,
+                negations.push(LiveExpr::Neg(Box::new(ast_to_live::from_action_with_ext(
+                    tool, action, ext_mode,
                 )?)));
             }
             let disjunction = LiveExpr::Disj(negations);

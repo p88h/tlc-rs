@@ -20,6 +20,7 @@ pub(crate) struct PreparedLiveStep {
     pub(crate) generation: Box<[u32]>,
     pub(crate) has_dup_fp: bool,
     pub(crate) mc_step: Option<Box<PreparedLiveStep>>,
+    pub(crate) wp_step: Option<Box<PreparedLiveStep>>,
 }
 
 pub(crate) struct EvalScratch {
@@ -32,6 +33,8 @@ pub(crate) struct EvalScratch {
     next_states: Vec<(State, u64)>,
     mc_scratch: Option<Box<EvalScratch>>,
     mc_multiplier: usize,
+    wp_scratch: Option<Box<EvalScratch>>,
+    wp_multiplier: usize,
 }
 
 impl Default for EvalScratch {
@@ -46,6 +49,8 @@ impl Default for EvalScratch {
             next_states: Vec::new(),
             mc_scratch: None,
             mc_multiplier: 1,
+            wp_scratch: None,
+            wp_multiplier: 1,
         }
     }
 }
@@ -71,6 +76,10 @@ impl EvalPlan {
             solutions: self.solutions.clone(),
             mc_plan: self
                 .mc_plan
+                .as_ref()
+                .map(|plan| Box::new(plan.unshared_copy())),
+            wp_plan: self
+                .wp_plan
                 .as_ref()
                 .map(|plan| Box::new(plan.unshared_copy())),
         }
@@ -202,6 +211,19 @@ impl EvalPlan {
         } else {
             None
         };
+        let wp_step = if let Some(wp_plan) = &self.wp_plan {
+            let wp_scratch = scratch.wp_scratch.get_or_insert_with(Default::default);
+            Some(Box::new(wp_plan.prepare_step(
+                tool,
+                current,
+                current_fp,
+                successors,
+                &mut scratch.wp_multiplier,
+                wp_scratch,
+            )?))
+        } else {
+            None
+        };
         Ok(PreparedLiveStep {
             current_fp,
             state_bits,
@@ -211,6 +233,7 @@ impl EvalPlan {
             generation,
             has_dup_fp,
             mc_step,
+            wp_step,
         })
     }
 }

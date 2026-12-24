@@ -1,0 +1,304 @@
+const BUG_CLASSIC_ALLOWS_ARROW: Bool;
+const BUG_LATCH_RESETS: Bool;
+const BUG_SAME_STEP_EXEMPT: Bool;
+const BUG_SKIP_INIT_M: Bool;
+const BUG_NESTED_INNER_IGNORED: Bool;
+
+struct State {
+    phase: Int,
+    ext_mode: Bool,
+    negated: Bool,
+    rejected: Bool,
+    steps: Int,
+    a_ok: Bool,
+    b_ok: Bool,
+    c_ok: Bool,
+    inner_ok: Bool,
+    outer_ok: Bool,
+    oracle_a_prev: Bool,
+    oracle_b_prev: Bool,
+    oracle_a: Bool,
+    oracle_b: Bool,
+    oracle_c: Bool,
+    oracle_inner: Bool,
+    oracle_outer: Bool,
+    prev_outer_ok: Bool,
+    prev_inner_ok: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: 0,
+            ext_mode: false,
+            negated: false,
+            rejected: false,
+            steps: 0,
+            a_ok: true,
+            b_ok: true,
+            c_ok: true,
+            inner_ok: true,
+            outer_ok: true,
+            oracle_a_prev: true,
+            oracle_b_prev: true,
+            oracle_a: true,
+            oracle_b: true,
+            oracle_c: true,
+            oracle_inner: true,
+            oracle_outer: true,
+            prev_outer_ok: true,
+            prev_inner_ok: true,
+        }
+    }
+
+    action classify(self, ext_mode: Bool, negated: Bool) -> State {
+        require self.phase == 0;
+        let classic_reject = !ext_mode && !BUG_CLASSIC_ALLOWS_ARROW;
+        let neg_reject = ext_mode && negated;
+        let rejected = classic_reject || neg_reject;
+        let next_phase = if rejected { 3 } else { 1 };
+        State {
+            phase: next_phase,
+            ext_mode,
+            negated,
+            rejected,
+            steps: 0,
+            a_ok: true,
+            b_ok: true,
+            c_ok: true,
+            inner_ok: true,
+            outer_ok: true,
+            oracle_a_prev: true,
+            oracle_b_prev: true,
+            oracle_a: true,
+            oracle_b: true,
+            oracle_c: true,
+            oracle_inner: true,
+            oracle_outer: true,
+            prev_outer_ok: true,
+            prev_inner_ok: true,
+        }
+    }
+
+    action eval_init(self, a0: Bool, b0: Bool, c0: Bool) -> State {
+        require self.phase == 1;
+        let next_inner_oracle = c0;
+        let next_outer_oracle = next_inner_oracle;
+        let next_inner_impl = if BUG_SKIP_INIT_M { true } else { c0 };
+        let next_outer_impl = if BUG_SKIP_INIT_M {
+            true
+        } else if BUG_NESTED_INNER_IGNORED {
+            c0
+        } else {
+            next_inner_impl
+        };
+        State {
+            phase: 2,
+            ext_mode: self.ext_mode,
+            negated: self.negated,
+            rejected: self.rejected,
+            steps: 1,
+            a_ok: a0,
+            b_ok: b0,
+            c_ok: c0,
+            inner_ok: next_inner_impl,
+            outer_ok: next_outer_impl,
+            oracle_a_prev: true,
+            oracle_b_prev: true,
+            oracle_a: a0,
+            oracle_b: b0,
+            oracle_c: c0,
+            oracle_inner: next_inner_oracle,
+            oracle_outer: next_outer_oracle,
+            prev_outer_ok: true,
+            prev_inner_ok: true,
+        }
+    }
+
+    action step(self, ak: Bool, bk: Bool, ck: Bool) -> State {
+        require self.phase == 2 && self.steps < 3;
+        let na = self.a_ok && ak;
+        let nb = self.b_ok && bk;
+        let nc = self.c_ok && ck;
+
+        let oa = self.oracle_a && ak;
+        let ob = self.oracle_b && bk;
+        let oc = self.oracle_c && ck;
+        let o_inner = self.oracle_inner && (!self.oracle_b || oc);
+        let o_outer = self.oracle_outer && (!self.oracle_a || o_inner);
+
+        let guard_b = if BUG_SAME_STEP_EXEMPT { nb } else { self.b_ok };
+        let guard_a = if BUG_SAME_STEP_EXEMPT { na } else { self.a_ok };
+        let i_base = if BUG_LATCH_RESETS { true } else { self.inner_ok };
+        let o_base = if BUG_LATCH_RESETS { true } else { self.outer_ok };
+        let n_inner = i_base && (!guard_b || nc);
+        let m_for_outer = if BUG_NESTED_INNER_IGNORED { nc } else { n_inner };
+        let n_outer = o_base && (!guard_a || m_for_outer);
+
+        State {
+            phase: 2,
+            ext_mode: self.ext_mode,
+            negated: self.negated,
+            rejected: self.rejected,
+            steps: self.steps + 1,
+            a_ok: na,
+            b_ok: nb,
+            c_ok: nc,
+            inner_ok: n_inner,
+            outer_ok: n_outer,
+            oracle_a_prev: self.oracle_a,
+            oracle_b_prev: self.oracle_b,
+            oracle_a: oa,
+            oracle_b: ob,
+            oracle_c: oc,
+            oracle_inner: o_inner,
+            oracle_outer: o_outer,
+            prev_outer_ok: self.outer_ok,
+            prev_inner_ok: self.inner_ok,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any ext_mode: Bool {
+                any negated: Bool {
+                    self.classify(ext_mode, negated)
+                }
+            },
+            any a0: Bool {
+                any b0: Bool {
+                    any c0: Bool {
+                        self.eval_init(a0, b0, c0)
+                    }
+                }
+            },
+            any ak: Bool {
+                any bk: Bool {
+                    any ck: Bool {
+                        self.step(ak, bk, ck)
+                    }
+                }
+            },
+        }
+    }
+
+    fn classic_rejects_arrow(self) -> Bool {
+        self.phase != 1 && self.phase != 2 || self.ext_mode
+    }
+
+    fn latch_monotone(self) -> Bool {
+        self.phase != 2 || (
+            (self.prev_inner_ok || !self.inner_ok) &&
+            (self.prev_outer_ok || !self.outer_ok)
+        )
+    }
+
+    fn nested_matches_oracle(self) -> Bool {
+        self.phase != 2 || (
+            self.inner_ok == self.oracle_inner &&
+            self.outer_ok == self.oracle_outer
+        )
+    }
+}
+
+model bug_classic_allows_arrow {
+    const BUG_CLASSIC_ALLOWS_ARROW = true;
+    const BUG_LATCH_RESETS = false;
+    const BUG_SAME_STEP_EXEMPT = false;
+    const BUG_SKIP_INIT_M = false;
+    const BUG_NESTED_INNER_IGNORED = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_arrow,
+        State::latch_monotone,
+        State::nested_matches_oracle,
+    ];
+    deadlock = false;
+    expect = invariant(State::classic_rejects_arrow);
+}
+
+model bug_latch_resets {
+    const BUG_CLASSIC_ALLOWS_ARROW = false;
+    const BUG_LATCH_RESETS = true;
+    const BUG_SAME_STEP_EXEMPT = false;
+    const BUG_SKIP_INIT_M = false;
+    const BUG_NESTED_INNER_IGNORED = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_arrow,
+        State::latch_monotone,
+        State::nested_matches_oracle,
+    ];
+    deadlock = false;
+    expect = invariant(State::latch_monotone);
+}
+
+model bug_same_step_exempt {
+    const BUG_CLASSIC_ALLOWS_ARROW = false;
+    const BUG_LATCH_RESETS = false;
+    const BUG_SAME_STEP_EXEMPT = true;
+    const BUG_SKIP_INIT_M = false;
+    const BUG_NESTED_INNER_IGNORED = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_arrow,
+        State::latch_monotone,
+        State::nested_matches_oracle,
+    ];
+    deadlock = false;
+    expect = invariant(State::nested_matches_oracle);
+}
+
+model bug_skip_init_m {
+    const BUG_CLASSIC_ALLOWS_ARROW = false;
+    const BUG_LATCH_RESETS = false;
+    const BUG_SAME_STEP_EXEMPT = false;
+    const BUG_SKIP_INIT_M = true;
+    const BUG_NESTED_INNER_IGNORED = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_arrow,
+        State::latch_monotone,
+        State::nested_matches_oracle,
+    ];
+    deadlock = false;
+    expect = invariant(State::nested_matches_oracle);
+}
+
+model bug_nested_inner_ignored {
+    const BUG_CLASSIC_ALLOWS_ARROW = false;
+    const BUG_LATCH_RESETS = false;
+    const BUG_SAME_STEP_EXEMPT = false;
+    const BUG_SKIP_INIT_M = false;
+    const BUG_NESTED_INNER_IGNORED = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_arrow,
+        State::latch_monotone,
+        State::nested_matches_oracle,
+    ];
+    deadlock = false;
+    expect = invariant(State::nested_matches_oracle);
+}
+
+model fixed_ext_while_plus {
+    const BUG_CLASSIC_ALLOWS_ARROW = false;
+    const BUG_LATCH_RESETS = false;
+    const BUG_SAME_STEP_EXEMPT = false;
+    const BUG_SKIP_INIT_M = false;
+    const BUG_NESTED_INNER_IGNORED = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_arrow,
+        State::latch_monotone,
+        State::nested_matches_oracle,
+    ];
+    deadlock = false;
+    expect = ok;
+}

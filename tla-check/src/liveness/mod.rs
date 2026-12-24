@@ -30,6 +30,9 @@ pub mod scc;
 pub mod solution;
 pub mod tb_graph;
 pub mod tb_par;
+pub mod while_plus;
+#[cfg(test)]
+mod while_plus_tests;
 
 pub use live_check::{Counterexample, LiveWorker};
 pub use live_expr::LiveExpr;

@@ -26,6 +26,18 @@ pub struct OrderOfSolution {
 }
 
 impl OrderOfSolution {
+    pub(crate) fn from_bins(check_state: Vec<LiveExpr>, check_action: Vec<LiveExpr>) -> Self {
+        let state_bin = check_state.clone();
+        Self {
+            tableau: None,
+            promises: Vec::new(),
+            pems: Vec::new(),
+            check_state,
+            check_action,
+            state_bin,
+        }
+    }
+
     pub fn has_tableau(&self) -> bool {
         self.tableau.is_some()
     }

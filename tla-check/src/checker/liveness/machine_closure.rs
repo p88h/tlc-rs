@@ -83,4 +83,8 @@ impl MachineClosureTrack {
     pub(super) fn check(&self) -> MachineClosureResult {
         check_machine_closure(&self.solutions, &self.graph)
     }
+
+    pub(super) fn fair_reachable_fps(&self) -> std::collections::HashSet<u64> {
+        crate::liveness::while_plus::fair_reachable_fps(&self.solutions, &self.graph)
+    }
 }

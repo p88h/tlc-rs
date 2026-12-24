@@ -138,6 +138,7 @@ mod tests {
             generation: Box::new([]),
             has_dup_fp: false,
             mc_step: None,
+            wp_step: None,
         }
     }
 
