@@ -304,6 +304,14 @@ impl StateFun {
             cur = &link.next;
         }
     }
+
+    pub fn for_each_binding(&self, mut f: impl FnMut(Nid, Tok, &Value)) {
+        let mut cur = self;
+        while let Some(link) = &cur.0 {
+            f(link.node, link.name, &link.value);
+            cur = &link.next;
+        }
+    }
 }
 
 /// O `TLCState` que a avaliação recebe: o estado das variáveis ou a lista de ligações.

@@ -157,6 +157,11 @@ impl ToolInner {
                         }
                         opcode = self.op_code_of(op_node);
                         if opcode == 0 {
+                            if let Some(value) =
+                                self.try_eval_closure(op_node, args, c, s0, s1, control)?
+                            {
+                                return Ok(value);
+                            }
                             let c1 = self.get_op_context(op_node, args, c, true);
                             return self.eval(info.op_body, &c1, s0, s1, control);
                         }
@@ -180,6 +185,11 @@ impl ToolInner {
                         }
                         opcode = self.op_code_of(node);
                         if opcode == 0 {
+                            if let Some(value) =
+                                self.try_eval_closure(node, args, c, s0, s1, control)?
+                            {
+                                return Ok(value);
+                            }
                             let c1 = self.get_op_context(node, args, c, true);
                             let body = self.op_body(node);
                             res = Some(self.eval(body, &c1, s0, s1, control)?);

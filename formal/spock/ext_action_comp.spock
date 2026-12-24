@@ -1,0 +1,233 @@
+const BUG_CLASSIC_ALLOWS_CDOT: Bool;
+const BUG_CONTINUATION_USES_MID: Bool;
+const BUG_CLOSURE_IGNORES_VISITED: Bool;
+const BUG_SKIP_EXISTING_S1: Bool;
+
+struct State {
+    phase: Int,
+    ext_mode: Bool,
+    rejected: Bool,
+    s0: Int,
+    mid: Int,
+    t: Int,
+    s1_bound_y: Int,
+    cont_saw_s0: Int,
+    closure_visited_0: Bool,
+    closure_visited_1: Bool,
+    closure_visited_2: Bool,
+    steps: Int,
+    y_kept: Bool,
+    terminated: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: 0,
+            ext_mode: false,
+            rejected: false,
+            s0: 0,
+            mid: 0,
+            t: 0,
+            s1_bound_y: 5,
+            cont_saw_s0: 0,
+            closure_visited_0: false,
+            closure_visited_1: false,
+            closure_visited_2: false,
+            steps: 0,
+            y_kept: true,
+            terminated: false,
+        }
+    }
+
+    action classify(self, ext_mode: Bool) -> State {
+        require self.phase == 0;
+        let rejected = !ext_mode && !BUG_CLASSIC_ALLOWS_CDOT;
+        State {
+            phase: if rejected { 4 } else { 1 },
+            ext_mode,
+            rejected,
+            s0: 0,
+            mid: 0,
+            t: 0,
+            s1_bound_y: 5,
+            cont_saw_s0: 0,
+            closure_visited_0: false,
+            closure_visited_1: false,
+            closure_visited_2: false,
+            steps: 0,
+            y_kept: true,
+            terminated: false,
+        }
+    }
+
+    action compose_step(self) -> State {
+        require self.phase == 1;
+        let mid_state = 1;
+        let target_state = 2;
+        let kept = !BUG_SKIP_EXISTING_S1;
+        let saw_s0 = if BUG_CONTINUATION_USES_MID { mid_state } else { self.s0 };
+        State {
+            phase: 2,
+            ext_mode: self.ext_mode,
+            rejected: self.rejected,
+            s0: self.s0,
+            mid: mid_state,
+            t: target_state,
+            s1_bound_y: self.s1_bound_y,
+            cont_saw_s0: saw_s0,
+            closure_visited_0: false,
+            closure_visited_1: true,
+            closure_visited_2: false,
+            steps: 1,
+            y_kept: kept,
+            terminated: false,
+        }
+    }
+
+    action closure_step(self) -> State {
+        require self.phase == 2 && self.steps < 5;
+        let cur = if self.steps % 3 == 0 {
+            0
+        } else if self.steps % 3 == 1 {
+            1
+        } else {
+            2
+        };
+        let already = (cur == 0 && self.closure_visited_0)
+            || (cur == 1 && self.closure_visited_1)
+            || (cur == 2 && self.closure_visited_2);
+        require !already || BUG_CLOSURE_IGNORES_VISITED;
+        let v0 = self.closure_visited_0 || cur == 0;
+        let v1 = self.closure_visited_1 || cur == 1;
+        let v2 = self.closure_visited_2 || cur == 2;
+        let done = !BUG_CLOSURE_IGNORES_VISITED && v0 && v1 && v2;
+        State {
+            phase: if done { 3 } else { 2 },
+            ext_mode: self.ext_mode,
+            rejected: self.rejected,
+            s0: self.s0,
+            mid: self.mid,
+            t: self.t,
+            s1_bound_y: self.s1_bound_y,
+            cont_saw_s0: self.cont_saw_s0,
+            closure_visited_0: v0,
+            closure_visited_1: v1,
+            closure_visited_2: v2,
+            steps: self.steps + 1,
+            y_kept: self.y_kept,
+            terminated: done,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any ext_mode: Bool {
+                self.classify(ext_mode)
+            },
+            self.compose_step(),
+            self.closure_step(),
+        }
+    }
+
+    fn classic_rejects_cdot(self) -> Bool {
+        (self.phase != 1 && self.phase != 2 && self.phase != 3) || self.ext_mode
+    }
+
+    fn continuation_sees_s0(self) -> Bool {
+        self.phase < 2 || self.phase == 4 || self.cont_saw_s0 == self.s0
+    }
+
+    fn closure_bounded(self) -> Bool {
+        self.steps <= 4
+    }
+
+    fn existing_s1_preserved(self) -> Bool {
+        self.y_kept
+    }
+}
+
+model bug_classic_allows_cdot {
+    const BUG_CLASSIC_ALLOWS_CDOT = true;
+    const BUG_CONTINUATION_USES_MID = false;
+    const BUG_CLOSURE_IGNORES_VISITED = false;
+    const BUG_SKIP_EXISTING_S1 = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_cdot,
+        State::continuation_sees_s0,
+        State::closure_bounded,
+        State::existing_s1_preserved,
+    ];
+    deadlock = false;
+    expect = invariant(State::classic_rejects_cdot);
+}
+
+model bug_continuation_uses_mid {
+    const BUG_CLASSIC_ALLOWS_CDOT = false;
+    const BUG_CONTINUATION_USES_MID = true;
+    const BUG_CLOSURE_IGNORES_VISITED = false;
+    const BUG_SKIP_EXISTING_S1 = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_cdot,
+        State::continuation_sees_s0,
+        State::closure_bounded,
+        State::existing_s1_preserved,
+    ];
+    deadlock = false;
+    expect = invariant(State::continuation_sees_s0);
+}
+
+model bug_closure_ignores_visited {
+    const BUG_CLASSIC_ALLOWS_CDOT = false;
+    const BUG_CONTINUATION_USES_MID = false;
+    const BUG_CLOSURE_IGNORES_VISITED = true;
+    const BUG_SKIP_EXISTING_S1 = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_cdot,
+        State::continuation_sees_s0,
+        State::closure_bounded,
+        State::existing_s1_preserved,
+    ];
+    deadlock = false;
+    expect = invariant(State::closure_bounded);
+}
+
+model bug_skip_existing_s1 {
+    const BUG_CLASSIC_ALLOWS_CDOT = false;
+    const BUG_CONTINUATION_USES_MID = false;
+    const BUG_CLOSURE_IGNORES_VISITED = false;
+    const BUG_SKIP_EXISTING_S1 = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_cdot,
+        State::continuation_sees_s0,
+        State::closure_bounded,
+        State::existing_s1_preserved,
+    ];
+    deadlock = false;
+    expect = invariant(State::existing_s1_preserved);
+}
+
+model fixed_ext_action_comp {
+    const BUG_CLASSIC_ALLOWS_CDOT = false;
+    const BUG_CONTINUATION_USES_MID = false;
+    const BUG_CLOSURE_IGNORES_VISITED = false;
+    const BUG_SKIP_EXISTING_S1 = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_cdot,
+        State::continuation_sees_s0,
+        State::closure_bounded,
+        State::existing_s1_preserved,
+    ];
+    deadlock = false;
+    expect = ok;
+}

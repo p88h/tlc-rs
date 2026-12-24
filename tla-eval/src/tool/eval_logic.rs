@@ -270,7 +270,7 @@ impl ToolInner {
                 let c1 = Context::branch(c);
                 Ok(Value::Bool(self.is_enabled_action(args[0], None, &c1, s0)?))
             }
-            OPCODE_CDOT => fail("The current version of TLC does not support action composition."),
+            OPCODE_CDOT => self.eval_cdot(expr, c, s0, s1, control),
             OPCODE_SF | OPCODE_WF | OPCODE_TE | OPCODE_TF | OPCODE_LEADTO | OPCODE_ARROW | OPCODE_BOX
             | OPCODE_DIAMOND => {
                 let what = match opcode {

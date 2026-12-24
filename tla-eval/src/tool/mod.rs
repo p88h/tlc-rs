@@ -3,6 +3,9 @@
 //! Derivado de `tlc2/tool/impl/Tool.java, Spec.java e FastTool.java` do TLA+ Tools, tag v1.7.4 (commit 5a47802b). Licença MIT do original: veja
 //! NOTICE.
 
+mod action_comp;
+#[cfg(test)]
+mod action_comp_tests;
 mod action_dispatch;
 mod action_ir;
 mod action_ir_compile;

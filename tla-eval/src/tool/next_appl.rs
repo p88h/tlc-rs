@@ -14,7 +14,7 @@ use crate::values::{LazyValue, MethodValue};
 use tla_msg::ec;
 use tla_sema::ast::*;
 use tla_sema::graph::Nid;
-use tla_value::error::{fail, fail_params, VResult};
+use tla_value::error::{fail_params, VResult};
 use tla_value::Value;
 
 type Next<'a> = &'a mut dyn NextStateFunctor;
@@ -61,6 +61,9 @@ impl ToolInner {
                                 } else {
                                     Ok(())
                                 };
+                            }
+                            if self.try_next_closure(action, op_node, args, acts, c, s0, s1, nss)? {
+                                return Ok(());
                             }
                             let c1 = self.get_op_context(op_node, args, c, true);
                             return self.get_next_states_node(
@@ -129,6 +132,9 @@ impl ToolInner {
                                 } else {
                                     Ok(())
                                 };
+                            }
+                            if self.try_next_closure(action, *node, args, acts, c, s0, s1, nss)? {
+                                return Ok(());
                             }
                             let c1 = self.get_op_context(*node, args, c, true);
                             let body = self.op_body(*node);
@@ -246,7 +252,7 @@ impl ToolInner {
                 let args = &self.sema.op_appl(pred).operands;
                 self.process_unchanged(action, args[0], acts, c, s0, s1, nss)
             }
-            OPCODE_CDOT => fail("The current version of TLC does not support action composition."),
+            OPCODE_CDOT => self.next_cdot(action, pred, acts, c, s0, s1, nss),
             OPCODE_NOP => {
                 let args = &self.sema.op_appl(pred).operands;
                 self.get_next_states_node(action, args[0], acts, c, s0, s1, nss)
