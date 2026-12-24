@@ -17,7 +17,7 @@ use tla_value::error::VResult;
 use crate::liveness::ast_to_live;
 use crate::liveness::compact_graph::{CompactBehaviorGraph, CompactStep};
 use crate::liveness::machine_closure::MachineClosureResult;
-use crate::liveness::solution::process_liveness;
+use crate::liveness::solution::process_liveness_with_ext;
 use crate::liveness::{Counterexample, LiveExpr, LiveWorker};
 use crate::report;
 
@@ -76,7 +76,7 @@ impl Liveness {
         let has_properties = temporal.is_some();
         let solutions = match &temporal {
             Some(expr) => {
-                let sols = process_liveness(expr)?;
+                let sols = process_liveness_with_ext(expr, tool.ext_mode())?;
                 if !sols.is_empty() {
                     report::implied_branches(sols.len());
                 }

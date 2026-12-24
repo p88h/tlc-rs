@@ -6,6 +6,8 @@ use super::be_graph::BEGraph;
 use super::bt_graph::{from_behavior, product, BTGraph};
 use super::compact_check::check_compact_solution;
 use super::compact_graph::CompactBehaviorGraph;
+use super::ext_temporal::check_ext_pem;
+use super::ext_views::{build_ext_be_product, BEGraphView};
 use super::pem::PossibleErrorModel;
 use super::solution::OrderOfSolution;
 use super::tb_graph::TBGraph;
@@ -78,6 +80,19 @@ impl LiveWorker {
             None => from_behavior(behavior),
         };
         for pem in solution.pems() {
+            if !pem.always_action.is_empty() || !pem.even_action.is_empty() {
+                let found = if let Some(tableau) = solution.tableau() {
+                    let view = build_ext_be_product(behavior, tableau, solution.state_bin());
+                    check_ext_pem(index, solution, &view, pem, final_check)
+                } else {
+                    let view = BEGraphView::new(behavior);
+                    check_ext_pem(index, solution, &view, pem, final_check)
+                };
+                if let Some(cex) = found {
+                    return Some(cex);
+                }
+                continue;
+            }
             // O jar desce o DFS de Tarjan e devolve o primeiro SCC contraexemplo na ordem em que
             // o encontra; o início do traço é a raiz desse SCC.
             let Some((component, start)) = graph.first_counterexample(

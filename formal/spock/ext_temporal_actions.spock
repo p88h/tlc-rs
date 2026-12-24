@@ -1,0 +1,316 @@
+const BUG_PREFIX_IGNORES_AA: Bool;
+const BUG_ACCEPT_UNSEEN_EVEN: Bool;
+const BUG_CLASSIC_ALLOWS_EXT: Bool;
+const BUG_SEEN_RESETS: Bool;
+const BUG_OVERFLOW_SILENT_PASS: Bool;
+
+struct State {
+    phase: Int,
+    ext_mode: Bool,
+    formula_kind: Int,
+    even_overflow: Bool,
+    rejected: Bool,
+    prefix_steps: Int,
+    cycle_steps: Int,
+    prefix_all_aa_ok: Bool,
+    cycle_all_aa_ok: Bool,
+    seen_a: Bool,
+    seen_b: Bool,
+    true_seen_a: Bool,
+    true_seen_b: Bool,
+    accepted: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: 0,
+            ext_mode: false,
+            formula_kind: 0,
+            even_overflow: false,
+            rejected: false,
+            prefix_steps: 0,
+            cycle_steps: 0,
+            prefix_all_aa_ok: true,
+            cycle_all_aa_ok: true,
+            seen_a: false,
+            seen_b: false,
+            true_seen_a: false,
+            true_seen_b: false,
+            accepted: false,
+        }
+    }
+
+    action classify(self, ext_mode: Bool, formula_kind: Int, even_overflow: Bool) -> State {
+        require self.phase == 0;
+        let classic_reject = !ext_mode && formula_kind != 0 && !BUG_CLASSIC_ALLOWS_EXT;
+        let overflow_reject = ext_mode && even_overflow && !BUG_OVERFLOW_SILENT_PASS;
+        let is_rejected = classic_reject || overflow_reject;
+        let next_phase = if is_rejected { 3 } else { 1 };
+        State {
+            phase: next_phase,
+            ext_mode,
+            formula_kind,
+            even_overflow,
+            rejected: is_rejected,
+            prefix_steps: 0,
+            cycle_steps: 0,
+            prefix_all_aa_ok: true,
+            cycle_all_aa_ok: true,
+            seen_a: false,
+            seen_b: false,
+            true_seen_a: false,
+            true_seen_b: false,
+            accepted: false,
+        }
+    }
+
+    action prefix_step(self, aa_ok: Bool, ea_a: Bool, ea_b: Bool) -> State {
+        require self.phase == 1 && self.prefix_steps < 2;
+        require aa_ok || BUG_PREFIX_IGNORES_AA;
+        let next_seen_a = if BUG_SEEN_RESETS { ea_a } else { self.seen_a || ea_a };
+        let next_seen_b = if BUG_SEEN_RESETS { ea_b } else { self.seen_b || ea_b };
+        Self {
+            phase: 1,
+            ext_mode: self.ext_mode,
+            formula_kind: self.formula_kind,
+            even_overflow: self.even_overflow,
+            rejected: self.rejected,
+            prefix_steps: self.prefix_steps + 1,
+            cycle_steps: self.cycle_steps,
+            prefix_all_aa_ok: self.prefix_all_aa_ok && aa_ok,
+            cycle_all_aa_ok: self.cycle_all_aa_ok,
+            seen_a: next_seen_a,
+            seen_b: next_seen_b,
+            true_seen_a: self.true_seen_a || ea_a,
+            true_seen_b: self.true_seen_b || ea_b,
+            accepted: false,
+        }
+    }
+
+    action enter_cycle(self) -> State {
+        require self.phase == 1;
+        Self {
+            phase: 2,
+            ext_mode: self.ext_mode,
+            formula_kind: self.formula_kind,
+            even_overflow: self.even_overflow,
+            rejected: self.rejected,
+            prefix_steps: self.prefix_steps,
+            cycle_steps: self.cycle_steps,
+            prefix_all_aa_ok: self.prefix_all_aa_ok,
+            cycle_all_aa_ok: self.cycle_all_aa_ok,
+            seen_a: self.seen_a,
+            seen_b: self.seen_b,
+            true_seen_a: self.true_seen_a,
+            true_seen_b: self.true_seen_b,
+            accepted: false,
+        }
+    }
+
+    action cycle_step(self, aa_ok: Bool, ea_a: Bool, ea_b: Bool) -> State {
+        require self.phase == 2 && self.cycle_steps < 2;
+        require aa_ok;
+        let next_seen_a = if BUG_SEEN_RESETS { ea_a } else { self.seen_a || ea_a };
+        let next_seen_b = if BUG_SEEN_RESETS { ea_b } else { self.seen_b || ea_b };
+        Self {
+            phase: 2,
+            ext_mode: self.ext_mode,
+            formula_kind: self.formula_kind,
+            even_overflow: self.even_overflow,
+            rejected: self.rejected,
+            prefix_steps: self.prefix_steps,
+            cycle_steps: self.cycle_steps + 1,
+            prefix_all_aa_ok: self.prefix_all_aa_ok,
+            cycle_all_aa_ok: self.cycle_all_aa_ok && aa_ok,
+            seen_a: next_seen_a,
+            seen_b: next_seen_b,
+            true_seen_a: self.true_seen_a || ea_a,
+            true_seen_b: self.true_seen_b || ea_b,
+            accepted: false,
+        }
+    }
+
+    action decide_accept(self) -> State {
+        require self.phase == 2 && self.cycle_steps >= 1;
+        let scc_ok = (self.seen_a && self.seen_b) || BUG_ACCEPT_UNSEEN_EVEN;
+        Self {
+            phase: 3,
+            ext_mode: self.ext_mode,
+            formula_kind: self.formula_kind,
+            even_overflow: self.even_overflow,
+            rejected: self.rejected,
+            prefix_steps: self.prefix_steps,
+            cycle_steps: self.cycle_steps,
+            prefix_all_aa_ok: self.prefix_all_aa_ok,
+            cycle_all_aa_ok: self.cycle_all_aa_ok,
+            seen_a: self.seen_a,
+            seen_b: self.seen_b,
+            true_seen_a: self.true_seen_a,
+            true_seen_b: self.true_seen_b,
+            accepted: scc_ok,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any ext_mode: Bool {
+                any kind in 0..=2 {
+                    any overflow: Bool {
+                        self.classify(ext_mode, kind, overflow)
+                    }
+                }
+            },
+            any aa_ok: Bool {
+                any ea_a: Bool {
+                    any ea_b: Bool {
+                        self.prefix_step(aa_ok, ea_a, ea_b)
+                    }
+                }
+            },
+            self.enter_cycle(),
+            any aa_ok: Bool {
+                any ea_a: Bool {
+                    any ea_b: Bool {
+                        self.cycle_step(aa_ok, ea_a, ea_b)
+                    }
+                }
+            },
+            self.decide_accept(),
+        }
+    }
+
+    fn classic_rejects_ext_actions(self) -> Bool {
+        self.phase == 0 || self.ext_mode || self.formula_kind == 0 || self.rejected
+    }
+
+    fn overflow_is_rejected(self) -> Bool {
+        self.phase == 0 || !self.ext_mode || !self.even_overflow || self.rejected
+    }
+
+    fn accepted_respects_always_action(self) -> Bool {
+        !self.accepted || (self.prefix_all_aa_ok && self.cycle_all_aa_ok)
+    }
+
+    fn accepted_respects_even_action(self) -> Bool {
+        !self.accepted || (self.true_seen_a && self.true_seen_b)
+    }
+
+    fn seen_matches_ground_truth(self) -> Bool {
+        self.seen_a == self.true_seen_a && self.seen_b == self.true_seen_b
+    }
+}
+
+model bug_prefix_ignores_always_action {
+    const BUG_PREFIX_IGNORES_AA = true;
+    const BUG_ACCEPT_UNSEEN_EVEN = false;
+    const BUG_CLASSIC_ALLOWS_EXT = false;
+    const BUG_SEEN_RESETS = false;
+    const BUG_OVERFLOW_SILENT_PASS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_ext_actions,
+        State::overflow_is_rejected,
+        State::accepted_respects_always_action,
+        State::accepted_respects_even_action,
+        State::seen_matches_ground_truth,
+    ];
+    deadlock = false;
+    expect = invariant(State::accepted_respects_always_action);
+}
+
+model bug_accept_unseen_even_action {
+    const BUG_PREFIX_IGNORES_AA = false;
+    const BUG_ACCEPT_UNSEEN_EVEN = true;
+    const BUG_CLASSIC_ALLOWS_EXT = false;
+    const BUG_SEEN_RESETS = false;
+    const BUG_OVERFLOW_SILENT_PASS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_ext_actions,
+        State::overflow_is_rejected,
+        State::accepted_respects_always_action,
+        State::accepted_respects_even_action,
+        State::seen_matches_ground_truth,
+    ];
+    deadlock = false;
+    expect = invariant(State::accepted_respects_even_action);
+}
+
+model bug_classic_allows_ext_action {
+    const BUG_PREFIX_IGNORES_AA = false;
+    const BUG_ACCEPT_UNSEEN_EVEN = false;
+    const BUG_CLASSIC_ALLOWS_EXT = true;
+    const BUG_SEEN_RESETS = false;
+    const BUG_OVERFLOW_SILENT_PASS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_ext_actions,
+        State::overflow_is_rejected,
+        State::accepted_respects_always_action,
+        State::accepted_respects_even_action,
+        State::seen_matches_ground_truth,
+    ];
+    deadlock = false;
+    expect = invariant(State::classic_rejects_ext_actions);
+}
+
+model bug_even_action_resets_seen {
+    const BUG_PREFIX_IGNORES_AA = false;
+    const BUG_ACCEPT_UNSEEN_EVEN = false;
+    const BUG_CLASSIC_ALLOWS_EXT = false;
+    const BUG_SEEN_RESETS = true;
+    const BUG_OVERFLOW_SILENT_PASS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_ext_actions,
+        State::overflow_is_rejected,
+        State::accepted_respects_always_action,
+        State::accepted_respects_even_action,
+        State::seen_matches_ground_truth,
+    ];
+    deadlock = false;
+    expect = invariant(State::seen_matches_ground_truth);
+}
+
+model bug_even_action_overflow_passes {
+    const BUG_PREFIX_IGNORES_AA = false;
+    const BUG_ACCEPT_UNSEEN_EVEN = false;
+    const BUG_CLASSIC_ALLOWS_EXT = false;
+    const BUG_SEEN_RESETS = false;
+    const BUG_OVERFLOW_SILENT_PASS = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_ext_actions,
+        State::overflow_is_rejected,
+        State::accepted_respects_always_action,
+        State::accepted_respects_even_action,
+        State::seen_matches_ground_truth,
+    ];
+    deadlock = false;
+    expect = invariant(State::overflow_is_rejected);
+}
+
+model fixed_ext_temporal_actions {
+    const BUG_PREFIX_IGNORES_AA = false;
+    const BUG_ACCEPT_UNSEEN_EVEN = false;
+    const BUG_CLASSIC_ALLOWS_EXT = false;
+    const BUG_SEEN_RESETS = false;
+    const BUG_OVERFLOW_SILENT_PASS = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::classic_rejects_ext_actions,
+        State::overflow_is_rejected,
+        State::accepted_respects_always_action,
+        State::accepted_respects_even_action,
+        State::seen_matches_ground_truth,
+    ];
+    deadlock = false;
+    expect = ok;
+}

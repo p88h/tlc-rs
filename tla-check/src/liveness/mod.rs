@@ -13,6 +13,8 @@ pub(crate) mod compact_product;
 mod compact_tests;
 pub(crate) mod compact_trace;
 pub(crate) mod compact_view;
+pub(crate) mod ext_temporal;
+pub(crate) mod ext_views;
 pub mod live_check;
 pub mod live_expr;
 pub mod machine_closure;
@@ -26,4 +28,4 @@ pub mod tb_par;
 
 pub use live_check::{Counterexample, LiveWorker};
 pub use live_expr::LiveExpr;
-pub use solution::{process_liveness, OrderOfSolution};
+pub use solution::{process_liveness, process_liveness_with_ext, OrderOfSolution};

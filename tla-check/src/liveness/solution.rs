@@ -2,9 +2,12 @@
 //!
 //! Derivado de `Liveness.processLiveness` e `OrderOfSolution`, tag v1.7.4. Licença MIT: NOTICE.
 
-use tla_value::VResult;
+use tla_msg::ec;
+use tla_value::{VResult, ValueError};
 
-use super::pem::{add_to_bin, classify_expr, Classification, PossibleErrorModel};
+use super::pem::{
+    add_to_bin, classify_expr_with_ext, Classification, PossibleErrorModel, MAX_EVEN_ACTIONS,
+};
 use super::tb_graph::TBGraph;
 use super::LiveExpr;
 
@@ -59,15 +62,19 @@ struct Classified {
     ea_action: Vec<LiveExpr>,
     ae_state: Vec<LiveExpr>,
     ae_action: Vec<LiveExpr>,
+    always_action: Vec<LiveExpr>,
+    even_action: Vec<LiveExpr>,
     tfs: Vec<LiveExpr>,
 }
 
 impl Classified {
-    fn push(&mut self, expr: &LiveExpr) -> VResult<()> {
-        match classify_expr(expr)? {
+    fn push(&mut self, expr: &LiveExpr, ext_mode: bool) -> VResult<()> {
+        match classify_expr_with_ext(expr, ext_mode)? {
             Classification::EAAction(inner) => self.ea_action.push(inner),
             Classification::AEState(inner) => self.ae_state.push(inner),
             Classification::AEAction(inner) => self.ae_action.push(inner),
+            Classification::AlwaysAction(inner) => self.always_action.push(inner),
+            Classification::EvenAction(inner) => self.even_action.push(inner),
             Classification::Temporal(inner) => self.tfs.push(inner),
         }
         Ok(())
@@ -85,6 +92,13 @@ impl Classified {
 /// `processLiveness`: recebe a conjunção `parseLiveness` (fairness ∧ ¬checagens),
 /// simplifica em DNF, classifica cada disjunto e agrupa pelo tableau.
 pub fn process_liveness(temporal: &LiveExpr) -> VResult<Vec<OrderOfSolution>> {
+    process_liveness_with_ext(temporal, false)
+}
+
+pub fn process_liveness_with_ext(
+    temporal: &LiveExpr,
+    ext_mode: bool,
+) -> VResult<Vec<OrderOfSolution>> {
     // `lexpr.tagExpr(1)` antes da DNF: os clones passam a carregar a identidade da ocorrência.
     let mut tagged = temporal.clone();
     let mut next_tag = 1;
@@ -104,10 +118,10 @@ pub fn process_liveness(temporal: &LiveExpr) -> VResult<Vec<OrderOfSolution>> {
         match &flat {
             LiveExpr::Conj(parts) => {
                 for part in parts {
-                    classified.push(part)?;
+                    classified.push(part, ext_mode)?;
                 }
             }
-            other => classified.push(other)?,
+            other => classified.push(other, ext_mode)?,
         }
         let tf = classified.tf();
         match groups.iter_mut().find(|(candidate, _)| *candidate == tf) {
@@ -115,10 +129,12 @@ pub fn process_liveness(temporal: &LiveExpr) -> VResult<Vec<OrderOfSolution>> {
             None => groups.push((tf, vec![classified])),
         }
     }
-    Ok(groups.into_iter().map(build_solution).collect())
+    groups.into_iter().map(build_solution).collect()
 }
 
-fn build_solution((tf, classified): (Option<LiveExpr>, Vec<Classified>)) -> OrderOfSolution {
+fn build_solution(
+    (tf, classified): (Option<LiveExpr>, Vec<Classified>),
+) -> VResult<OrderOfSolution> {
     let mut promises = Vec::new();
     let tableau = tf.map(|expr| {
         let binary = expr.make_binary();
@@ -127,32 +143,47 @@ fn build_solution((tf, classified): (Option<LiveExpr>, Vec<Classified>)) -> Orde
     });
     let mut check_state = Vec::new();
     let mut check_action = Vec::new();
-    let pems = classified
-        .into_iter()
-        .map(|item| {
-            // A ordem é a dos argumentos do construtor do Java (`Liveness.java:534-537`).
-            let ae_action = item
-                .ae_action
-                .iter()
-                .map(|expr| add_to_bin(expr, &mut check_action))
-                .collect();
-            let ae_state = item
-                .ae_state
-                .iter()
-                .map(|expr| add_to_bin(expr, &mut check_state))
-                .collect();
-            let ea_action = item
-                .ea_action
-                .iter()
-                .map(|expr| add_to_bin(expr, &mut check_action))
-                .collect();
-            PossibleErrorModel {
-                ea_action,
-                ae_state,
-                ae_action,
-            }
-        })
-        .collect();
+    let mut pems = Vec::with_capacity(classified.len());
+    for item in classified {
+        let ae_action = item
+            .ae_action
+            .iter()
+            .map(|expr| add_to_bin(expr, &mut check_action))
+            .collect();
+        let ae_state = item
+            .ae_state
+            .iter()
+            .map(|expr| add_to_bin(expr, &mut check_state))
+            .collect();
+        let ea_action = item
+            .ea_action
+            .iter()
+            .map(|expr| add_to_bin(expr, &mut check_action))
+            .collect();
+        let always_action = item
+            .always_action
+            .iter()
+            .map(|expr| add_to_bin(expr, &mut check_action))
+            .collect();
+        let even_action: Vec<usize> = item
+            .even_action
+            .iter()
+            .map(|expr| add_to_bin(expr, &mut check_action))
+            .collect();
+        if even_action.len() > MAX_EVEN_ACTIONS {
+            return Err(ValueError::fail_params(
+                ec::TLC_LIVE_WRONG_FORMULA_FORMAT,
+                &[],
+            ));
+        }
+        pems.push(PossibleErrorModel {
+            ea_action,
+            ae_state,
+            ae_action,
+            always_action,
+            even_action,
+        });
+    }
     let mut state_bin = check_state.clone();
     if let Some(graph) = &tableau {
         for leaf in graph.state_leaves() {
@@ -161,14 +192,14 @@ fn build_solution((tf, classified): (Option<LiveExpr>, Vec<Classified>)) -> Orde
             }
         }
     }
-    OrderOfSolution {
+    Ok(OrderOfSolution {
         tableau,
         promises,
         pems,
         check_state,
         check_action,
         state_bin,
-    }
+    })
 }
 
 #[cfg(test)]

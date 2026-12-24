@@ -242,6 +242,7 @@ fn acceptance_returns_true_when_all_checks_pass() {
         ea_action: vec![0],
         ae_state: vec![0],
         ae_action: vec![1],
+        ..PossibleErrorModel::default()
     };
     assert!(is_counterexample(
         &behavior,

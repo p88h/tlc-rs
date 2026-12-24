@@ -456,6 +456,7 @@ Defaults to all when no host argument is given. Exit code 0.
 --tlcrs-ext[=on|off]   (or TLCRS_EXT=1 or 0)
 Off by default. Enables opt-in beyond-TLC extensions while preserving classic TLC behavior when omitted.
 Enables static def-use conjunct reordering in next-state actions (for example, x' > x /\ x' = x + 1).
+Enables extended temporal action equations (<><<A>>_v and P => [][A]_v) in PROPERTY checks.
 With the option off, output, errors, and exit codes match TLC 2.19.
 
 @topic --tlcrs-check-machine-closure

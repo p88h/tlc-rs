@@ -11,22 +11,33 @@ use crate::liveness::tb_par::TBPar;
 
 use super::LiveExpr;
 
+pub(crate) const MAX_EVEN_ACTIONS: usize = 8;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Classification {
     EAAction(LiveExpr),
     AEState(LiveExpr),
     AEAction(LiveExpr),
+    AlwaysAction(LiveExpr),
+    EvenAction(LiveExpr),
     Temporal(LiveExpr),
 }
 
 /// `classifyExpr`: reconhece apenas os dois padrões especiais antes do erro de ações.
 pub fn classify_expr(expr: &LiveExpr) -> VResult<Classification> {
+    classify_expr_with_ext(expr, false)
+}
+
+pub fn classify_expr_with_ext(expr: &LiveExpr, ext_mode: bool) -> VResult<Classification> {
     match expr {
         LiveExpr::Even(body) => {
             if let LiveExpr::All(inner) = body.as_ref() {
                 if inner.level() < 3 {
                     return Ok(Classification::EAAction(inner.as_ref().clone()));
                 }
+            }
+            if ext_mode && body.level() == 2 && body.contain_action() {
+                return Ok(Classification::EvenAction(body.as_ref().clone()));
             }
         }
         LiveExpr::All(body) => {
@@ -38,6 +49,9 @@ pub fn classify_expr(expr: &LiveExpr) -> VResult<Classification> {
                 if level == 2 {
                     return Ok(Classification::AEAction(inner.as_ref().clone()));
                 }
+            }
+            if ext_mode && body.level() == 2 && body.contain_action() {
+                return Ok(Classification::AlwaysAction(body.as_ref().clone()));
             }
         }
         _ => {}
@@ -56,11 +70,17 @@ pub struct PossibleErrorModel {
     pub ea_action: Vec<usize>,
     pub ae_state: Vec<usize>,
     pub ae_action: Vec<usize>,
+    pub always_action: Vec<usize>,
+    pub even_action: Vec<usize>,
 }
 
 impl PossibleErrorModel {
     pub fn is_empty(&self) -> bool {
-        self.ea_action.is_empty() && self.ae_state.is_empty() && self.ae_action.is_empty()
+        self.ea_action.is_empty()
+            && self.ae_state.is_empty()
+            && self.ae_action.is_empty()
+            && self.always_action.is_empty()
+            && self.even_action.is_empty()
     }
 
     /// Percorre o termo na ordem e reutiliza as fórmulas iguais já presentes nos bins.
@@ -69,9 +89,18 @@ impl PossibleErrorModel {
         state_bin: &mut Vec<LiveExpr>,
         action_bin: &mut Vec<LiveExpr>,
     ) -> VResult<PossibleErrorModel> {
+        Self::from_term_with_ext(term, state_bin, action_bin, false)
+    }
+
+    pub fn from_term_with_ext(
+        term: &TBPar,
+        state_bin: &mut Vec<LiveExpr>,
+        action_bin: &mut Vec<LiveExpr>,
+        ext_mode: bool,
+    ) -> VResult<PossibleErrorModel> {
         let mut model = PossibleErrorModel::default();
         for index in 0..term.len() {
-            match classify_expr(term.expr_at(index))? {
+            match classify_expr_with_ext(term.expr_at(index), ext_mode)? {
                 Classification::EAAction(expr) => {
                     model.ea_action.push(add_to_bin(&expr, action_bin));
                 }
@@ -81,8 +110,20 @@ impl PossibleErrorModel {
                 Classification::AEAction(expr) => {
                     model.ae_action.push(add_to_bin(&expr, action_bin));
                 }
+                Classification::AlwaysAction(expr) => {
+                    model.always_action.push(add_to_bin(&expr, action_bin));
+                }
+                Classification::EvenAction(expr) => {
+                    model.even_action.push(add_to_bin(&expr, action_bin));
+                }
                 Classification::Temporal(_) => {}
             }
+        }
+        if model.even_action.len() > MAX_EVEN_ACTIONS {
+            return Err(ValueError::fail_params(
+                ec::TLC_LIVE_WRONG_FORMULA_FORMAT,
+                &[],
+            ));
         }
         Ok(model)
     }
@@ -126,6 +167,12 @@ impl fmt::Display for PossibleErrorModelDisplay<'_> {
         }
         for &index in &self.model.ae_action {
             writeln!(out, "/\\ []<>{}", self.check_action[index])?;
+        }
+        for &index in &self.model.always_action {
+            writeln!(out, "/\\ []{}", self.check_action[index])?;
+        }
+        for &index in &self.model.even_action {
+            writeln!(out, "/\\ <>{}", self.check_action[index])?;
         }
         Ok(())
     }
@@ -241,5 +288,19 @@ mod tests {
 /\\ []<><action 3>
 "
         );
+    }
+
+    #[test]
+    fn from_term_with_ext_rejects_more_than_max_even_actions() {
+        let items = (1..=9)
+            .map(|id| LiveExpr::Even(Box::new(action(id))))
+            .collect();
+        let term = TBPar::from_items(items);
+        let mut state_bin = Vec::new();
+        let mut action_bin = Vec::new();
+        let err =
+            PossibleErrorModel::from_term_with_ext(&term, &mut state_bin, &mut action_bin, true)
+                .unwrap_err();
+        assert_eq!(err.code, ec::TLC_LIVE_WRONG_FORMULA_FORMAT);
     }
 }
