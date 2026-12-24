@@ -16,6 +16,9 @@ use tla_value::Value;
 
 use super::support::{cast_int, eval_error, ppr};
 
+mod context;
+pub use context::RandomContext;
+
 const MULTIPLIER: i64 = 0x5DEE_CE66D;
 const MASK: i64 = (1 << 48) - 1;
 

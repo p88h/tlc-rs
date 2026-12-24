@@ -74,7 +74,7 @@ A caller that truncates the output can lose the success line; the exit code alon
 
 @topic exit-codes
 0    success: no error found (see topic verdict)
-1    command-line usage error: unknown option, missing or invalid value, missing or duplicated module; also --tlcrs-runs when it fails or when a run it was asked to remove was refused
+1    command-line usage error: unknown option, missing or invalid value, missing or duplicated module; also --tlcrs-runs when it fails or when a run it was asked to remove was refused; also a liveness counterexample state that does not replay (verdict TRACE_REPLAY_FAILED)
 2    refused by tlc-rs: a TLC feature that tlc-rs does not reproduce yet; nothing was checked; the reason is on standard error
 3    defect: tlc-rs failed internally, or a help text did not match its seal; the reason is on standard error
 4    stopped by a limit (--tlcrs-max-*): partial totals were printed; the model was NOT fully checked

@@ -150,8 +150,8 @@ Los `17` modelos Slow-17 de `tlaplus/Examples` coinciden con `jar v1.7.4` en `ge
 |---|---|---|
 | `check-check` | **`267 / 267`** | Totales de estados BFS de seguridad, profundidades y contraejemplos |
 | `eval-check` | **`297 / 297`** (`1` excluido) | Evaluador BFS acotado (`1,000` estados) y orden de sucesores |
-| `cli-check` | **`295 / 295`**, decisiones **`294 / 294`**, dirigidas **`87 / 0`** | Flags de CLI del proceso, stdout/stderr y códigos de salida |
-| `liveness-check` | **`104 / 104`** ejecuciones en `-fp 0,3,12,46` (`1` spec y `4` pares spec/fp excluidos) | Propiedades temporales, justicia `WF`/`SF` y trazas en lazo (*lasso*) |
+| `cli-check` | **`295 / 295`**, decisiones **`294 / 294`**, dirigidas **`98 / 0`** | Flags de CLI del proceso, stdout/stderr y códigos de salida |
+| `liveness-check` | **`108 / 108`** ejecuciones en `-fp 0,3,12,46` (`1` spec excluida) | Propiedades temporales, justicia `WF`/`SF` y trazas en lazo (*lasso*) |
 | `pcal-*` (`5` rulers) | **`89/89`**, **`93/93`**, **`89/89`**, **`88/88`**, **`10/10`** | AST del parser PlusCal, `-reportLabels`, TLA+ generado y CRC-32 de SANY |
 | `help-check` / `limits-check` | **`285 / 285`** · **`18 / 18`** (`0` diffs) | Temas `--help-llm` sellados con SHA-256 y límites de memoria/tiempo/salida/disco/señales |
 | `robust-check` | **`699`** casos (**`671`** iguales, **`0`** diffs, `0` panics) | `29` recetas de entradas malformadas más `18` ejecuciones concurrentes |

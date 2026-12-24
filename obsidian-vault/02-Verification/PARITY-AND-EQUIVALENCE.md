@@ -66,14 +66,14 @@ Do not use the `v1.8.0` jar as the oracle of the `v1.7.4` rulers. The single sou
 |---|---|---|---|
 | `check-check` | Golden + `.refs/` (`golden/check-corpus.tsv`) | `267 / 267` | Safety BFS state totals, depths, exit codes, and error traces |
 | `eval-check` | Golden + `.refs/` (`golden/eval-corpus.tsv`) | `297 / 297` (`1` excluded) | Bounded BFS (`1,000` states) fingerprints and successor order |
-| `cli-check` | Golden + `.refs/` (`golden/cli-corpus.tsv`, `0` JVMs) | `295 / 295`, decisions `294 / 294`, directed `87 / 0` | Full `tlc-rs` process CLI output and exit codes |
+| `cli-check` | Golden + `.refs/` (`golden/cli-corpus.tsv`, `0` JVMs) | `295 / 295`, decisions `294 / 294`, directed `98 / 0` | Full `tlc-rs` process CLI output and exit codes |
 | `pcal-port` | Golden (`corpus/pcal-test-model`) | `89 / 89` comparable | PlusCal parser AST parity |
 | `pcal-labels` | Golden (`corpus/pcal-test-model`) | `93 / 93` | `-reportLabels` output and symbol rename reports |
 | `pcal-ast-raw` | Golden (`corpus/pcal-test-model`) | `89 / 89` | `AST.toString()` byte-for-byte comparison |
 | `pcal-gen` | Golden (`corpus/pcal-test-model`) | `88 / 88` | Generated TLA+ `BEGIN TRANSLATION` module byte-for-byte |
 | `pcal-crc` | Golden (`corpus/pcal-examples`) | `10 / 10` | `pcal.Validator` warning windows in SANY output |
 | `help-check` | Binary vs `golden/help-seals.tsv` | `285 / 285` | Sealed LLM help topics, aliases, and `--help-llm` queries |
-| `liveness-check` | Live jar (`-lncheck final`, `-fp 0,3,12,46`) | `104 / 104` runs (`1` spec and `4` spec/fp pairs excluded) | Temporal properties, `WF`/`SF` fairness, and lasso traces |
+| `liveness-check` | Live jar (`-lncheck final`, `-fp 0,3,12,46`) | `108 / 108` runs (`1` spec excluded) | Temporal properties, `WF`/`SF` fairness, and lasso traces |
 | `limits-check` | Live jar (`xtask/limit-fixtures`) | `18 / 18` (`0` diffs) | Memory, time, output, disk, invalid-option, and signal limits |
 | `robust-check` | Live jar (`--specs 27 --concurrent-specs 18`) | `699` cases (`671` equal, `0` diffs, `0` panics) | `29` deterministic mutation recipes plus multi-worker runs |
 

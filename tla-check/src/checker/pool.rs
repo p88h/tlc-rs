@@ -13,6 +13,8 @@ use super::liveness::{EvalPlan, Liveness, PreparedLiveStep};
 use super::worker_queues::{PendingWork, PoppedBatch, QueueCounters, WorkerQueues};
 use super::Checker;
 
+pub(super) type PeriodicFound = tla_value::error::VResult<(crate::liveness::Counterexample, u64)>;
+
 pub(super) fn flush_worker_lines(
     sender: &std::sync::mpsc::Sender<(tla_msg::sink::Stream, String)>,
 ) {
@@ -90,7 +92,7 @@ pub(super) struct Shared {
     pub(super) coverage_merged: Mutex<Vec<tla_eval::coverage::Counts>>,
     pub(super) liveness: Option<Mutex<Liveness>>,
     pub(super) live_plan: Option<EvalPlan>,
-    pub(super) periodic_found: Mutex<Option<(crate::liveness::Counterexample, u64)>>,
+    pub(super) periodic_found: Mutex<Option<PeriodicFound>>,
     pub(super) lncheck: crate::run::LnCheck,
     pub(super) search_started: std::time::Instant,
     pub(super) periodic_started: std::time::Instant,
@@ -348,9 +350,13 @@ impl Shared {
             if let Some(live_mutex) = &self.liveness {
                 let mut live = live_mutex.lock().unwrap_or_else(|e| e.into_inner());
                 if live.is_periodic_due(self.periodic_started) {
-                    if let Some(found) =
-                        live.maybe_check(self.search_started, self.periodic_started, threads)
-                    {
+                    let checked = live.maybe_check(
+                        &self.tool,
+                        self.search_started,
+                        self.periodic_started,
+                        threads,
+                    );
+                    if let Some(found) = checked.transpose() {
                         drop(live);
                         let _guard = self.wait_lock.lock().unwrap_or_else(|e| e.into_inner());
                         let mut slot = self
@@ -438,10 +444,7 @@ impl Shared {
         shared: Arc<Shared>,
         checker: &mut Checker,
         threads: usize,
-    ) -> (
-        Option<Fault>,
-        Option<(crate::liveness::Counterexample, u64)>,
-    ) {
+    ) -> (Option<Fault>, Option<PeriodicFound>) {
         let mut owned = Arc::into_inner(shared).expect("worker threads joined");
         checker.queue = owned
             .queues

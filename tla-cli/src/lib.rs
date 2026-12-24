@@ -396,6 +396,7 @@ fn finish_of(outcome: Outcome, started: Instant) -> (i32, history::recorder::Fin
             let exit = exit_status(code);
             (exit, finish_with(exit, "verdict", None))
         }
+        Outcome::Exited(exit) => (exit, finish_with(exit, "replay", None)),
         Outcome::Refused(message) => {
             for line in message.lines() {
                 sink::eprintln(line);

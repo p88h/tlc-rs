@@ -101,3 +101,9 @@ tool-invariant-violation	same	-tool -fp 0 -seed 1 -config {dir}/Violation.cfg Vi
 debug-invariant-violation	same	-debug -fp 0 -seed 1 -config {dir}/Violation.cfg Violation.tla	
 liveness-symmetry-trace-fp0	same	-seed 1 -workers 1 -fp 0 -config {dir}/LivenessSymmetryOrder.cfg LivenessSymmetryOrder.tla	
 liveness-symmetry-trace-fp3	same	-seed 1 -workers 1 -fp 3 -config {dir}/LivenessSymmetryOrder.cfg LivenessSymmetryOrder.tla	
+liveness-onebitmutex-trace-fp12	same	-seed 1 -workers 1 -fp 12 -config {dir}/OneBitMutexMC.cfg OneBitMutexMC.tla	
+liveness-symmetry-tableau-trace-fp3	same	-seed 1 -workers 1 -fp 3 -config {dir}/SymmetryLivenessTableauMC.cfg SymmetryLivenessTableauMC.tla	
+liveness-late-unknown-successor-fp0	same	-seed 1 -workers 1 -fp 0 -lncheck final -deadlock -config {dir}/LateUnknownSuccessor.cfg LateUnknownSuccessor.tla	
+liveness-view-unrecoverable-fp0	same	-seed 1 -workers 1 -fp 0 -lncheck final -deadlock -config {dir}/LateViewUnrecoverable.cfg LateViewUnrecoverable.tla	
+liveness-stuttering-cycle-state-fp0	same	-seed 1 -workers 1 -fp 0 -lncheck final -deadlock -config {dir}/StutteringCycleState.cfg StutteringCycleState.tla	
+liveness-late-random-successor-fp12	same	-seed 1 -workers 1 -fp 12 -lncheck final -deadlock -config {dir}/LateRandomSuccessor.cfg LateRandomSuccessor.tla	

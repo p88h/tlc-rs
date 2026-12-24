@@ -1,133 +1,12 @@
-use super::bt_graph::CheckMask;
 use super::compact_bits::{BitMatrix, BitVec};
 use super::compact_graph::CompactBehaviorGraph;
-use super::compact_view::{CompactBTGraph, LINK_LEN_MASK, LINK_LEN_SHIFT, LINK_START_MASK};
+use super::compact_view::{CompactBTGraph, LateChecks};
+use super::late_states::{LateOrigin, LateProfile, LateStates};
+use super::product_parts::{pack_link_span, ProductNodeTable, TableauMasks, EMPTY_SLOT};
 use super::tb_graph::TBGraph;
 use super::LiveExpr;
 
-const EMPTY_SLOT: u32 = u32::MAX;
-
-#[inline]
-fn hash_pair(state: u32, tab: u16) -> usize {
-    let key = ((state as u64) << 16) | (tab as u64);
-    let mixed = (key ^ (key >> 32)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    (mixed ^ (mixed >> 32)) as usize
-}
-
-#[derive(Default)]
-struct ProductNodeTable {
-    slots: Vec<u32>,
-    len: usize,
-}
-
-impl ProductNodeTable {
-    fn get(&self, state: u32, tab: u16, states: &[u32], tabs: &[u16]) -> Option<u32> {
-        if self.slots.is_empty() {
-            return None;
-        }
-        let mask = self.slots.len() - 1;
-        let mut idx = hash_pair(state, tab) & mask;
-        loop {
-            let slot = self.slots[idx];
-            if slot == EMPTY_SLOT {
-                return None;
-            }
-            if states[slot as usize] == state && tabs[slot as usize] == tab {
-                return Some(slot);
-            }
-            idx = (idx + 1) & mask;
-        }
-    }
-
-    fn insert(&mut self, state: u32, tab: u16, node: u32, states: &[u32], tabs: &[u16]) {
-        if (self.len + 1) * 10 > self.slots.len() * 7 {
-            let new_cap = (self.slots.len() * 2).max(16);
-            self.rehash(new_cap, states, tabs);
-        }
-        let mask = self.slots.len() - 1;
-        let mut idx = hash_pair(state, tab) & mask;
-        while self.slots[idx] != EMPTY_SLOT {
-            idx = (idx + 1) & mask;
-        }
-        self.slots[idx] = node;
-        self.len += 1;
-    }
-
-    fn rehash(&mut self, new_cap: usize, states: &[u32], tabs: &[u16]) {
-        let mut next = vec![EMPTY_SLOT; new_cap];
-        let mask = new_cap - 1;
-        for &slot in &self.slots {
-            if slot == EMPTY_SLOT {
-                continue;
-            }
-            let mut idx = hash_pair(states[slot as usize], tabs[slot as usize]) & mask;
-            while next[idx] != EMPTY_SLOT {
-                idx = (idx + 1) & mask;
-            }
-            next[idx] = slot;
-        }
-        self.slots = next;
-    }
-}
-
-struct TableauMasks {
-    positive: CheckMask,
-    negative: CheckMask,
-}
-
-impl TableauMasks {
-    fn compile(tableau: &TBGraph, state_bin: &[LiveExpr]) -> Vec<TableauMasks> {
-        let mut out = Vec::with_capacity(tableau.len());
-        for index in 0..tableau.len() {
-            let mut pos = Vec::new();
-            let mut neg = Vec::new();
-            for predicate in tableau.get_node(index).state_preds() {
-                match predicate {
-                    LiveExpr::State(..) | LiveExpr::StateEnabled(..) => {
-                        pos.push(bin_index(state_bin, predicate));
-                    }
-                    LiveExpr::Neg(body) => {
-                        neg.push(bin_index(state_bin, body));
-                    }
-                    _ => unreachable!(),
-                }
-            }
-            out.push(TableauMasks {
-                positive: CheckMask::from_indices(&pos),
-                negative: CheckMask::from_indices(&neg),
-            });
-        }
-        out
-    }
-
-    #[inline]
-    fn matches(&self, behavior: &CompactBehaviorGraph, branch: usize, state: usize) -> bool {
-        behavior.state_matches_mask(branch, state, &self.positive)
-            && behavior.state_matches_none_mask(branch, state, &self.negative)
-    }
-}
-
-fn bin_index(state_bin: &[LiveExpr], leaf: &LiveExpr) -> usize {
-    state_bin
-        .iter()
-        .position(|candidate| candidate == leaf)
-        .expect("predicado fora do bin de estado da solução")
-}
-
-#[inline]
-fn pack_link_span(start: usize, len: usize) -> u64 {
-    assert!(
-        (start as u64) <= LINK_START_MASK,
-        "product link arena overflow"
-    );
-    assert!(
-        (len as u64) <= LINK_LEN_MASK,
-        "product node out-degree overflow"
-    );
-    ((len as u64) << LINK_LEN_SHIFT) | (start as u64)
-}
-
-struct CompactProductBuilder<'a> {
+struct CompactProductBuilder<'a, 'l> {
     behavior: &'a CompactBehaviorGraph,
     branch: usize,
     tableau: &'a TBGraph,
@@ -143,18 +22,22 @@ struct CompactProductBuilder<'a> {
     state_head: Vec<u32>,
     state_tail: Vec<u32>,
     next_for_state: Vec<u32>,
-    pending: Vec<u32>,
+    pending: Vec<(u32, LateOrigin)>,
     init: Vec<u32>,
     scratch_links: Vec<(u32, Option<usize>)>,
     scratch_gen: Vec<u32>,
+    late: Option<&'l mut dyn LateStates>,
+    late_rows: Vec<u32>,
+    late_state: BitMatrix,
 }
 
-impl<'a> CompactProductBuilder<'a> {
+impl<'a, 'l> CompactProductBuilder<'a, 'l> {
     fn new(
         behavior: &'a CompactBehaviorGraph,
         branch: usize,
         tableau: &'a TBGraph,
         state_bin: &[LiveExpr],
+        late: Option<&'l mut dyn LateStates>,
     ) -> Self {
         assert!(tableau.len() <= u16::MAX as usize, "tableau node overflow");
         let state_count = behavior.node_count();
@@ -179,10 +62,20 @@ impl<'a> CompactProductBuilder<'a> {
             init: Vec::new(),
             scratch_links: Vec::new(),
             scratch_gen: Vec::new(),
+            late,
+            late_rows: Vec::new(),
+            late_state: BitMatrix::new(behavior.state_checks(branch).width()),
         }
     }
 
-    fn record(&mut self, state: usize, tab: usize, epoch: u32, init: bool) -> u32 {
+    fn record(
+        &mut self,
+        state: usize,
+        tab: usize,
+        epoch: u32,
+        init: bool,
+        origin: LateOrigin,
+    ) -> u32 {
         let state_u32 = state as u32;
         let tab_u16 = tab as u16;
         if let Some(existing) =
@@ -220,12 +113,93 @@ impl<'a> CompactProductBuilder<'a> {
             self.init.push(idx_u32);
         }
         if is_private {
-            self.pending.push(idx_u32);
+            if let (Some(late), LateOrigin::Concrete(handle)) = (self.late.as_deref_mut(), origin) {
+                late.hold(handle);
+            }
+            self.pending.push((idx_u32, origin));
         }
         idx_u32
     }
 
-    fn fill_private(&mut self, node: usize) {
+    fn fill_private(&mut self, node: usize, origin: LateOrigin) {
+        let behavior = self.behavior;
+        let branch = self.branch;
+        let handle = match (self.late.as_deref_mut(), origin) {
+            (Some(late), LateOrigin::Edge { from, edge_idx }) => {
+                late.edge_successor(behavior, from as usize, edge_idx)
+            }
+            (Some(_), LateOrigin::Concrete(handle)) => Some(handle),
+            _ => None,
+        };
+        let profile = match (self.late.as_deref_mut(), handle) {
+            (Some(late), Some(handle)) => late.profile(behavior, branch, handle),
+            _ => None,
+        };
+        match (handle, profile) {
+            (Some(handle), Some(profile)) => self.fill_concrete(node, handle, &profile),
+            _ => self.fill_stored(node),
+        }
+        if let (Some(late), Some(handle)) = (self.late.as_deref_mut(), handle) {
+            late.drop_handle(handle);
+        }
+    }
+
+    fn fill_concrete(&mut self, node: usize, handle: u64, profile: &LateProfile) {
+        let state = self.node_state[node] as usize;
+        let tab = self.node_tableau[node] as usize;
+        let epoch = self.epoch[node];
+        if self.late_rows.len() < self.node_state.len() {
+            self.late_rows.resize(self.node_state.len(), EMPTY_SLOT);
+        }
+        self.late_rows[node] = self.late_state.rows() as u32;
+        self.late_state.push_bits(&profile.state_bits);
+        let tableau_node = self.tableau.get_node(tab);
+        let next_count = tableau_node.next_size();
+        let mut links = std::mem::take(&mut self.scratch_links);
+        links.clear();
+        for next_pos in 0..next_count {
+            let next = tableau_node.next_at(next_pos);
+            if !self.tableau_masks[next].matches_bits(&profile.state_bits) {
+                continue;
+            }
+            let target = self.record(state, next, epoch, false, LateOrigin::Concrete(handle));
+            if !links.iter().any(|&(t, _)| t == target) {
+                links.push((target, None));
+            }
+        }
+        for (pos, successor) in profile.successors.iter().enumerate() {
+            let next_state = self.behavior.node_of_fp(successor.fp);
+            for next_pos in 0..next_count {
+                let next = tableau_node.next_at(next_pos);
+                if !successor.consistent.at(next) {
+                    continue;
+                }
+                let Some(next_state) = next_state else {
+                    if let Some(late) = self.late.as_deref_mut() {
+                        late.unknown_successor(successor.fp);
+                    }
+                    break;
+                };
+                let origin = LateOrigin::Concrete(successor.handle);
+                let target = self.record(next_state, next, epoch, false, origin);
+                if !links.iter().any(|&(t, _)| t == target) {
+                    links.push((target, Some(pos)));
+                }
+            }
+        }
+        let start = self.link_targets.len();
+        for &(target, pos) in &links {
+            self.link_targets.push(target);
+            match pos {
+                Some(pos) => self.link_checks.push_bits(&profile.successors[pos].actions),
+                None => self.link_checks.push_bits(&profile.stutter_actions),
+            }
+        }
+        self.link_spans[node] = pack_link_span(start, links.len());
+        self.scratch_links = links;
+    }
+
+    fn fill_stored(&mut self, node: usize) {
         let state = self.node_state[node] as usize;
         let tab = self.node_tableau[node] as usize;
         let epoch = self.epoch[node];
@@ -245,7 +219,7 @@ impl<'a> CompactProductBuilder<'a> {
             if !self.tableau_masks[next].matches(self.behavior, self.branch, state) {
                 continue;
             }
-            let target = self.record(state, next, epoch, false);
+            let target = self.record(state, next, epoch, false, LateOrigin::Representative);
             if !self.scratch_links.iter().any(|&(t, _)| t == target) {
                 self.scratch_links.push((target, self_edge));
             }
@@ -265,7 +239,11 @@ impl<'a> CompactProductBuilder<'a> {
                 {
                     continue;
                 }
-                let target = self.record(next_state, next, epoch, false);
+                let origin = LateOrigin::Edge {
+                    from: state as u32,
+                    edge_idx,
+                };
+                let target = self.record(next_state, next, epoch, false, origin);
                 if !self.scratch_links.iter().any(|&(t, _)| t == target) {
                     self.scratch_links.push((target, Some(edge_idx)));
                 }
@@ -284,6 +262,9 @@ impl<'a> CompactProductBuilder<'a> {
     }
 
     fn expand(&mut self, state: usize, epoch: u32) {
+        if let Some(late) = self.late.as_deref_mut() {
+            late.state_expanding(state);
+        }
         let mut cursor = self.state_head[state];
         let stop_after = self.state_tail[state];
         if cursor == EMPTY_SLOT {
@@ -305,7 +286,11 @@ impl<'a> CompactProductBuilder<'a> {
                         .behavior
                         .tableau_consistent(self.branch, edge_idx, next_state, next_tab)
                     {
-                        self.record(next_state, next_tab, epoch, false);
+                        let origin = LateOrigin::Edge {
+                            from: state as u32,
+                            edge_idx,
+                        };
+                        self.record(next_state, next_tab, epoch, false, origin);
                     }
                 }
             }
@@ -314,8 +299,11 @@ impl<'a> CompactProductBuilder<'a> {
             }
             cursor = next_cursor;
         }
-        while let Some(node) = self.pending.pop() {
-            self.fill_private(node as usize);
+        while let Some((node, origin)) = self.pending.pop() {
+            self.fill_private(node as usize, origin);
+        }
+        if let Some(late) = self.late.as_deref_mut() {
+            late.state_expanded(state);
         }
     }
 
@@ -340,6 +328,9 @@ impl<'a> CompactProductBuilder<'a> {
             init,
             scratch_links,
             scratch_gen,
+            late: _,
+            mut late_rows,
+            late_state,
         } = self;
         drop(tableau_masks);
         drop(epoch);
@@ -386,6 +377,13 @@ impl<'a> CompactProductBuilder<'a> {
             }
             link_spans[node] = pack_link_span(start, link_targets.len() - start);
         }
+        let late = (!late_rows.is_empty()).then(|| {
+            late_rows.resize(node_state.len(), EMPTY_SLOT);
+            LateChecks {
+                rows: late_rows,
+                bits: late_state,
+            }
+        });
         CompactBTGraph {
             node_state,
             node_tableau,
@@ -393,30 +391,68 @@ impl<'a> CompactProductBuilder<'a> {
             link_targets,
             link_checks,
             init,
+            late,
         }
     }
 }
 
+#[cfg(test)]
 pub(crate) fn build_compact_product(
     behavior: &CompactBehaviorGraph,
     branch: usize,
     tableau: &TBGraph,
     state_bin: &[LiveExpr],
 ) -> CompactBTGraph {
-    let mut builder = CompactProductBuilder::new(behavior, branch, tableau, state_bin);
+    build_compact_product_with(behavior, branch, tableau, state_bin, None)
+}
+
+pub(crate) fn build_compact_product_with(
+    behavior: &CompactBehaviorGraph,
+    branch: usize,
+    tableau: &TBGraph,
+    state_bin: &[LiveExpr],
+    late: Option<&mut dyn LateStates>,
+) -> CompactBTGraph {
+    explore(behavior, branch, tableau, state_bin, late).finish()
+}
+
+pub(crate) fn walk_compact_product(
+    behavior: &CompactBehaviorGraph,
+    branch: usize,
+    tableau: &TBGraph,
+    state_bin: &[LiveExpr],
+    late: &mut dyn LateStates,
+) {
+    explore(behavior, branch, tableau, state_bin, Some(late));
+}
+
+fn explore<'a, 'l>(
+    behavior: &'a CompactBehaviorGraph,
+    branch: usize,
+    tableau: &'a TBGraph,
+    state_bin: &[LiveExpr],
+    late: Option<&'l mut dyn LateStates>,
+) -> CompactProductBuilder<'a, 'l> {
+    let mut builder = CompactProductBuilder::new(behavior, branch, tableau, state_bin, late);
     for &initial in behavior.init_nodes() {
         let state = initial as usize;
         for tableau_index in 0..tableau.get_init_cnt() {
             if builder.tableau_masks[tableau_index].matches(behavior, branch, state) {
-                builder.record(state, tableau_index, 0, true);
+                builder.record(state, tableau_index, 0, true, LateOrigin::Representative);
             }
         }
     }
     for state in behavior.expansion_order() {
+        if builder.late.as_deref().is_some_and(|late| late.failed()) {
+            break;
+        }
         let epoch = u32::try_from(behavior.expand_rank(state as usize)).unwrap_or(u32::MAX);
         builder.expand(state as usize, epoch);
     }
-    builder.finish()
+    if let Some(late) = builder.late.as_deref_mut() {
+        late.release();
+    }
+    builder
 }
 
 pub(crate) fn build_compact_from_behavior(
@@ -461,5 +497,6 @@ pub(crate) fn build_compact_from_behavior(
         link_targets,
         link_checks,
         init: behavior.init_nodes().to_vec(),
+        late: None,
     }
 }

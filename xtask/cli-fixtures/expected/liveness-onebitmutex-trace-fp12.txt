@@ -1,0 +1,112 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp <FP> and seed <SEED> with 1 worker on <CORES> cores with <HEAP>MB heap and <OFFHEAP>MB offheap memory [pid: <PID>] (<ENV>).
+Parsing file <SPECDIR>/OneBitMutexMC.tla
+Parsing file <SPECDIR>/OneBitMutex.tla
+Parsing file <STDLIB>/TLC.tla
+Parsing file <STDLIB>/Integers.tla
+Parsing file <STDLIB>/Naturals.tla
+Parsing file <STDLIB>/Sequences.tla
+Parsing file <STDLIB>/FiniteSets.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module OneBitMutex
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module OneBitMutexMC
+Starting... (<DATETIME>)
+Warning: Declaring symmetry during liveness checking is dangerous. It might cause TLC to miss violations of the stated liveness properties. Please check liveness without symmetry defined.
+(Use the -nowarning option to disable this warning.)
+Implied-temporal checking--satisfiability problem has 2 branches.
+Computing initial states...
+Computed 2 initial states...
+Finished computing initial states: 4 states generated, with 3 of them distinct at <DATETIME>.
+Checking 2 branches of temporal properties for the complete state space with 136 total distinct states at (<DATETIME>)
+Error: Temporal properties were violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+/\ unchecked = (A :> {} @@ B :> {})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> FALSE @@ B :> FALSE)
+/\ pc = (A :> "ncs" @@ B :> "ncs")
+
+State 2: <ncs line 56, col 14 to line 58, col 51 of module OneBitMutex>
+/\ unchecked = (A :> {} @@ B :> {})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> FALSE @@ B :> FALSE)
+/\ pc = (A :> "e1" @@ B :> "ncs")
+
+State 3: <e1 line 60, col 13 to line 64, col 29 of module OneBitMutex>
+/\ unchecked = (A :> {B} @@ B :> {})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> TRUE @@ B :> FALSE)
+/\ pc = (A :> "e2" @@ B :> "ncs")
+
+State 4: <ncs line 56, col 14 to line 58, col 51 of module OneBitMutex>
+/\ unchecked = (A :> {B} @@ B :> {})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> TRUE @@ B :> FALSE)
+/\ pc = (A :> "e2" @@ B :> "e1")
+
+State 5: <e1 line 60, col 13 to line 64, col 29 of module OneBitMutex>
+/\ unchecked = (A :> {B} @@ B :> {A})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> TRUE @@ B :> TRUE)
+/\ pc = (A :> "e2" @@ B :> "e2")
+
+State 6: <e2 line 66, col 13 to line 74, col 21 of module OneBitMutex>
+/\ unchecked = (A :> {} @@ B :> {A})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> TRUE @@ B :> TRUE)
+/\ pc = (A :> "e3" @@ B :> "e2")
+
+State 7: <e2 line 66, col 13 to line 74, col 21 of module OneBitMutex>
+/\ unchecked = (A :> {} @@ B :> {})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> TRUE @@ B :> TRUE)
+/\ pc = (A :> "e3" @@ B :> "e3")
+
+State 8: <e3 line 76, col 13 to line 82, col 50 of module OneBitMutex>
+/\ unchecked = (A :> {} @@ B :> {})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> TRUE @@ B :> TRUE)
+/\ pc = (A :> "e4" @@ B :> "e3")
+
+State 9: <e3 line 76, col 13 to line 82, col 50 of module OneBitMutex>
+/\ unchecked = (A :> {} @@ B :> {})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> TRUE @@ B :> TRUE)
+/\ pc = (A :> "e4" @@ B :> "e4")
+
+State 10: <e4 line 84, col 13 to line 87, col 47 of module OneBitMutex>
+/\ unchecked = (A :> {} @@ B :> {})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> FALSE @@ B :> TRUE)
+/\ pc = (A :> "e5" @@ B :> "e4")
+
+State 11: <e4 line 84, col 13 to line 87, col 47 of module OneBitMutex>
+/\ unchecked = (A :> {} @@ B :> {})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> FALSE @@ B :> FALSE)
+/\ pc = (A :> "e5" @@ B :> "e5")
+
+State 12: <e5 line 89, col 13 to line 92, col 50 of module OneBitMutex>
+/\ unchecked = (A :> {} @@ B :> {})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> FALSE @@ B :> FALSE)
+/\ pc = (A :> "e1" @@ B :> "e5")
+
+State 13: <e5 line 89, col 13 to line 92, col 50 of module OneBitMutex>
+/\ unchecked = (A :> {} @@ B :> {})
+/\ other = (A :> B @@ B :> A)
+/\ x = (A :> FALSE @@ B :> FALSE)
+/\ pc = (A :> "e1" @@ B :> "e1")
+
+Back to state 4: <e1 line 60, col 13 to line 64, col 29 of module OneBitMutex>
+
+Finished checking temporal properties in <DURATION> at <DATETIME>
+133 states generated, 68 distinct states found, 0 states left on queue.
+Finished in <DURATION> at (<DATETIME>)
+status exit:13

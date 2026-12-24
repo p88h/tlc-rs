@@ -302,6 +302,22 @@ pub fn escaped(error: &ValueError) -> i32 {
     }
 }
 
+pub fn general_failure(error: &ValueError) -> i32 {
+    match error.class {
+        ErrorClass::TlcRuntime => {
+            unexpected_exception("java.lang.RuntimeException", Some(&error.message))
+        }
+        ErrorClass::JavaPanic => {
+            let (class, message) = error
+                .message
+                .split_once(": ")
+                .unwrap_or((&error.message, ""));
+            unexpected_exception(&format!("java.lang.{class}"), Some(message))
+        }
+        class => unexpected_exception(class.java_name(), Some(&error.message)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

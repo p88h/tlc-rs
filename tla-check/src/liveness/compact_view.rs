@@ -128,6 +128,22 @@ pub(crate) struct CompactBTGraph {
     pub(crate) link_targets: Vec<u32>,
     pub(crate) link_checks: BitMatrix,
     pub(crate) init: Vec<u32>,
+    pub(crate) late: Option<LateChecks>,
+}
+
+pub(crate) struct LateChecks {
+    pub(crate) rows: Vec<u32>,
+    pub(crate) bits: BitMatrix,
+}
+
+impl LateChecks {
+    #[inline]
+    fn row(&self, node: usize) -> Option<usize> {
+        match self.rows[node] {
+            u32::MAX => None,
+            row => Some(row as usize),
+        }
+    }
 }
 
 pub(crate) struct CompactProductView<'a> {
@@ -147,6 +163,14 @@ impl<'a> CompactProductView<'a> {
             branch,
             product,
         }
+    }
+}
+
+impl CompactProductView<'_> {
+    #[inline]
+    fn late_row(&self, node: usize) -> Option<(&LateChecks, usize)> {
+        let late = self.product.late.as_ref()?;
+        late.row(node).map(|row| (late, row))
     }
 }
 
@@ -191,18 +215,28 @@ impl ProductView for CompactProductView<'_> {
 
     #[inline]
     fn state_has_check(&self, node: usize, check: usize) -> bool {
+        if let Some((late, row)) = self.late_row(node) {
+            return late.bits.bit(row, check);
+        }
         let state = self.product.node_state[node] as usize;
         self.behavior.state_checks(self.branch).bit(state, check)
     }
 
     #[inline]
     fn state_matches_mask(&self, node: usize, mask: &CheckMask) -> bool {
+        if let Some((late, row)) = self.late_row(node) {
+            return late.bits.matches_mask(row, mask);
+        }
         let state = self.product.node_state[node] as usize;
         self.behavior.state_matches_mask(self.branch, state, mask)
     }
 
     #[inline]
     fn or_state_checks_into(&self, node: usize, dst: &mut CheckBits) {
+        if let Some((late, row)) = self.late_row(node) {
+            late.bits.or_into_bits(row, dst);
+            return;
+        }
         let state = self.product.node_state[node] as usize;
         self.behavior
             .state_checks(self.branch)

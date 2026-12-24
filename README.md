@@ -150,8 +150,8 @@ All `17` Slow-17 models from `tlaplus/Examples` match `jar v1.7.4` on `gen`, `di
 |---|---|---|
 | `check-check` | **`267 / 267`** | Safety BFS state totals, depths, and counterexamples |
 | `eval-check` | **`297 / 297`** (`1` excluded) | Bounded BFS (`1,000` states) evaluator and successor order |
-| `cli-check` | **`295 / 295`**, decisions **`294 / 294`**, directed **`87 / 0`** | Process CLI flags, stdout/stderr, and exit codes |
-| `liveness-check` | **`104 / 104`** runs at `-fp 0,3,12,46` (`1` spec and `4` spec/fp pairs excluded) | Temporal properties, `WF`/`SF` fairness, and lasso traces |
+| `cli-check` | **`295 / 295`**, decisions **`294 / 294`**, directed **`98 / 0`** | Process CLI flags, stdout/stderr, and exit codes |
+| `liveness-check` | **`108 / 108`** runs at `-fp 0,3,12,46` (`1` spec excluded) | Temporal properties, `WF`/`SF` fairness, and lasso traces |
 | `pcal-*` (`5` rulers) | **`89/89`**, **`93/93`**, **`89/89`**, **`88/88`**, **`10/10`** | PlusCal parser AST, `-reportLabels`, generated TLA+, and SANY CRC-32 |
 | `help-check` / `limits-check` | **`285 / 285`** · **`18 / 18`** (`0` diffs) | SHA-256 sealed `--help-llm` topics and memory/time/output/disk/signal limits |
 | `robust-check` | **`699`** cases (**`671`** equal, **`0`** diffs, `0` panics) | `29` malformed-input recipes plus `18` concurrent runs |

@@ -1,0 +1,70 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp <FP> and seed <SEED> with 1 worker on <CORES> cores with <HEAP>MB heap and <OFFHEAP>MB offheap memory [pid: <PID>] (<ENV>).
+Parsing file <SPECDIR>/LateUnknownSuccessor.tla
+Parsing file <STDLIB>/Naturals.tla
+Parsing file <STDLIB>/TLC.tla
+Parsing file <STDLIB>/Sequences.tla
+Parsing file <STDLIB>/FiniteSets.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module LateUnknownSuccessor
+Starting... (<DATETIME>)
+Warning: Declaring symmetry during liveness checking is dangerous. It might cause TLC to miss violations of the stated liveness properties. Please check liveness without symmetry defined.
+(Use the -nowarning option to disable this warning.)
+Implied-temporal checking--satisfiability problem has 2 branches.
+Computing initial states...
+Computed 2 initial states...
+Finished computing initial states: 4 states generated, with 2 of them distinct at <DATETIME>.
+Checking 2 branches of temporal properties for the complete state space with 9 total distinct states at (<DATETIME>)
+Error: Temporal properties were violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+/\ h = 1
+/\ p = s1
+/\ x = 0
+
+State 2: <A3 line 11, col 7 to line 11, col 90 of module LateUnknownSuccessor>
+/\ h = 0
+/\ p = s2
+/\ x = 0
+
+State 3: <A3 line 11, col 7 to line 11, col 90 of module LateUnknownSuccessor>
+/\ h = 1
+/\ p = s2
+/\ x = 0
+
+State 4: <A3 line 11, col 7 to line 11, col 90 of module LateUnknownSuccessor>
+/\ h = 0
+/\ p = s1
+/\ x = 0
+
+State 5: <A0 line 8, col 7 to line 8, col 59 of module LateUnknownSuccessor>
+/\ h = 1
+/\ p = s1
+/\ x = 1
+
+State 6: <A3 line 11, col 7 to line 11, col 90 of module LateUnknownSuccessor>
+/\ h = 1
+/\ p = s2
+/\ x = 0
+
+State 7: <A3 line 11, col 7 to line 11, col 90 of module LateUnknownSuccessor>
+/\ h = 0
+/\ p = s1
+/\ x = 0
+
+State 8: <A0 line 8, col 7 to line 8, col 59 of module LateUnknownSuccessor>
+/\ h = 1
+/\ p = s1
+/\ x = 1
+
+Back to state 3: <A3 line 11, col 7 to line 11, col 90 of module LateUnknownSuccessor>
+
+Finished checking temporal properties in <DURATION> at <DATETIME>
+18 states generated, 4 distinct states found, 0 states left on queue.
+Finished in <DURATION> at (<DATETIME>)
+status exit:13

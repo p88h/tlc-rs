@@ -240,6 +240,11 @@ fn classify(
             false,
             "tlc-rs refused an unsupported option combination.",
         ),
+        ("replay", _, _) => (
+            "TRACE_REPLAY_FAILED",
+            false,
+            "A counterexample state did not replay, so the check stopped.",
+        ),
         ("defect", _, _) => (
             "INTERNAL_DEFECT",
             false,

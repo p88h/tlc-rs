@@ -6,8 +6,10 @@ use super::be_graph::BEGraph;
 use super::bt_graph::{from_behavior, product, BTGraph};
 use super::compact_check::check_compact_solution;
 use super::compact_graph::CompactBehaviorGraph;
+use super::compact_product::walk_compact_product;
 use super::ext_temporal::check_ext_pem;
 use super::ext_views::{build_ext_be_product, BEGraphView};
+use super::late_states::LateStates;
 use super::pem::PossibleErrorModel;
 use super::solution::OrderOfSolution;
 use super::tb_graph::TBGraph;
@@ -65,7 +67,31 @@ impl LiveWorker {
         behavior: &CompactBehaviorGraph,
         final_check: bool,
     ) -> Option<Counterexample> {
-        check_compact_solution(index, &self.solutions[index], behavior, final_check)
+        self.check_compact_solution_with(index, behavior, final_check, None)
+    }
+
+    pub(crate) fn check_compact_solution_with(
+        &self,
+        index: usize,
+        behavior: &CompactBehaviorGraph,
+        final_check: bool,
+        late: Option<&mut dyn LateStates>,
+    ) -> Option<Counterexample> {
+        let solution = &self.solutions[index];
+        check_compact_solution(index, solution, behavior, final_check, late)
+    }
+
+    pub(crate) fn walk_compact_product(
+        &self,
+        index: usize,
+        behavior: &CompactBehaviorGraph,
+        late: &mut dyn LateStates,
+    ) {
+        let solution = &self.solutions[index];
+        if let Some(tableau) = solution.tableau() {
+            let state_bin = solution.state_bin();
+            walk_compact_product(behavior, index, tableau, state_bin, late);
+        }
     }
 
     pub fn check_solution(

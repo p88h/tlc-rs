@@ -150,8 +150,8 @@ O `tlc-rs` aceita as flags padrão de `tlc2.TLC` (`-config`, `-workers`, `-dfid`
 |---|---|---|
 | `check-check` | **`267 / 267`** | Totais de estados BFS de segurança, profundidades e contraexemplos |
 | `eval-check` | **`297 / 297`** (`1` excluído) | Avaliador em BFS limitada (`1,000` estados) e ordem de sucessores |
-| `cli-check` | **`295 / 295`**, decisões **`294 / 294`**, direcionados **`87 / 0`** | Flags de CLI de processo, stdout/stderr e códigos de saída |
-| `liveness-check` | **`104 / 104`** execuções em `-fp 0,3,12,46` (`1` spec e `4` pares spec/fp excluídos) | Propriedades temporais, justiça `WF`/`SF` e traces em laço (lasso) |
+| `cli-check` | **`295 / 295`**, decisões **`294 / 294`**, direcionados **`98 / 0`** | Flags de CLI de processo, stdout/stderr e códigos de saída |
+| `liveness-check` | **`108 / 108`** execuções em `-fp 0,3,12,46` (`1` spec excluída) | Propriedades temporais, justiça `WF`/`SF` e traces em laço (lasso) |
 | `pcal-*` (`5` réguas) | **`89/89`**, **`93/93`**, **`89/89`**, **`88/88`**, **`10/10`** | AST do parser PlusCal, `-reportLabels`, TLA+ gerado e CRC-32 do SANY |
 | `help-check` / `limits-check` | **`285 / 285`** · **`18 / 18`** (`0` diffs) | Tópicos `--help-llm` selados com SHA-256 e limites de memória/tempo/saída/disco/sinais |
 | `robust-check` | **`699`** casos (**`671`** iguais, **`0`** diffs, `0` panics) | `29` receitas de entradas malformadas mais `18` execuções concorrentes |

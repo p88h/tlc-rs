@@ -461,5 +461,6 @@ pub(crate) fn build_ext_compact_product(
         link_targets,
         link_checks,
         init,
+        late: None,
     }
 }

@@ -313,3 +313,49 @@ fn select_seq_accepts_method_value_and_rejects_non_operator() {
     let error = error_of(sequences::select_seq(&[seq, int(1)]));
     assert_eq!(error.code, ec::TLC_MODULE_ARGUMENT_ERROR);
 }
+
+#[test]
+fn a_random_context_draws_apart_from_the_caller_and_continues_between_runs() {
+    let set = Value::set((0..1000).map(Value::Int).collect(), true);
+    let draw = || random::random_element_of(&set).expect("draw").to_text();
+    random::set_random_seed(5);
+    let alone: Vec<String> = (0..3).map(|_| draw()).collect();
+    random::set_random_seed(5);
+    let mut caller = vec![draw()];
+    let mut context =
+        random::RandomContext::worker_for(Some((random::StateId::from_flat(1), 77, 1)));
+    let mut inside: Vec<String> = context.run(|| (0..2).map(|_| draw()).collect());
+    inside.push(context.run(draw));
+    caller.extend((0..2).map(|_| draw()));
+    assert_eq!(caller, alone);
+    let mut again = random::RandomContext::worker_for(Some((random::StateId::from_flat(1), 77, 1)));
+    let replay: Vec<String> = again.run(|| (0..3).map(|_| draw()).collect());
+    assert_eq!(replay, inside);
+    assert_ne!(inside, alone);
+}
+
+#[test]
+fn a_saved_checker_view_keeps_locals_and_the_stop_request() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let stops = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&stops);
+    super::install_checker();
+    super::install_stop_provider(Arc::new(move || {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }));
+    super::set_local_value(0, Value::Int(1));
+    super::with_saved_checker_view(|| {
+        super::set_local_value(0, Value::Int(2));
+        super::set_local_value(3, Value::Int(5));
+        super::request_stop();
+        assert!(matches!(super::local_value(0), Some(Value::Int(2))));
+    });
+    assert!(matches!(super::local_value(0), Some(Value::Int(1))));
+    assert!(super::local_value(3).is_none());
+    assert!(!super::stop_requested());
+    assert_eq!(stops.load(Ordering::SeqCst), 0);
+    super::request_stop();
+    assert_eq!(stops.load(Ordering::SeqCst), 1);
+    super::remove_checker();
+}

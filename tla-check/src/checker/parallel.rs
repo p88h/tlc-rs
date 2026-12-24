@@ -163,11 +163,16 @@ impl Checker {
         self.publish();
         if let Some(fault) = fault {
             fault::replay(self, fault);
-        } else if let Some((found, elapsed)) = periodic_found {
-            if let Err(error) = self.emit_liveness(found, elapsed) {
-                self.error_code = crate::report::escaped(&error);
+        } else if let Some(periodic) = periodic_found {
+            match periodic {
+                Ok((found, elapsed)) => {
+                    if let Err(error) = self.emit_liveness(found, elapsed) {
+                        self.liveness_failed(&error);
+                    }
+                    self.done = true;
+                }
+                Err(error) => self.late_failed(&error),
             }
-            self.done = true;
         }
     }
 }

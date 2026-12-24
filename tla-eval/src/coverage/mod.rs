@@ -101,6 +101,23 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
+struct Restore(Option<Table>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        let saved = self.0.take();
+        TABLE.with(|cell| *cell.borrow_mut() = saved);
+    }
+}
+
+pub fn paused<R>(run: impl FnOnce() -> R) -> R {
+    if !enabled() {
+        return run();
+    }
+    let _restore = Restore(TABLE.with(|cell| cell.borrow_mut().take()));
+    run()
+}
+
 impl ToolInner {
     /// `CostModelCreator.create(tool)`: as raízes e as árvores das ações e invariantes.
     pub fn install_coverage(&self) {

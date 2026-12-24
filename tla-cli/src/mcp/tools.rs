@@ -329,6 +329,11 @@ fn build_in_memory_digest(
     };
     let (outcome, limit) = if code == 4 {
         ("stopped", infer_stop_limit(stdout, stderr))
+    } else if code == 1
+        && (stdout.contains("Failed to recover the")
+            || stdout.contains("Error: TLC threw an unexpected exception."))
+    {
+        ("replay", None)
     } else if matches!(code, 1 | 2) {
         ("refused", None)
     } else if code == 3 {

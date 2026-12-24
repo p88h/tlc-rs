@@ -3,11 +3,12 @@ use std::collections::VecDeque;
 use super::bt_graph::{CheckBits, CheckMask};
 use super::compact_bits::BitVec;
 use super::compact_graph::CompactBehaviorGraph;
-use super::compact_product::{build_compact_from_behavior, build_compact_product};
+use super::compact_product::{build_compact_from_behavior, build_compact_product_with};
 use super::compact_trace::{behavior_path_view, prefix_to};
 use super::compact_view::{CompactProductView, DirectBehaviorView, ProductView};
 use super::ext_temporal::check_ext_pem;
 use super::ext_views::build_ext_compact_product;
+use super::late_states::LateStates;
 use super::live_check::Counterexample;
 use super::pem::PossibleErrorModel;
 use super::solution::OrderOfSolution;
@@ -19,15 +20,16 @@ pub(crate) fn check_compact_solution(
     solution: &OrderOfSolution,
     behavior: &CompactBehaviorGraph,
     final_check: bool,
+    late: Option<&mut dyn LateStates>,
 ) -> Option<Counterexample> {
     let has_ext = solution
         .pems()
         .iter()
         .any(|pem| !pem.always_action.is_empty() || !pem.even_action.is_empty());
     if let Some(tableau) = solution.tableau() {
+        let state_bin = solution.state_bin();
         if has_ext {
-            let ext_product =
-                build_ext_compact_product(behavior, index, tableau, solution.state_bin());
+            let ext_product = build_ext_compact_product(behavior, index, tableau, state_bin);
             let ext_view = CompactProductView::new(behavior, index, &ext_product);
             let has_classic = solution
                 .pems()
@@ -36,11 +38,22 @@ pub(crate) fn check_compact_solution(
             if !has_classic {
                 return check_view_pems(index, solution, &ext_view, final_check);
             }
-            let product = build_compact_product(behavior, index, tableau, solution.state_bin());
+            let mut late = late;
+            let reborrowed = late.as_mut().map(|late| &mut **late as &mut dyn LateStates);
+            let product =
+                build_compact_product_with(behavior, index, tableau, state_bin, reborrowed);
+            if late.is_some_and(|late| late.failed()) {
+                return None;
+            }
             let view = CompactProductView::new(behavior, index, &product);
             return check_view_pems_with_ext(index, solution, &view, Some(&ext_view), final_check);
         }
-        let product = build_compact_product(behavior, index, tableau, solution.state_bin());
+        let mut late = late;
+        let reborrowed = late.as_mut().map(|late| &mut **late as &mut dyn LateStates);
+        let product = build_compact_product_with(behavior, index, tableau, state_bin, reborrowed);
+        if late.is_some_and(|late| late.failed()) {
+            return None;
+        }
         let view = CompactProductView::new(behavior, index, &product);
         return check_view_pems(index, solution, &view, final_check);
     }

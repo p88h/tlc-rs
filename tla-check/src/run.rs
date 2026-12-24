@@ -35,6 +35,7 @@ pub enum Outcome {
     /// modelo com propriedade temporal, por exemplo): a mensagem vai ao erro padrão e o código é o
     /// de recusa. Nada do jar foi escrito.
     Refused(String),
+    Exited(i32),
 }
 
 /// O que `TLC.process` recebe da linha de comando: a especificação, o `.cfg`, como o `.cfg` se
@@ -89,21 +90,22 @@ pub fn check_spec(request: CheckRequest) -> Result<CheckRun, Defect> {
 
 fn run(request: &CheckRequest) -> CheckRun {
     sink::reset();
-    let code = match process(&ProcessRequest {
+    let (code, exit_status) = match process(&ProcessRequest {
         tla: request.tla.clone(),
         cfg: request.cfg.clone(),
         cfg_display: request.cfg.display().to_string(),
         standard_modules: None,
         options: ProcessOptions::default(),
     }) {
-        Outcome::Finished(code) => code,
+        Outcome::Finished(code) => (code, exit_status(code)),
+        Outcome::Exited(exit) => (tla_msg::ec::GENERAL, exit),
         Outcome::Stopped(_) | Outcome::Refused(_) => {
             panic!("check_spec não recusa nem para por limite")
         }
     };
     CheckRun {
         code,
-        exit_status: exit_status(code),
+        exit_status,
         output: output_lines(),
     }
 }
@@ -126,7 +128,7 @@ pub fn process(request: &ProcessRequest) -> Outcome {
     tla_msg::telemetry::state().set_stage(tla_msg::telemetry::Stage::Done);
     tla_eval::tool::ir_stats::report();
     match (&outcome, tla_msg::limits::state().hit()) {
-        (Outcome::Finished(_), Some(hit)) => {
+        (Outcome::Finished(_) | Outcome::Exited(_), Some(hit)) => {
             report::limit_reached(&hit);
             Outcome::Stopped(hit)
         }
@@ -287,6 +289,9 @@ fn process_unlimited(request: &ProcessRequest) -> Outcome {
             };
             if let Some(message) = outcome.refused {
                 return Outcome::Refused(message);
+            }
+            if let (None, Some(code)) = (outcome.limit.as_ref(), outcome.exited) {
+                return Outcome::Exited(code);
             }
             match outcome.limit {
                 Some(hit) => Outcome::Stopped(hit),

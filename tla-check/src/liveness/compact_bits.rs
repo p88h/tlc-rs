@@ -22,6 +22,11 @@ impl BitMatrix {
     }
 
     #[inline]
+    pub(crate) fn rows(&self) -> usize {
+        self.rows
+    }
+
+    #[inline]
     fn row_mask(&self) -> u64 {
         if self.width >= 64 {
             u64::MAX

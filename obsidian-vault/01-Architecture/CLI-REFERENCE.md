@@ -35,7 +35,7 @@ Opt-in limits, priority, and history use `--tlcrs-*` flags (`TLCRS_*` variables)
 
 ## 2. Standard `tlc2.TLC` Options
 
-`tlc-rs` passes all `97` directed CLI cases in `xtask/cli-fixtures/cases.tsv` (`87` `same`, `7` `agent-help`, and `3` `help-refused`, `0` diffs):
+`tlc-rs` passes all `108` directed CLI cases in `xtask/cli-fixtures/cases.tsv` (`98` `same`, `7` `agent-help`, and `3` `help-refused`, `0` diffs):
 
 - **Model and search**: `-modelcheck`, `-config <file>`, `-workers <N|auto>`, `-dfid <depth>`, `-deadlock`, `-continue`, `-cleanup`, `-metadir <dir>`.
 - **Simulation**: `-simulate [num=N,file=...]`, `-depth <N>`, `-seed <N>`, `-aril <N>`.

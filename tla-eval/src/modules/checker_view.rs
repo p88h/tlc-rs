@@ -94,6 +94,35 @@ pub fn with_isolated_checker_view<R>(run: impl FnOnce() -> R) -> R {
     run()
 }
 
+type StopFn = Arc<dyn Fn() + Send + Sync>;
+
+struct SavedView(Option<(Vec<Option<Value>>, bool, Option<StopFn>)>);
+
+impl Drop for SavedView {
+    fn drop(&mut self) {
+        let Some((locals, stop, stop_fn)) = self.0.take() else {
+            return;
+        };
+        VIEW.with(|view| {
+            if let Some(view) = view.borrow_mut().as_mut() {
+                view.locals = locals;
+                view.stop = stop;
+                view.stop_fn = stop_fn;
+            }
+        });
+    }
+}
+
+pub fn with_saved_checker_view<R>(run: impl FnOnce() -> R) -> R {
+    let saved = VIEW.with(|view| {
+        view.borrow_mut()
+            .as_mut()
+            .map(|view| (view.locals.clone(), view.stop, view.stop_fn.take()))
+    });
+    let _guard = SavedView(saved);
+    run()
+}
+
 /// Os totais da busca neste instante.
 pub fn publish_counts(counts: Counts) {
     VIEW.with(|view| {
