@@ -171,6 +171,7 @@ All technical documentation follows the **ASD-STE100** standard:
 - **Java TLC 2.19 Parity & TLA+ Model-Checking Benchmarks**: [`wiki/06-Java-TLC-Parity-And-Model-Checking-Benchmarks.md`](wiki/06-Java-TLC-Parity-And-Model-Checking-Benchmarks.md)
 - **Guided Developer Samples (`9` real-world stories, zero formal-methods PhD required)**: [`wiki/07-Guided-Samples-For-Developers.md`](wiki/07-Guided-Samples-For-Developers.md) · [`examples/README.md`](examples/README.md) ([PT-BR](examples/README.pt-BR.md) · [ES](examples/README.es.md) · [FR](examples/README.fr.md))
 - **Deep Architecture, CLI Reference, Security Posture, and Scaling Ledgers**: [`obsidian-vault/README.md`](obsidian-vault/README.md) · [`ARCHITECTURE.md`](obsidian-vault/01-Architecture/ARCHITECTURE.md) · [`CLI-REFERENCE.md`](obsidian-vault/01-Architecture/CLI-REFERENCE.md) · [`INFRASTRUCTURE-IMPACT.md`](obsidian-vault/03-Performance/INFRASTRUCTURE-IMPACT.md) · [`SECURITY-POSTURE.md`](obsidian-vault/04-Operations/SECURITY-POSTURE.md)
+- **Hardened Auto-Triage, Bella Webhook, and Local Antigravity Bridge**: [`.github/AUTO_TRIAGE.md`](.github/AUTO_TRIAGE.md)
 
 ---
 
@@ -303,6 +304,7 @@ cargo run --release -q -p xtask -- tlc18-oracle --jar .refs/tla2tools-1.8.0.jar 
 
 - **Protected `main` & `next` Train**: Routine feature and defect Pull Requests target `next` (or `rc/vX.Y.Z` during stabilization), require [`CODEOWNERS`](.github/CODEOWNERS) approval (`@samuraisatoshi`), pass all CI and Java TLC parity gates, and promote to protected `main` without force-pushes.
 - **Responsible Security Disclosure**: Report memory-safety or verification-soundness defects privately per [`SECURITY.md`](SECURITY.md).
+- **Hardened Auto-Triage**: The workflow labels new issues and pull requests without checkout or untrusted code execution. See [`.github/AUTO_TRIAGE.md`](.github/AUTO_TRIAGE.md).
 - **Contributors**: See [`CONTRIBUTORS.md`](CONTRIBUTORS.md) for the maintainer and community contributors. Thank you to **Staszek Paśko ([`@p88h`](https://github.com/p88h))** and **`@BeLazy167`** for their `v0.6.0` contributions and reports.
 - **Release Notes & Benchmarks (`v0.6.0`)**: See [`obsidian-vault/04-Operations/RELEASE-NOTES-v0.6.0.md`](obsidian-vault/04-Operations/RELEASE-NOTES-v0.6.0.md) and [`obsidian-vault/03-Performance/V050-OFFICIAL-EXAMPLES-BENCHMARK.md`](obsidian-vault/03-Performance/V050-OFFICIAL-EXAMPLES-BENCHMARK.md). Releases ship both `tlc-rs` (zero external crates) and `tlc-rs-jit` (Cranelift `flat-jit`).
 

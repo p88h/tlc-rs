@@ -1,0 +1,237 @@
+# Hardened auto-triage: no checkout, no untrusted code, metadata-only webhook.
+name: Auto-triage
+
+on:
+  issues:
+    types: [opened]
+  pull_request:
+    types: [opened]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: auto-triage-${{ github.event_name }}-${{ github.event.issue.number || github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    name: label and notify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Log metadata, apply labels, and notify
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
+        env:
+          BELLA_WEBHOOK_URL: ${{ secrets.BELLA_WEBHOOK_URL }}
+          BELLA_WEBHOOK_SECRET: ${{ secrets.BELLA_WEBHOOK_SECRET }}
+        with:
+          script: |
+            const OWNER_LOGIN = 'samuraisatoshi';
+
+            function sanitizeLog(value) {
+              return String(value ?? '')
+                .replace(/[\r\n\u0000-\u001f\u007f]/g, ' ')
+                .replace(/::/g, ':')
+                .slice(0, 256);
+            }
+
+            function statusOf(error) {
+              return error && (error.status || error.statusCode);
+            }
+
+            function loginOf(user) {
+              return String(user && user.login ? user.login : '');
+            }
+
+            function skipReasons(author, sender) {
+              const reasons = [];
+              const authorLogin = loginOf(author);
+              const senderLogin = loginOf(sender);
+              const repoOwner = String(context.repo.owner || '');
+              if (
+                authorLogin.toLowerCase() === OWNER_LOGIN ||
+                authorLogin.toLowerCase() === repoOwner.toLowerCase()
+              ) {
+                reasons.push(`author ${sanitizeLog(authorLogin)} is the repository owner`);
+              }
+              if (String((sender && sender.type) || '') === 'Bot') {
+                reasons.push(`sender.type is Bot (${sanitizeLog(senderLogin)})`);
+              }
+              if (String((author && author.type) || '') === 'Bot') {
+                reasons.push(`author.type is Bot (${sanitizeLog(authorLogin)})`);
+              }
+              if (authorLogin.toLowerCase().endsWith('[bot]')) {
+                reasons.push(`author login ${sanitizeLog(authorLogin)} ends with [bot]`);
+              }
+              if (senderLogin.toLowerCase().endsWith('[bot]')) {
+                reasons.push(`sender login ${sanitizeLog(senderLogin)} ends with [bot]`);
+              }
+              return reasons;
+            }
+
+            async function ensureLabel(name, color, description) {
+              try {
+                await github.rest.issues.getLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name,
+                });
+                return true;
+              } catch (error) {
+                if (statusOf(error) !== 404) {
+                  core.warning(`Cannot read label ${name}: ${sanitizeLog(error.message)}`);
+                  return false;
+                }
+              }
+              try {
+                await github.rest.issues.createLabel({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  name,
+                  color,
+                  description,
+                });
+                core.info(`Created missing label ${name}.`);
+                return true;
+              } catch (error) {
+                core.warning(`Label ${name} is missing and could not be created: ${sanitizeLog(error.message)}`);
+                return false;
+              }
+            }
+
+            async function applyLabel(issueNumber, name, color, description) {
+              const ready = await ensureLabel(name, color, description);
+              if (!ready) {
+                core.notice(`Skip label ${name} because it is unavailable.`);
+                return;
+              }
+              try {
+                await github.rest.issues.addLabels({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issueNumber,
+                  labels: [name],
+                });
+                core.info(`Applied label ${name} to #${issueNumber}.`);
+              } catch (error) {
+                const status = statusOf(error);
+                if (status === 403 || status === 401) {
+                  core.notice(`Skip label ${name} on #${issueNumber}: GITHUB_TOKEN is read-only for this event.`);
+                  return;
+                }
+                core.warning(`Could not apply label ${name} to #${issueNumber}: ${sanitizeLog(error.message)}`);
+              }
+            }
+
+            async function notifyIssue(meta) {
+              const url = String(process.env.BELLA_WEBHOOK_URL || '').trim();
+              const secret = String(process.env.BELLA_WEBHOOK_SECRET || '');
+              if (secret) {
+                core.setSecret(secret);
+              }
+              if (!url) {
+                core.notice('BELLA_WEBHOOK_URL is not configured. Skip webhook notification.');
+                return;
+              }
+              let parsed;
+              try {
+                parsed = new URL(url);
+              } catch (error) {
+                core.warning('BELLA_WEBHOOK_URL is not a valid URL. Skip webhook notification.');
+                return;
+              }
+              if (parsed.protocol !== 'https:') {
+                core.warning('BELLA_WEBHOOK_URL must use HTTPS. Skip webhook notification.');
+                return;
+              }
+              if (!secret) {
+                core.notice('BELLA_WEBHOOK_SECRET is not configured. Skip webhook notification.');
+                return;
+              }
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 10000);
+              try {
+                const response = await fetch(parsed.toString(), {
+                  method: 'POST',
+                  redirect: 'error',
+                  signal: controller.signal,
+                  headers: {
+                    'content-type': 'application/json',
+                    authorization: `Bearer ${secret}`,
+                    'user-agent': 'tlc-rs-auto-triage',
+                  },
+                  body: JSON.stringify(meta),
+                });
+                if (!response.ok) {
+                  core.warning(`Webhook POST failed with HTTP ${response.status}.`);
+                  return;
+                }
+                core.info('Webhook notification sent.');
+              } catch (error) {
+                core.warning(`Webhook POST failed: ${sanitizeLog(error.message)}`);
+              } finally {
+                clearTimeout(timer);
+              }
+            }
+
+            const eventName = context.eventName;
+            const sender = context.payload.sender || {};
+            let number;
+            let title;
+            let author;
+            let htmlUrl;
+            let labelName;
+            let labelColor;
+            let labelDescription;
+
+            if (eventName === 'issues') {
+              const issue = context.payload.issue || {};
+              number = issue.number;
+              title = issue.title;
+              author = issue.user || {};
+              htmlUrl = issue.html_url;
+              labelName = 'triage';
+              labelColor = 'fbca04';
+              labelDescription = 'Needs maintainer triage';
+            } else if (eventName === 'pull_request') {
+              const pull = context.payload.pull_request || {};
+              number = pull.number;
+              title = pull.title;
+              author = pull.user || {};
+              htmlUrl = pull.html_url;
+              labelName = 'review-needed';
+              labelColor = '1d76db';
+              labelDescription = 'Needs maintainer review';
+            } else {
+              core.notice(`Skip auto-triage: unsupported event ${sanitizeLog(eventName)}.`);
+              return;
+            }
+
+            core.info(`event=${sanitizeLog(eventName)}`);
+            core.info(`number=${sanitizeLog(number)}`);
+            core.info(`title=${sanitizeLog(title)}`);
+            core.info(`author=${sanitizeLog(loginOf(author))}`);
+
+            const reasons = skipReasons(author, sender);
+            if (reasons.length > 0) {
+              core.notice(`Skip labeling and skip Bella webhook: ${reasons.join('; ')}.`);
+              return;
+            }
+
+            await applyLabel(number, labelName, labelColor, labelDescription);
+
+            if (eventName !== 'issues') {
+              core.info('Skip Bella webhook: pull-request notifications use the native GitHub listener.');
+              return;
+            }
+
+            await notifyIssue({
+              repo: `${context.repo.owner}/${context.repo.repo}`,
+              event: 'issues',
+              number,
+              title: String(title ?? ''),
+              author: loginOf(author),
+              url: String(htmlUrl ?? ''),
+            });
