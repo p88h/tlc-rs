@@ -128,7 +128,7 @@ pub fn process(request: &ProcessRequest) -> Outcome {
     tla_msg::telemetry::state().set_stage(tla_msg::telemetry::Stage::Done);
     tla_eval::tool::ir_stats::report();
     match (&outcome, tla_msg::limits::state().hit()) {
-        (Outcome::Finished(_), Some(hit)) => {
+        (Outcome::Finished(_) | Outcome::Exited(_), Some(hit)) => {
             report::limit_reached(&hit);
             Outcome::Stopped(hit)
         }

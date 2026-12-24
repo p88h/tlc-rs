@@ -20,7 +20,7 @@ Both artifacts maintain parity with **Java TLC** (`v1.7.4`, `5a47802`, and `v1.8
 | `liveness-check` | `108 / 108` at `-fp 0,3,12,46` (`1` spec excluded: `EWD840/MC`) | `golden/liveness-excluded.tsv` + live jar |
 | `tlc18-check` | `known 26`, `changed 0`, `new 0`, `stale 0` | Official `tla2tools-1.8.0.jar` (`rev 7c00e6c`) |
 | `help-check` | `323 / 323` | `golden/help-seals.tsv` (`0` JVMs) |
-| `spock` | `88 / 88` models passed | `formal/spock/` (`--no-cache`) |
+| `spock` | `91 / 91` models passed | `formal/spock/` (`--no-cache`) |
 | `pre-rc-gate.sh` | `6 / 6` gates (`PRE_RC_GATE_OK`) | Issues, `RefCell` audit, Tier 1, Spock, Oracle, `examples-parity.py` |
 | `pcal-*` (5 rulers) | `port 89/89`, `labels 93/93`, `ast-raw 89/89`, `gen 88/88`, `crc 10/10` | `corpus/pcal-test-model` and `corpus/pcal-examples` |
 

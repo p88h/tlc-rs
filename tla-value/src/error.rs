@@ -24,6 +24,7 @@ pub enum ErrorClass {
     /// expressão de origem (`setSource`) embrulha durante a reexecução do estado que falhou. Não é
     /// `EvalException` nem `TLCRuntimeException`: os `catch` dessas duas classes não a pegam.
     Fingerprint,
+    JavaPanic,
 }
 
 impl ErrorClass {
@@ -36,6 +37,7 @@ impl ErrorClass {
             ErrorClass::Stop => "tlc2.tool.StopExploration",
             ErrorClass::LimitReached => "tlc-rs.LimitReached",
             ErrorClass::Fingerprint => "tlc2.tool.FingerprintException",
+            ErrorClass::JavaPanic => "java.lang.Throwable",
         }
     }
 }
@@ -161,6 +163,12 @@ impl ValueError {
             message: java_message(payload),
             origins: vec![origin],
         }))
+    }
+
+    pub fn from_java_panic(payload: &(dyn std::any::Any + Send)) -> ValueError {
+        let class = java_class_of_panic(payload);
+        let message = java_message(payload);
+        ValueError::build(ErrorClass::JavaPanic, -1, format!("{class}: {message}"))
     }
 
     /// `new EvalException(code, parameters)`: o texto vem do catálogo de mensagens.

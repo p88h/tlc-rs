@@ -5,7 +5,8 @@ use tla_eval::action::Action;
 use tla_eval::modules::{RandomContext, StateId};
 use tla_eval::state::{State, StateMut};
 use tla_eval::tool::{NextStateFunctor, StateFunctor, ToolInner};
-use tla_value::error::{VResult, ValueError};
+use tla_msg::ec;
+use tla_value::error::{catch_throwable, Thrown, VResult, ValueError};
 
 use crate::liveness::bt_graph::CheckBits;
 use crate::liveness::compact_graph::CompactBehaviorGraph;
@@ -131,7 +132,7 @@ impl<'t> ConcreteLateStates<'t> {
             let fp = behavior.node_fp(node);
             let current = Some((StateId::from_state(&state), fp, level));
             let mut random = RandomContext::worker_for(current);
-            let outcome = quietly(|| random.run(|| in_model_successors(self.tool, &state)));
+            let outcome = guarded(|| random.run(|| in_model_successors(self.tool, &state)));
             let successors = self.settle(outcome)?;
             self.generated.insert(node, successors);
         }
@@ -139,7 +140,7 @@ impl<'t> ConcreteLateStates<'t> {
     }
 
     fn initial_representative(&mut self, fp: u64) -> Option<Arc<StateMut>> {
-        let outcome = quietly(|| {
+        let outcome = guarded(|| {
             tla_eval::modules::set_random_worker(false);
             tla_eval::modules::reset_random();
             tla_eval::modules::set_current_state(None);
@@ -173,7 +174,7 @@ impl<'t> ConcreteLateStates<'t> {
         fp: u64,
         random: &mut RandomContext,
     ) -> VResult<(Successors, PreparedLiveStep, usize)> {
-        quietly(|| {
+        guarded(|| {
             random.run(|| {
                 let successors = in_model_successors(self.tool, state)?;
                 let mut with_stutter = successors.clone();
@@ -199,6 +200,9 @@ impl<'t> ConcreteLateStates<'t> {
             }
             let (state, fp) = self.slots.state(handle)?;
             let expanding = self.expanding_state(behavior);
+            if self.failure.is_some() {
+                return None;
+            }
             let current = expanding
                 .as_ref()
                 .map(|(state, fp, level)| (StateId::from_state(state), *fp, *level));
@@ -211,7 +215,9 @@ impl<'t> ConcreteLateStates<'t> {
             if !primed && random.drew() {
                 random = start;
                 if let Some((expanding, _, _)) = expanding.as_ref() {
-                    let _ = quietly(|| random.run(|| in_model_successors(self.tool, expanding)));
+                    let primed =
+                        guarded(|| random.run(|| in_model_successors(self.tool, expanding)));
+                    self.settle(primed)?;
                 }
                 outcome = self.concrete_step(&state, fp, &mut random);
             }
@@ -278,6 +284,9 @@ impl LateStates for ConcreteLateStates<'_> {
         from: usize,
         edge_idx: usize,
     ) -> Option<u64> {
+        if self.failure.is_some() {
+            return None;
+        }
         let (start, len) = behavior.edge_range(from);
         let pos = edge_idx.checked_sub(start).filter(|&pos| pos < len)?;
         let mut generation = Vec::new();
@@ -335,6 +344,14 @@ fn bits_at(bits: &[CheckBits], slot: usize) -> CheckBits {
     bits.get(slot).cloned().unwrap_or_else(CheckBits::empty)
 }
 
+fn guarded<R>(run: impl FnOnce() -> VResult<R>) -> VResult<R> {
+    quietly(|| match catch_throwable(run) {
+        Ok(found) => Ok(found),
+        Err(Thrown::Error(error)) => Err(error),
+        Err(Thrown::Panic(payload)) => Err(ValueError::from_java_panic(payload.as_ref())),
+    })
+}
+
 fn quietly<R>(run: impl FnOnce() -> R) -> R {
     tla_msg::sink::silenced(|| {
         tla_eval::coverage::paused(|| {
@@ -351,6 +368,9 @@ struct FirstInitial<'a> {
 
 impl StateFunctor for FirstInitial<'_> {
     fn add_state(&mut self, state: Arc<StateMut>) -> VResult<()> {
+        if !self.tool.is_good_state(&State::Mut(Arc::clone(&state))) {
+            return Err(ValueError::eval(ec::TLC_FAILED_TO_RECOVER_INIT, &[]));
+        }
         if self.found.is_none()
             && self.tool.is_in_model(&State::Mut(Arc::clone(&state)))?
             && self.tool.state_fingerprint(&state)? == self.fp
@@ -384,6 +404,9 @@ impl NextStateFunctor for InModel<'_> {
         successor: Arc<StateMut>,
     ) -> VResult<()> {
         let next = State::Mut(Arc::clone(&successor));
+        if !self.tool.is_good_state(&next) {
+            return Err(ValueError::eval(ec::TLC_FAILED_TO_RECOVER_NEXT, &[]));
+        }
         if self.tool.is_in_model(&next)? && self.tool.is_in_actions(current, &next)? {
             let fp = self.tool.state_fingerprint(&successor)?;
             self.successors.push((successor, fp));

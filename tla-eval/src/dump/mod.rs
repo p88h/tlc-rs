@@ -126,7 +126,8 @@ impl Dump {
             ErrorClass::WrongInvocation
             | ErrorClass::Stop
             | ErrorClass::LimitReached
-            | ErrorClass::Fingerprint => "-".to_string(),
+            | ErrorClass::Fingerprint
+            | ErrorClass::JavaPanic => "-".to_string(),
         };
         format!(
             "{}\t{}\t{}",
