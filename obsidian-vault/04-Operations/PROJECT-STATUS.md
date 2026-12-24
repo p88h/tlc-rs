@@ -20,7 +20,7 @@ Both artifacts maintain parity with **Java TLC** (`v1.7.4`, `5a47802`, and `v1.8
 | `liveness-check` | `108 / 108` at `-fp 0,3,12,46` (`1` spec excluded, `0` `LIVE-SYM-LATE`) | `golden/liveness-excluded.tsv` + live jar |
 | `tlc18-check` | `known 26`, `changed 0`, `new 0`, `stale 0` | Official `tla2tools-1.8.0.jar` (`rev 8650790`) |
 | `help-check` | `336 / 336` | `golden/help-seals.tsv` (`0` JVMs) |
-| `spock` | `122 / 122` models passed (`0.15 s`) | `formal/spock/` (`--no-cache`) |
+| `spock` | `131 / 131` models passed (`1.44 s`) | `formal/spock/` (`--no-cache`) |
 | `pre-rc-gate.sh` | `6 / 6` gates (`PRE_RC_GATE_OK`) | Issues, `RefCell` audit (`14/14`), Tier 1, Spock, Oracle, `examples-parity.py` |
 | `examples-parity.py` | `tlc-rs` `229` ok + `16` known; `tlc-rs-jit` `228` ok + `16` known + `1` `2PCwithBTM` | `245` official `tlaplus/Examples` specs vs `TLC 1.8.0` |
 | `pcal-*` (5 rulers) | `port 89/89`, `labels 93/93`, `ast-raw 89/89`, `gen 88/88`, `crc 10/10` | `corpus/pcal-test-model` and `corpus/pcal-examples` |

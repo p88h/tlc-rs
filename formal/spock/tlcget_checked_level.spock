@@ -1,0 +1,130 @@
+const STALE_BUG: Bool;
+const LEAK_BUG: Bool;
+
+struct State {
+    phase: Int,
+    cur: Int,
+    frontier: Int,
+    override: Int,
+    next_read: Int,
+    check_read: Int,
+    checked: Int,
+    deepest: Int,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            phase: 0,
+            cur: 0,
+            frontier: 1,
+            override: if LEAK_BUG { 1 } else { 0 },
+            next_read: 0,
+            check_read: 1,
+            checked: 1,
+            deepest: 1,
+        }
+    }
+
+    action expand(self, level: Int) -> State {
+        require self.phase == 0;
+        require level > 0 && (level == self.frontier || level == self.cur);
+        let read = if self.override > 0 { self.override } else { level };
+        State {
+            phase: 1,
+            cur: level,
+            frontier: if level == self.frontier { 0 } else { self.frontier },
+            override: self.override,
+            next_read: read,
+            check_read: self.check_read,
+            checked: self.checked,
+            deepest: self.deepest,
+        }
+    }
+
+    action check(self) -> State {
+        require self.phase == 1;
+        let succ = self.cur + 1;
+        let ov = if STALE_BUG { 0 } else { succ };
+        let read = if ov > 0 { ov } else { self.cur };
+        let kept = read <= 3;
+        State {
+            phase: 2,
+            cur: self.cur,
+            frontier: if kept { succ } else { 0 },
+            override: ov,
+            next_read: self.next_read,
+            check_read: read,
+            checked: succ,
+            deepest: if kept && succ > self.deepest { succ } else { self.deepest },
+        }
+    }
+
+    action restore(self) -> State {
+        require self.phase == 2;
+        State {
+            phase: 0,
+            cur: self.cur,
+            frontier: self.frontier,
+            override: if LEAK_BUG { self.override } else { 0 },
+            next_read: self.next_read,
+            check_read: self.check_read,
+            checked: self.checked,
+            deepest: self.deepest,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any level in 1..=4 { self.expand(level) },
+            self.check(),
+            self.restore(),
+        }
+    }
+
+    fn stored_within_bound(self) -> Bool {
+        self.deepest <= 3
+    }
+
+    fn check_reads_checked_state(self) -> Bool {
+        self.phase != 2 || self.check_read == self.checked
+    }
+
+    fn next_reads_expanded_state(self) -> Bool {
+        self.phase != 1 || self.next_read == self.cur
+    }
+}
+
+model bug_stale_level {
+    const STALE_BUG = true;
+    const LEAK_BUG = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::stored_within_bound];
+    deadlock = false;
+    expect = invariant(State::stored_within_bound);
+}
+
+model bug_leaked_level {
+    const STALE_BUG = false;
+    const LEAK_BUG = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::next_reads_expanded_state];
+    deadlock = false;
+    expect = invariant(State::next_reads_expanded_state);
+}
+
+model fixed_checked_level {
+    const STALE_BUG = false;
+    const LEAK_BUG = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::stored_within_bound,
+        State::check_reads_checked_state,
+        State::next_reads_expanded_state,
+    ];
+    deadlock = false;
+    expect = ok;
+}

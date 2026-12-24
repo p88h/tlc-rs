@@ -9,6 +9,7 @@ mod finite_sets;
 mod generated;
 mod init;
 mod integers;
+mod level;
 mod naturals;
 mod random;
 mod sequences;
@@ -129,6 +130,7 @@ pub use checker_view::{
     set_local_value, snapshot_local_values, stop_requested, with_isolated_checker_view,
     with_saved_checker_view, Counts,
 };
+pub use level::{checked_level, with_checked_level};
 pub use random::{
     current_level, random_worker, reset_random, set_current_state, set_random_seed,
     set_random_worker, with_saved_random, JavaRandom, RandomContext, StateId,

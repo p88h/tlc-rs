@@ -88,11 +88,11 @@ impl Checker {
                 if !tool.is_good_state(&succ_state) {
                     return Ok(());
                 }
-                let in_model =
-                    catch_throwable(|| {
-                        Ok(tool.is_in_model(&succ_state)?
-                            && tool.is_in_actions(&state, &succ_state)?)
-                    })?;
+                let succ_level = current.level.saturating_add(1);
+                let in_model = catch_throwable(|| {
+                    Ok(tool.is_in_model_at(&succ_state, succ_level)?
+                        && tool.is_in_actions(&state, &succ_state)?)
+                })?;
                 let mut unseen = true;
                 if in_model {
                     let fingerprint = catch_throwable(|| tool.state_fingerprint(&successor))?;
@@ -101,7 +101,9 @@ impl Checker {
                 }
                 if unseen {
                     for (invariant, _) in &invariants {
-                        if !catch_throwable(|| tool.is_valid_in(invariant, &succ_state))? {
+                        if !catch_throwable(|| {
+                            tool.is_valid_in_at(invariant, &succ_state, succ_level)
+                        })? {
                             return Ok(());
                         }
                     }

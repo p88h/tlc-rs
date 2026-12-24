@@ -175,6 +175,10 @@ impl StateFunctor for InitFunctor<'_> {
 impl InitFunctor<'_> {
     /// O corpo do `try` de `addElement`: a violação devolve `Err(stop)`, a `InvariantViolatedException`.
     fn check_state(&mut self, current: &Arc<StateMut>) -> VResult<()> {
+        tla_eval::modules::with_checked_level(1, || self.check_initial(current))
+    }
+
+    fn check_initial(&mut self, current: &Arc<StateMut>) -> VResult<()> {
         let tool = Arc::clone(&self.checker.tool);
         let state = State::Mut(Arc::clone(current));
         if !tool.is_good_state(&state) {

@@ -107,8 +107,9 @@ pub fn tlc_get(args: &[Value]) -> VResult<Value> {
                 "diameter" => to_int_exact(counts.diameter),
                 "distinct" => to_int_exact(counts.distinct),
                 "queue" => to_int_exact(counts.queue),
-                // Fora de uma expansão (os estados iniciais) o nível é 0, por definição.
-                "level" => Ok(Value::Int(super::current_level().map_or(0, |level| level as i32))),
+                "level" => Ok(Value::Int(
+                    super::checked_level().or_else(super::current_level).map_or(0, |level| level as i32),
+                )),
                 "stats" => {
                     let seconds = START.with(|start| start.get().map(|at| at.elapsed().as_secs()).unwrap_or(0));
                     let names = ["queue", "distinct", "initial", "generated", "diameter", "duration", "worker"]

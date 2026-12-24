@@ -34,6 +34,14 @@ impl ToolInner {
         }
     }
 
+    pub fn is_in_model_at(&self, state: &State, level: u32) -> VResult<bool> {
+        crate::modules::with_checked_level(level, || self.is_in_model(state))
+    }
+
+    pub fn is_valid_in_at(&self, act: &Action, state: &State, level: u32) -> VResult<bool> {
+        crate::modules::with_checked_level(level, || self.is_valid_in(act, state))
+    }
+
     fn in_model(&self, constraints: &[Nid], state: &State, empty: &State) -> VResult<bool> {
         let fast = !crate::callstack::recording_threads()
             && !crate::coverage::enabled()
