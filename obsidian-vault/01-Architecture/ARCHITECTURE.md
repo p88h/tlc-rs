@@ -67,6 +67,7 @@ updated: 2026-12-08
 
 ## 6. Sequential, Parallel, and Temporal Search (`tla-check`)
 
+- **Level barrier**: `Shared::take` (`pool.rs`) gives a worker level `L` only when no other worker holds level `L - 1` work. Each state then gets its BFS level, so a `TLCGet("level")` bound prunes the same states as `-workers 1`.
 - **Worker pool & parallel coverage**: `pool.rs` configures worker threads (`-workers N|auto`, `TLARS_WORKERS`) with `512 MiB` worker stacks and lock-free per-worker `-coverage` action counters. `threads.rs` derives the thread cap: non-efficiency cores on macOS, available CPUs elsewhere. `tla-cli/src/perfcores.rs` reads the macOS levels and sets `ProcessOptions::thread_cap`.
 - **Per-worker unsharing**: Each worker clones independent `Tool` (`Tool::worker_copy`) and `Action` contexts (`Action::unshared_copy`).
 - **Bounded `SlabQueue` & `SchemaBook`**: `SlabQueue` (`slab_queue.rs`) pre-encodes batches via `SchemaBook` (`state_codec.rs`), caps RAM (`384 MiB`), spills via `pread`/`pwrite`, and logs `14 B` `PagedTraceLog` links.

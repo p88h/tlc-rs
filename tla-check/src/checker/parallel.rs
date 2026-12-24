@@ -88,6 +88,7 @@ impl Checker {
             stop: AtomicBool::new(false),
             warnings: self.warnings,
             flat: flat_shared,
+            busy: (0..threads).map(|_| AtomicU32::new(u32::MAX)).collect(),
         });
         if std::env::var_os("TLARS_LOCK_STATS").is_some() {
             tla_value::spin::reset_contended();

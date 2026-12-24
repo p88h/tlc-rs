@@ -98,6 +98,7 @@ pub(super) struct Shared {
     pub(super) stop: AtomicBool,
     pub(super) warnings: bool,
     pub(super) flat: Option<super::parallel_expand::FlatShared>,
+    pub(super) busy: Box<[AtomicU32]>,
 }
 
 impl Shared {
@@ -131,14 +132,36 @@ impl Shared {
         tla_eval::modules::remove_checker();
     }
 
+    fn blocked_below(&self, worker_id: usize, level: u32) -> bool {
+        self.busy
+            .iter()
+            .enumerate()
+            .any(|(id, busy)| id != worker_id && busy.load(Ordering::SeqCst) < level)
+    }
+
+    fn ready_for(&self, worker_id: usize) -> bool {
+        let min_lvl = self.queues.min_front_level(Ordering::SeqCst);
+        min_lvl < u32::MAX && !self.blocked_below(worker_id, min_lvl)
+    }
+
+    fn release_level(&self, worker_id: usize) {
+        let held = self.busy[worker_id].swap(u32::MAX, Ordering::SeqCst);
+        if held != u32::MAX && self.waiting.load(Ordering::SeqCst) > 0 {
+            let _guard = self.wait_lock.lock().unwrap_or_else(|e| e.into_inner());
+            self.available.notify_all();
+        }
+    }
+
     pub(super) fn take(&self, worker_id: usize, n: usize) -> PoppedBatch {
         let count = self.queues.len();
+        self.release_level(worker_id);
         loop {
             if self.stop.load(Ordering::Acquire) {
                 return self.queues.empty_batch();
             }
             let min_lvl = self.queues.min_front_level(Ordering::Acquire);
-            if min_lvl < u32::MAX {
+            if min_lvl < u32::MAX && !self.blocked_below(worker_id, min_lvl) {
+                self.busy[worker_id].store(min_lvl, Ordering::SeqCst);
                 let counters = QueueCounters {
                     inflight: &self.inflight,
                     activity: &self.activity,
@@ -159,6 +182,7 @@ impl Shared {
                         return stolen;
                     }
                 }
+                self.release_level(worker_id);
             }
             let mut guard = self.wait_lock.lock().unwrap_or_else(|e| e.into_inner());
             if self.stop.load(Ordering::SeqCst) {
@@ -166,7 +190,7 @@ impl Shared {
             }
             self.waiting.fetch_add(1, Ordering::SeqCst);
             let e1 = self.activity.load(Ordering::SeqCst);
-            if self.queues.any_ready(Ordering::SeqCst) {
+            if self.ready_for(worker_id) {
                 self.waiting.fetch_sub(1, Ordering::SeqCst);
                 continue;
             }
