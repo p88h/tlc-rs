@@ -246,83 +246,6 @@ fn var_slot(name: Tok) -> usize {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// O endereço do vetor de valores: o mesmo em dois estados que partilham a fotografia.
-    fn slots_ptr(state: &StateMut) -> *const Option<Value> {
-        state.with_values(|slots| slots.as_ptr())
-    }
-
-    /// `TLCStateMut.copy()` é a cópia do `Value[]` do original, e um `Value[]` é um vetor de
-    /// referências: copiar um estado não copia valor nenhum (card CD-TLARS-099).
-    #[test]
-    fn copy_partilha_a_fotografia_dos_valores() {
-        let a = StateMut::from_values(vec![Value::Int(1), Value::Int(2), Value::Int(3)]);
-        let b = a.copy();
-        assert_eq!(
-            slots_ptr(&a),
-            slots_ptr(&b),
-            "copy() não pode clonar o vetor de valores"
-        );
-    }
-
-    /// Um estado é um ponteiro para a fotografia e nada mais: sem palavra de trava, uma leitura
-    /// não tem trava que pegar. A `Spin` custava 8 bytes (a bandeira) além do `Vec` (24).
-    #[test]
-    fn o_estado_nao_tem_palavra_de_trava() {
-        assert_eq!(
-            std::mem::size_of::<StateMut>(),
-            std::mem::size_of::<Arc<[Option<Value>]>>() + 2 * std::mem::size_of::<u64>(),
-            "o estado guarda a fotografia atrás de um só `Arc` e as duas máscaras `u64`, sem trava"
-        );
-    }
-
-    /// Escrever numa cópia não pode mudar o estado de origem: o `Arc` da fotografia é partilhado
-    /// e a escrita copia antes de tocar (`Arc::make_mut`), como o `arraycopy` do original.
-    #[test]
-    fn escrever_numa_copia_nao_muda_a_origem() {
-        let a = StateMut::from_values(vec![Value::Bool(true)]);
-        let mut b = a.copy();
-        b.bind_at(0, Value::Bool(false));
-        assert!(a.value_at(0).unwrap().equals(&Value::Bool(true)).unwrap());
-        assert!(b.value_at(0).unwrap().equals(&Value::Bool(false)).unwrap());
-    }
-
-    /// Uma leitura devolve um empréstimo para a fotografia: nem trava, nem contagem de referência,
-    /// nem alocação.
-    #[test]
-    fn uma_leitura_empresta_a_fotografia() {
-        let a = StateMut::from_values(vec![Value::Int(7)]);
-        let inside = a.with_values(|slots| slots[0].as_ref().map(|value| value as *const Value));
-        let read = a.value_at(0).map(|value| value as *const Value);
-        assert_eq!(inside, read, "value_at devolve o valor no lugar");
-    }
-
-    /// O sucessor entregue à fila guarda a fotografia do momento; a escrita seguinte da travessia
-    /// (o estado que a expansão tem só para si) diverge e não muda o que a fila recebeu. É o
-    /// contrato do `getNextStates`: um sucessor completo vai a `nss`, a travessia continua na
-    /// cópia.
-    #[test]
-    fn a_escrita_da_expansao_nao_muda_o_sucessor_entregue() {
-        let mut s = Arc::new(StateMut::from_values(vec![Value::Int(0)]));
-        let mut handed: Vec<Arc<StateMut>> = vec![Arc::clone(&s)];
-        Arc::make_mut(&mut s).bind_at(0, Value::Int(1));
-        handed.push(Arc::clone(&s));
-        assert!(handed[0]
-            .value_at(0)
-            .unwrap()
-            .equals(&Value::Int(0))
-            .unwrap());
-        assert!(handed[1]
-            .value_at(0)
-            .unwrap()
-            .equals(&Value::Int(1))
-            .unwrap());
-    }
-}
-
 #[derive(Debug)]
 struct FunLink {
     node: Nid,
@@ -450,5 +373,69 @@ impl State {
             State::Mut(state) => Arc::make_mut(state),
             State::Fun(_) => unreachable!("estado de geração de sucessores é sempre State::Mut"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slots_ptr(state: &StateMut) -> *const Option<Value> {
+        state.with_values(|slots| slots.as_ptr())
+    }
+
+    #[test]
+    fn copy_partilha_a_fotografia_dos_valores() {
+        let a = StateMut::from_values(vec![Value::Int(1), Value::Int(2), Value::Int(3)]);
+        let b = a.copy();
+        assert_eq!(
+            slots_ptr(&a),
+            slots_ptr(&b),
+            "copy() não pode clonar o vetor de valores"
+        );
+    }
+
+    #[test]
+    fn o_estado_nao_tem_palavra_de_trava() {
+        assert_eq!(
+            std::mem::size_of::<StateMut>(),
+            std::mem::size_of::<Arc<[Option<Value>]>>() + 2 * std::mem::size_of::<u64>(),
+            "o estado guarda a fotografia atrás de um só `Arc` e as duas máscaras `u64`, sem trava"
+        );
+    }
+
+    #[test]
+    fn escrever_numa_copia_nao_muda_a_origem() {
+        let a = StateMut::from_values(vec![Value::Bool(true)]);
+        let mut b = a.copy();
+        b.bind_at(0, Value::Bool(false));
+        assert!(a.value_at(0).unwrap().equals(&Value::Bool(true)).unwrap());
+        assert!(b.value_at(0).unwrap().equals(&Value::Bool(false)).unwrap());
+    }
+
+    #[test]
+    fn uma_leitura_empresta_a_fotografia() {
+        let a = StateMut::from_values(vec![Value::Int(7)]);
+        let inside = a.with_values(|slots| slots[0].as_ref().map(|value| value as *const Value));
+        let read = a.value_at(0).map(|value| value as *const Value);
+        assert_eq!(inside, read, "value_at devolve o valor no lugar");
+    }
+
+    #[test]
+    fn a_escrita_da_expansao_nao_muda_o_sucessor_entregue() {
+        let mut s = Arc::new(StateMut::from_values(vec![Value::Int(0)]));
+        let mut handed: Vec<Arc<StateMut>> = vec![Arc::clone(&s)];
+        Arc::make_mut(&mut s).bind_at(0, Value::Int(1));
+        handed.push(Arc::clone(&s));
+        assert!(handed[0]
+            .value_at(0)
+            .unwrap()
+            .equals(&Value::Int(0))
+            .unwrap());
+        assert!(handed[1]
+            .value_at(0)
+            .unwrap()
+            .equals(&Value::Int(1))
+            .unwrap());
     }
 }
