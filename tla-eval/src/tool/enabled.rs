@@ -374,6 +374,21 @@ impl ToolInner {
                 self.enabled_node(other, acts, c, s0, s1)
             }
             OPCODE_CL | OPCODE_LAND => {
+                if crate::tool::eager_args::fully_assigned(s0) {
+                    if let Some(ordered) = self.reorder_conjuncts_fun(pred, c, s1) {
+                        let acts1 = if ordered.len() > 1 {
+                            EnabledActs::Slice {
+                                preds: &ordered[1..],
+                                con: c,
+                                kind: 1,
+                                next: &acts,
+                            }
+                        } else {
+                            acts
+                        };
+                        return self.enabled_node(ordered[0], acts1, c, s0, s1);
+                    }
+                }
                 if alen <= 1 {
                     return self.enabled_node(args[0], acts, c, s0, s1);
                 }

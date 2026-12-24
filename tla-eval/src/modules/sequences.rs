@@ -22,6 +22,10 @@ pub struct SeqSet {
 }
 
 impl SeqSet {
+    pub(crate) fn range(&self) -> &Value {
+        &self.range
+    }
+
     fn text(&self) -> VResult<String> {
         let mut out = String::new();
         self.print(&mut out, 0, true)?;

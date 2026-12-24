@@ -30,6 +30,7 @@ impl ToolInner {
         if fully_assigned(s0)
             && !crate::callstack::recording_threads()
             && !crate::coverage::enabled()
+            && !self.ext_mode()
         {
             if let Some(info) = self.info(pred) {
                 let strict =

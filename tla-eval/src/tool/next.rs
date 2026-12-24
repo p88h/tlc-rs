@@ -123,7 +123,7 @@ impl ToolInner {
         }
         let mut s1_slot: Option<State> = None;
         let mut regs = [const { Value::Null }; ACT_MAX_REGS];
-        let ir_active = !progs.is_empty() && crate::tool::action_ir::active();
+        let ir_active = !self.ext_mode() && !progs.is_empty() && crate::tool::action_ir::active();
         let mut picked = [0u32; DISPATCH_MAX];
         let picked_len = if ir_active {
             dispatch.and_then(|d| d.select(state, &mut picked))
@@ -292,7 +292,7 @@ impl ToolInner {
         let Data::LetIn(let_in) = &self.sema.node(pred).data else {
             unreachable!("LetInNode")
         };
-        if crate::callstack::recording_threads() || crate::coverage::enabled() {
+        if crate::callstack::recording_threads() || crate::coverage::enabled() || self.ext_mode() {
             return self.get_next_states_node(action, let_in.body, acts, c, s0, s1, nss);
         }
         let (pure_mask, strict_mask, plan) = self.info(pred).map_or((0, 0, None), |info| {

@@ -144,6 +144,7 @@ pub(crate) fn request_of(
             dump: options.dump.clone(),
             mermaid_dump,
             engine: EngineChoice::default(),
+            ext: options.ext.resolve(),
         },
     }
 }

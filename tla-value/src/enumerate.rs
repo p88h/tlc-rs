@@ -20,8 +20,16 @@ pub trait ElementsSource: std::fmt::Debug {
 /// `ValueEnumeration`: devolve os elementos de um conjunto, um a um, até acabar.
 #[derive(Debug)]
 pub enum Elements {
-    Set { set: Arc<SetEnum>, index: usize },
-    Interval { low: i32, next: i32, high: i32 },
+    Set {
+        set: Arc<SetEnum>,
+        index: usize,
+    },
+    Interval {
+        low: i32,
+        next: i32,
+        high: i32,
+        done: bool,
+    },
     Lazy(Box<dyn ElementsSource>),
 }
 
@@ -79,6 +87,7 @@ impl Value {
                 low: interval.low,
                 next: interval.low,
                 high: interval.high,
+                done: interval.low > interval.high,
             })),
             lazy_variants!() => {
                 let lazy = self.lazy().expect("um conjunto preguiçoso");
@@ -289,7 +298,15 @@ impl Elements {
     pub fn reset(&mut self) -> VResult<()> {
         match self {
             Elements::Set { index, .. } => *index = 0,
-            Elements::Interval { low, next, .. } => *next = *low,
+            Elements::Interval {
+                low,
+                next,
+                high,
+                done,
+            } => {
+                *next = *low;
+                *done = *low > *high;
+            }
             Elements::Lazy(source) => return source.reset(),
         }
         Ok(())
@@ -309,14 +326,19 @@ impl Elements {
                     Ok(None)
                 }
             }
-            Elements::Interval { next, high, .. } => {
-                if *next <= *high {
-                    let element = Value::Int(*next);
-                    *next = next.wrapping_add(1);
-                    Ok(Some(element))
-                } else {
-                    Ok(None)
+            Elements::Interval {
+                next, high, done, ..
+            } => {
+                if *done {
+                    return Ok(None);
                 }
+                let element = Value::Int(*next);
+                if *next == *high {
+                    *done = true;
+                } else {
+                    *next += 1;
+                }
+                Ok(Some(element))
             }
             Elements::Lazy(source) => source.next_element(),
         }
@@ -331,5 +353,55 @@ impl Elements {
             values.push(element);
         }
         Ok(values)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::interval::Interval;
+    use crate::value::Value;
+
+    #[test]
+    fn interval_elements_stop_at_i32_max_and_reset_cleanly() {
+        let mut singleton = Value::Interval(Interval::new(i32::MAX, i32::MAX))
+            .elements()
+            .expect("elements")
+            .expect("enumerable");
+        assert!(matches!(
+            singleton.next_element().expect("first"),
+            Some(Value::Int(i32::MAX))
+        ));
+        assert!(singleton.next_element().expect("done").is_none());
+        singleton.reset().expect("reset");
+        assert!(matches!(
+            singleton.next_element().expect("first after reset"),
+            Some(Value::Int(i32::MAX))
+        ));
+        assert!(singleton
+            .next_element()
+            .expect("done after reset")
+            .is_none());
+
+        let mut empty = Value::Interval(Interval::new(1, 0))
+            .elements()
+            .expect("elements")
+            .expect("enumerable");
+        assert!(empty.next_element().expect("empty").is_none());
+        empty.reset().expect("reset");
+        assert!(empty.next_element().expect("empty after reset").is_none());
+
+        let mut pair = Value::Interval(Interval::new(i32::MAX - 1, i32::MAX))
+            .elements()
+            .expect("elements")
+            .expect("enumerable");
+        assert!(matches!(
+            pair.next_element().expect("p0"),
+            Some(Value::Int(v)) if v == i32::MAX - 1
+        ));
+        assert!(matches!(
+            pair.next_element().expect("p1"),
+            Some(Value::Int(i32::MAX))
+        ));
+        assert!(pair.next_element().expect("p2").is_none());
     }
 }

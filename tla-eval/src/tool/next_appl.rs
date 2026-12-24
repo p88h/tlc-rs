@@ -265,6 +265,19 @@ impl ToolInner {
         s1: &mut State,
         nss: Next,
     ) -> VResult<()> {
+        if let Some(ordered) = self.reorder_conjuncts(pred, c, s1) {
+            let acts1 = if ordered.len() > 1 {
+                NextActs::Slice {
+                    preds: &ordered[1..],
+                    con: c,
+                    kind: 1,
+                    next: acts,
+                }
+            } else {
+                *acts
+            };
+            return self.get_next_states_node(action, ordered[0], &acts1, c, s0, s1, nss);
+        }
         let args = &self.sema.op_appl(pred).operands;
         let acts1 = if args.len() > 1 {
             NextActs::Slice {

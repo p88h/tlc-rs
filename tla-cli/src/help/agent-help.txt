@@ -38,6 +38,7 @@ TOPICS
   static preflight and PlusCal (off by default):   --tlcrs-pcal, --tlcrs-sany, --tlcrs-translate and the variable TLCRS_TRANSLATE
   native MCP server (off by default):   --tlcrs-mcp, --tlcrs-mcp-config
   impact on the machine (off by default):   --tlcrs-priority and the variable TLCRS_PRIORITY
+  beyond-TLC extensions (off by default):   --tlcrs-ext, --tlcrs-check-machine-closure and the variables TLCRS_EXT, TLCRS_CHECK_MACHINE_CLOSURE
   evaluation engine (interp by default in tlc-rs):   the variable TLCRS_ENGINE (topic engine)
 
 OPTIONS TLC 2.19 HAS AND THIS PROGRAM ALSO RUNS
@@ -451,6 +452,18 @@ tlc-rs --tlcrs-mcp-config [claude|opencode|antigravity|codex|grok|hermes|cursor|
 Prints ready-to-use MCP configuration snippets for Claude Code, OpenCode, Antigravity, Codex, Grok, Hermes and Cursor.
 Defaults to all when no host argument is given. Exit code 0.
 
+@topic --tlcrs-ext
+--tlcrs-ext[=on|off]   (or TLCRS_EXT=1 or 0)
+Off by default. Enables opt-in beyond-TLC extensions while preserving classic TLC behavior when omitted.
+Enables static def-use conjunct reordering in next-state actions (for example, x' > x /\ x' = x + 1).
+With the option off, output, errors, and exit codes match TLC 2.19.
+
+@topic --tlcrs-check-machine-closure
+--tlcrs-check-machine-closure[=on|off]   (or TLCRS_CHECK_MACHINE_CLOSURE=1 or 0)
+Off by default. Reserves the flag for the fairness machine-closure linter.
+
+@alias TLCRS_EXT --tlcrs-ext
+@alias TLCRS_CHECK_MACHINE_CLOSURE --tlcrs-check-machine-closure
 @alias TLCRS_MAX_TIME --tlcrs-max-time
 @alias TLCRS_MAX_OUTPUT --tlcrs-max-output
 @alias TLCRS_MAX_MEMORY --tlcrs-max-memory

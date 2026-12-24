@@ -84,6 +84,14 @@ impl SetPredValue {
         self.in_val()
     }
 
+    pub fn pred_node(&self) -> Nid {
+        self.pred
+    }
+
+    pub fn pred_context(&self) -> &Context {
+        &self.con
+    }
+
     /// O contexto do predicado para o elemento: liga a variável (ou as variáveis da tupla).
     fn bind_element(&self, elem: &Value) -> VResult<Context> {
         let mut con1 = self.con.clone();

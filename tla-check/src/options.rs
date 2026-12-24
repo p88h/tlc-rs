@@ -30,6 +30,12 @@ pub enum Mode {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ExtOptions {
+    pub ext: bool,
+    pub check_machine_closure: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessOptions {
     pub mode: Mode,
@@ -61,6 +67,7 @@ pub struct ProcessOptions {
     pub metadir: Option<PathBuf>,
     pub metal_trace: Option<PathBuf>,
     pub engine: crate::engine::EngineChoice,
+    pub ext: ExtOptions,
 }
 
 impl Default for ProcessOptions {
@@ -95,6 +102,7 @@ impl Default for ProcessOptions {
             metadir: None,
             metal_trace: None,
             engine: crate::engine::EngineChoice::default(),
+            ext: ExtOptions::default(),
         }
     }
 }

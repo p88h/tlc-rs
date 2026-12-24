@@ -31,6 +31,7 @@ pub(crate) struct Frozen {
     pub(crate) action_constraints: Vec<Nid>,
     pub(crate) perms: Option<Vec<MVPerm>>,
     pub(crate) view: Option<Nid>,
+    pub(crate) variables: Vec<Nid>,
     /// `TLCState.Empty`, já com o número de variáveis do módulo: a checagem de cada invariante o
     /// tomava de uma trava a cada sucessor (CD-TLARS-091).
     pub(crate) empty_state: crate::state::State,
@@ -77,6 +78,7 @@ impl Resolved {
                     action_constraints: spec.action_constraints.clone(),
                     perms: spec.perms.clone(),
                     view: spec.view,
+                    variables: spec.variables.clone(),
                     empty_state: crate::state::State::Mut(std::sync::Arc::new(
                         crate::state::StateMut::empty(),
                     )),
@@ -416,6 +418,7 @@ impl Resolved {
             action_constraints: self.frozen.action_constraints.clone(),
             perms: self.frozen.perms.clone(),
             view: self.frozen.view,
+            variables: self.frozen.variables.clone(),
             empty_state: crate::state::State::Mut(std::sync::Arc::new(
                 crate::state::StateMut::empty(),
             )),

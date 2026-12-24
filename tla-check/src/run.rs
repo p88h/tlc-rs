@@ -21,7 +21,7 @@ use crate::report;
 /// Rust são maiores que os da JVM.
 const STACK_BYTES: usize = 512 * 1024 * 1024;
 
-pub use crate::options::{CheckRequest, DumpOptions, LnCheck, Mode, ProcessOptions};
+pub use crate::options::{CheckRequest, DumpOptions, ExtOptions, LnCheck, Mode, ProcessOptions};
 
 /// Como `process` terminou.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,6 +175,7 @@ fn process_unlimited(request: &ProcessRequest) -> Outcome {
     tla_eval::modules::set_random_seed(request.options.seed);
     match catch_unwind(AssertUnwindSafe(|| construct(&source, fp64))) {
         Ok(Ok(tool)) => {
+            tool.set_ext_mode(request.options.ext.ext);
             let deadlock = request.options.check_deadlock && lock(&tool.spec).config.check_deadlock;
 
             // `DFIDModelChecker` recusa na construção, depois da linha de início e antes de

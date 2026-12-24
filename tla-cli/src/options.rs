@@ -9,6 +9,7 @@ use crate::limits::{self, Requested};
 mod artifacts;
 mod checkpoint;
 mod environment;
+pub mod ext;
 mod numbers;
 mod numeric;
 mod pool;
@@ -107,6 +108,7 @@ pub struct RunOptions {
     /// do sistema. Não muda a saída e por isso não entra no hash do trabalho.
     pub priority: Option<crate::priority::Level>,
     pub llm_ux: crate::llm::Requested,
+    pub ext: ext::Requested,
     pub hashed: Vec<(String, String)>,
 }
 
@@ -222,6 +224,7 @@ pub fn parse_in(args: &[String], lookup: &dyn Fn(&str) -> Option<String>) -> Par
         history: history_request::Requested::default(),
         priority: None,
         llm_ux: crate::llm::Requested::default(),
+        ext: ext::Requested::default(),
         hashed: Vec::new(),
     };
     match reader.read() {
@@ -285,6 +288,7 @@ struct Reader<'a> {
     history: history_request::Requested,
     priority: Option<crate::priority::Level>,
     llm_ux: crate::llm::Requested,
+    ext: ext::Requested,
     hashed: Vec<(String, String)>,
 }
 
@@ -308,7 +312,8 @@ impl Reader<'_> {
         let filled = limits::fill_from_environment(&mut self.limits, lookup)
             .and_then(|()| history_request::fill_from_environment(&mut self.history, lookup))
             .and_then(|()| fill_priority(&mut self.priority, lookup))
-            .and_then(|()| self.llm_ux.fill_from_environment(lookup));
+            .and_then(|()| self.llm_ux.fill_from_environment(lookup))
+            .and_then(|()| self.ext.fill_env(lookup, &mut self.hashed));
         if let Err(message) = filled {
             return Parsed::Usage {
                 notes: self.notes,
@@ -365,6 +370,7 @@ impl Reader<'_> {
             history: self.history,
             priority: self.priority,
             llm_ux: self.llm_ux,
+            ext: self.ext,
             hashed: self.hashed,
         })
     }

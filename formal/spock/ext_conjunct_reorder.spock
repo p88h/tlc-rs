@@ -1,0 +1,242 @@
+const BUG_IGNORE_EXT_FLAG: Bool;
+const BUG_ALLOW_SIDE_EFFECT_REORDER: Bool;
+const BUG_TREAT_NON_ENUM_IN_AS_DEF: Bool;
+const BUG_EMPTY_WORKER_BOUND_VARS: Bool;
+const BUG_HOIST_OVER_MAY_DEF: Bool;
+
+struct State {
+    ext_enabled: Bool,
+    has_side_effect: Bool,
+    non_enum_in: Bool,
+    parallel_worker: Bool,
+    may_def_earlier: Bool,
+    first_choice: Int,
+    second_choice: Int,
+    defs_ready: Bool,
+    flag_ok: Bool,
+    side_ok: Bool,
+    non_enum_ok: Bool,
+    worker_ok: Bool,
+    may_def_ok: Bool,
+    checked: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            ext_enabled: false,
+            has_side_effect: false,
+            non_enum_in: false,
+            parallel_worker: false,
+            may_def_earlier: false,
+            first_choice: 0,
+            second_choice: 1,
+            defs_ready: true,
+            flag_ok: true,
+            side_ok: true,
+            non_enum_ok: true,
+            worker_ok: true,
+            may_def_ok: true,
+            checked: false,
+        }
+    }
+
+    action step_case(
+        self,
+        ext: Bool,
+        side_eff: Bool,
+        non_enum: Bool,
+        parallel: Bool,
+        may_def: Bool
+    ) -> State {
+        let bound_x_initial = !(parallel && BUG_EMPTY_WORKER_BOUND_VARS);
+        let c0_is_def = !non_enum || BUG_TREAT_NON_ENUM_IN_AS_DEF;
+        let c0_ready = if non_enum { true } else { bound_x_initial };
+        let c1_ready = true;
+        let c1_blocked_by_may_def = may_def && !BUG_HOIST_OVER_MAY_DEF;
+        let can_reorder = (ext || BUG_IGNORE_EXT_FLAG)
+            && (!side_eff || BUG_ALLOW_SIDE_EFFECT_REORDER);
+        let hoist_c1 = can_reorder && !c0_is_def && c1_ready && !c1_blocked_by_may_def;
+        let first_choice = if !can_reorder {
+            0
+        } else if hoist_c1 {
+            1
+        } else if may_def && BUG_HOIST_OVER_MAY_DEF && c1_ready {
+            1
+        } else if parallel && !bound_x_initial && c1_ready && !c1_blocked_by_may_def {
+            1
+        } else if c0_ready {
+            0
+        } else if !c1_blocked_by_may_def {
+            1
+        } else {
+            0
+        };
+        let second_choice = if first_choice == 0 { 1 } else { 0 };
+        let flag_ok = if !ext {
+            first_choice == 0 && second_choice == 1
+        } else {
+            true
+        };
+        let side_ok = if side_eff {
+            first_choice == 0 && second_choice == 1
+        } else {
+            true
+        };
+        let non_enum_ok = if ext && !side_eff && non_enum && !may_def {
+            first_choice == 1 && second_choice == 0
+        } else {
+            true
+        };
+        let worker_ok = if ext && !side_eff && !non_enum && parallel && !may_def {
+            first_choice == 0 && second_choice == 1
+        } else {
+            true
+        };
+        let may_def_ok = if may_def {
+            first_choice == 0 && second_choice == 1
+        } else {
+            true
+        };
+        let defs_ready = first_choice != second_choice;
+        State {
+            ext_enabled: ext,
+            has_side_effect: side_eff,
+            non_enum_in: non_enum,
+            parallel_worker: parallel,
+            may_def_earlier: may_def,
+            first_choice,
+            second_choice,
+            defs_ready,
+            flag_ok,
+            side_ok,
+            non_enum_ok,
+            worker_ok,
+            may_def_ok,
+            checked: true,
+        }
+    }
+
+    action next(self) -> State {
+        any ext in {false, true} {
+            any side_eff in {false, true} {
+                any non_enum in {false, true} {
+                    any parallel in {false, true} {
+                        any may_def in {false, true} {
+                            self.step_case(ext, side_eff, non_enum, parallel, may_def)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn inv_flag_off_preserves_order(self) -> Bool {
+        if self.checked { self.flag_ok } else { true }
+    }
+
+    fn inv_side_effect_preserves_order(self) -> Bool {
+        if self.checked { self.side_ok } else { true }
+    }
+
+    fn inv_non_enum_waits_for_def(self) -> Bool {
+        if self.checked { self.non_enum_ok } else { true }
+    }
+
+    fn inv_worker_preserves_bound_vars(self) -> Bool {
+        if self.checked { self.worker_ok } else { true }
+    }
+
+    fn inv_no_hoist_over_may_def(self) -> Bool {
+        if self.checked { self.may_def_ok } else { true }
+    }
+
+    fn inv_permutation_completeness(self) -> Bool {
+        if self.checked { self.defs_ready } else { true }
+    }
+}
+
+model bug_ignore_ext_flag {
+    const BUG_IGNORE_EXT_FLAG = true;
+    const BUG_ALLOW_SIDE_EFFECT_REORDER = false;
+    const BUG_TREAT_NON_ENUM_IN_AS_DEF = false;
+    const BUG_EMPTY_WORKER_BOUND_VARS = false;
+    const BUG_HOIST_OVER_MAY_DEF = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_flag_off_preserves_order];
+    deadlock = false;
+    expect = invariant(State::inv_flag_off_preserves_order);
+}
+
+model bug_allow_side_effect_reorder {
+    const BUG_IGNORE_EXT_FLAG = false;
+    const BUG_ALLOW_SIDE_EFFECT_REORDER = true;
+    const BUG_TREAT_NON_ENUM_IN_AS_DEF = false;
+    const BUG_EMPTY_WORKER_BOUND_VARS = false;
+    const BUG_HOIST_OVER_MAY_DEF = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_side_effect_preserves_order];
+    deadlock = false;
+    expect = invariant(State::inv_side_effect_preserves_order);
+}
+
+model bug_treat_non_enum_in_as_def {
+    const BUG_IGNORE_EXT_FLAG = false;
+    const BUG_ALLOW_SIDE_EFFECT_REORDER = false;
+    const BUG_TREAT_NON_ENUM_IN_AS_DEF = true;
+    const BUG_EMPTY_WORKER_BOUND_VARS = false;
+    const BUG_HOIST_OVER_MAY_DEF = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_non_enum_waits_for_def];
+    deadlock = false;
+    expect = invariant(State::inv_non_enum_waits_for_def);
+}
+
+model bug_empty_worker_bound_vars {
+    const BUG_IGNORE_EXT_FLAG = false;
+    const BUG_ALLOW_SIDE_EFFECT_REORDER = false;
+    const BUG_TREAT_NON_ENUM_IN_AS_DEF = false;
+    const BUG_EMPTY_WORKER_BOUND_VARS = true;
+    const BUG_HOIST_OVER_MAY_DEF = false;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_worker_preserves_bound_vars];
+    deadlock = false;
+    expect = invariant(State::inv_worker_preserves_bound_vars);
+}
+
+model bug_hoist_over_may_def {
+    const BUG_IGNORE_EXT_FLAG = false;
+    const BUG_ALLOW_SIDE_EFFECT_REORDER = false;
+    const BUG_TREAT_NON_ENUM_IN_AS_DEF = false;
+    const BUG_EMPTY_WORKER_BOUND_VARS = false;
+    const BUG_HOIST_OVER_MAY_DEF = true;
+    init = State::init;
+    next = State::next;
+    invariants = [State::inv_no_hoist_over_may_def];
+    deadlock = false;
+    expect = invariant(State::inv_no_hoist_over_may_def);
+}
+
+model fixed_conjunct_reorder {
+    const BUG_IGNORE_EXT_FLAG = false;
+    const BUG_ALLOW_SIDE_EFFECT_REORDER = false;
+    const BUG_TREAT_NON_ENUM_IN_AS_DEF = false;
+    const BUG_EMPTY_WORKER_BOUND_VARS = false;
+    const BUG_HOIST_OVER_MAY_DEF = false;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::inv_flag_off_preserves_order,
+        State::inv_side_effect_preserves_order,
+        State::inv_non_enum_waits_for_def,
+        State::inv_worker_preserves_bound_vars,
+        State::inv_no_hoist_over_may_def,
+        State::inv_permutation_completeness,
+    ];
+    deadlock = false;
+    expect = ok;
+}

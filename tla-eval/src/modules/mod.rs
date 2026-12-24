@@ -12,6 +12,7 @@ mod integers;
 mod naturals;
 mod random;
 mod sequences;
+pub(crate) use sequences::SeqSet;
 mod strings;
 mod support;
 #[cfg(test)]

@@ -85,6 +85,20 @@ impl Reader<'_> {
                 .apply_action_params(val.as_deref(), crate::llm::OPTION_ACTION_PARAMS)
                 .map_err(Stop::Usage);
         }
+        if name == super::ext::OPTION_EXT {
+            let val = inline.or_else(|| self.optional_bool_value());
+            return self
+                .ext
+                .apply_ext(val.as_deref(), super::ext::OPTION_EXT)
+                .map_err(Stop::Usage);
+        }
+        if name == super::ext::OPTION_MACHINE_CLOSURE {
+            let val = inline.or_else(|| self.optional_bool_value());
+            return self
+                .ext
+                .apply_machine_closure(val.as_deref(), super::ext::OPTION_MACHINE_CLOSURE)
+                .map_err(Stop::Usage);
+        }
         if let Some(kind) = limits::kind_of_option(name) {
             let Some(text) = inline.or_else(|| self.value()) else {
                 return usage(limits::missing_value(kind));

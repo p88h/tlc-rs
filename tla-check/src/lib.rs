@@ -22,6 +22,6 @@ pub use checker::{CheckOutcome, Checker};
 pub use engine::{last_report, EngineChoice, EngineFactory, EngineKind, EngineReport};
 pub use mermaid_dump::{MermaidCollector, MermaidGraph};
 pub use run::{
-    check_spec, probe_recover, process, CheckRequest, CheckRun, Defect, DumpOptions, LnCheck, Mode,
-    Outcome, ProcessOptions, ProcessRequest, RecoverProbe,
+    check_spec, probe_recover, process, CheckRequest, CheckRun, Defect, DumpOptions, ExtOptions,
+    LnCheck, Mode, Outcome, ProcessOptions, ProcessRequest, RecoverProbe,
 };

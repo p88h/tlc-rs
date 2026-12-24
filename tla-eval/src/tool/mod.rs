@@ -11,6 +11,14 @@ pub(crate) mod call_scc;
 mod checks;
 mod compiled;
 mod compiled_build;
+mod conjunct_reorder;
+mod conjunct_reorder_analyze;
+mod conjunct_reorder_guard;
+mod conjunct_reorder_partial;
+mod conjunct_reorder_sc;
+#[cfg(test)]
+mod conjunct_reorder_tests;
+mod conjunct_reorder_walk;
 mod const_fold;
 #[cfg(test)]
 mod const_fold_tests;
@@ -66,7 +74,7 @@ mod strict_shape_bench;
 mod type_infer;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
 use tla_intern::Tok;
@@ -159,6 +167,7 @@ pub struct ToolInner {
     names: Spin<DenseMap<Tok>>,
     /// O que não muda depois do processamento, por nó (card CD-TLARS-030).
     resolved: OnceLock<resolved::Resolved>,
+    ext_mode: AtomicBool,
 }
 
 impl std::fmt::Debug for ToolInner {
@@ -185,6 +194,7 @@ impl ToolInner {
             spec: Spin::new(SpecData::default()),
             names: Spin::new(DenseMap::with_capacity(node_count)),
             resolved: OnceLock::new(),
+            ext_mode: AtomicBool::new(false),
         })
     }
 
@@ -213,7 +223,17 @@ impl ToolInner {
             spec: Spin::new(SpecData::default()),
             names: Spin::new(DenseMap::with_capacity(node_count)),
             resolved,
+            ext_mode: AtomicBool::new(self.ext_mode()),
         })
+    }
+
+    pub fn set_ext_mode(&self, enabled: bool) {
+        self.ext_mode.store(enabled, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub fn ext_mode(&self) -> bool {
+        self.ext_mode.load(Ordering::Relaxed)
     }
 
     /// Uma cópia do avaliador compartilhado, para os valores que o guardam.

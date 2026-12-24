@@ -480,6 +480,7 @@ mod tests {
             history: history::request::Requested::default(),
             priority: None,
             llm_ux: llm::Requested::default(),
+            ext: options::ext::Requested::default(),
             hashed: Vec::new(),
         }
     }

@@ -300,3 +300,29 @@ fn the_environment_asks_for_the_priority_and_the_option_is_worth_more() {
             if message == "Error: TLCRS_PRIORITY must be normal, low or background, not: fast"
     ));
 }
+
+#[test]
+fn ext_flags_enter_job_hash_and_respect_env_override() {
+    let on = run("--tlcrs-ext Ok.tla");
+    assert!(on.ext.resolve().ext);
+    assert!(on
+        .hashed
+        .contains(&("--tlcrs-ext".to_string(), "1".to_string())));
+    let off = run("Ok.tla");
+    assert!(!off.ext.resolve().ext);
+    assert!(!off.hashed.iter().any(|(k, _)| k == "--tlcrs-ext"));
+    let Parsed::Run(env_on) = with_environment("Ok.tla", &[("TLCRS_EXT", "1")]) else {
+        panic!("expected Run");
+    };
+    assert!(env_on.ext.resolve().ext);
+    assert!(env_on
+        .hashed
+        .contains(&("--tlcrs-ext".to_string(), "1".to_string())));
+    let Parsed::Run(override_off) =
+        with_environment("--tlcrs-ext=off Ok.tla", &[("TLCRS_EXT", "1")])
+    else {
+        panic!("expected Run");
+    };
+    assert!(!override_off.ext.resolve().ext);
+    assert!(!override_off.hashed.iter().any(|(k, _)| k == "--tlcrs-ext"));
+}
