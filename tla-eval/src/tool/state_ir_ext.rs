@@ -256,11 +256,17 @@ impl<'a> Compiler<'a> {
                 arg_vals.push(self.compile_any_val(elem_nid, primed, depth + 1)?);
             }
         }
+        let mut dom_vals = Vec::with_capacity(arity);
+        for &dom_nid in &df.domains[..arity] {
+            dom_vals.push(self.compile_val(dom_nid, primed, depth + 1)?);
+        }
         let base = self.regs.len();
+        if base + arity > self.reg_limit {
+            return None;
+        }
         let mut assigned = Vec::with_capacity(arity);
         let mut guards = Vec::with_capacity(arity);
-        for (i, val) in arg_vals.into_iter().enumerate() {
-            let dom_val = self.compile_val(df.domains[i], primed, depth + 1)?;
+        for (i, (val, dom_val)) in arg_vals.into_iter().zip(dom_vals).enumerate() {
             let ValIr::Const(ref cval) = dom_val else {
                 return None;
             };
@@ -290,7 +296,12 @@ impl<'a> Compiler<'a> {
         let (df, assigned, guards) = self.prepare_direct_fcn_call(args, primed, depth)?;
         let base_len = self.regs.len();
         let arity = df.arity as usize;
-        self.regs.extend_from_slice(&df.formals[..arity]);
+        for &sym in &df.formals[..arity] {
+            if self.push_reg(sym).is_none() {
+                self.pop_scope(base_len);
+                return None;
+            }
+        }
         let inner = self.compile_val(df.body, primed, depth + 1);
         self.pop_scope(base_len);
         let mut acc = ValIr::Guard(Box::new(fuse_bool_list(true, guards)), Box::new(inner?));
@@ -344,11 +355,9 @@ impl<'a> Compiler<'a> {
             return None;
         }
         let bound = self.compile_bound(appl.ranges[0], primed, depth + 1)?;
-        let reg = self.regs.len() as u8;
-        self.regs.push(symbols[0][0]);
+        let reg = self.push_reg(symbols[0][0])?;
         let body = self.compile_bool(appl.operands[0], primed, depth + 1);
-        let top = self.regs.len() - 1;
-        self.pop_scope(top);
+        self.pop_scope(reg as usize);
         Some(BoolIr::SsoEmpty {
             reg,
             bound,
@@ -387,7 +396,12 @@ impl<'a> Compiler<'a> {
         let (df, assigned, guards) = self.prepare_direct_fcn_call(&appl.operands, primed, depth)?;
         let base_len = self.regs.len();
         let arity = df.arity as usize;
-        self.regs.extend_from_slice(&df.formals[..arity]);
+        for &sym in &df.formals[..arity] {
+            if self.push_reg(sym).is_none() {
+                self.pop_scope(base_len);
+                return None;
+            }
+        }
         let inner = self.compile_sso_node(df.body, negate, primed, depth + 1);
         self.pop_scope(base_len);
         let mut acc = BoolIr::Guard(Box::new(fuse_bool_list(true, guards)), Box::new(inner?));

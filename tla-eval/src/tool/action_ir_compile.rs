@@ -309,9 +309,13 @@ impl<'a> Compiler<'a> {
             return self.act_guard_checked(node, out, depth);
         };
         let base = self.regs.len();
+        let start = out.len();
         for (p, val) in params.into_iter().zip(arg_vals) {
-            let reg = self.regs.len() as u8;
-            self.regs.push(p);
+            let Some(reg) = self.push_reg(p) else {
+                self.pop_scope(base);
+                out.truncate(start);
+                return self.act_guard_checked(node, out, depth);
+            };
             out.push(Step::Let { reg, val });
         }
         let res = self.act_steps(body, out, depth + 1);
@@ -347,8 +351,10 @@ impl<'a> Compiler<'a> {
                 res = None;
                 break;
             };
-            let reg = self.regs.len() as u8;
-            self.regs.push(op_def);
+            let Some(reg) = self.push_reg(op_def) else {
+                res = None;
+                break;
+            };
             out.push(Step::Let { reg, val });
         }
         if res.is_some() {
@@ -384,7 +390,7 @@ impl<'a> Compiler<'a> {
                     failed = true;
                     break 'outer;
                 };
-                if base + syms.len() >= self.reg_limit {
+                if self.regs.len() + syms.len() >= self.reg_limit {
                     failed = true;
                     break 'outer;
                 }
@@ -393,10 +399,14 @@ impl<'a> Compiler<'a> {
             }
         }
         let mut regs_of = Vec::new();
+        failed = failed || self.regs.len() + syms.len() > self.reg_limit;
         if !failed {
             for sym in syms {
-                regs_of.push(self.regs.len() as u8);
-                self.regs.push(sym);
+                let Some(reg) = self.push_reg(sym) else {
+                    failed = true;
+                    break;
+                };
+                regs_of.push(reg);
             }
         }
         let mut body = Vec::new();

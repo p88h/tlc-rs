@@ -371,16 +371,16 @@ impl<'a> Compiler<'a> {
             return None;
         }
         let base_len = self.regs.len();
-        let mut assigned = Vec::with_capacity(pairs.len());
-        for (sym, bound) in pairs {
-            let reg = self.regs.len() as u8;
-            self.regs.push(sym);
-            assigned.push((reg, bound));
-        }
-        let inner_body = self.compile_bool(appl.operands[0], primed, depth + 1);
+        let assigned: Option<Vec<_>> = pairs
+            .into_iter()
+            .map(|(sym, bound)| Some((self.push_reg(sym)?, bound)))
+            .collect();
+        let inner = assigned
+            .as_ref()
+            .and_then(|_| self.compile_bool(appl.operands[0], primed, depth + 1));
         self.pop_scope(base_len);
-        let mut current = inner_body?;
-        for (reg, bound) in assigned {
+        let mut current = inner?;
+        for (reg, bound) in assigned? {
             current = BoolIr::Quant {
                 forall,
                 reg,

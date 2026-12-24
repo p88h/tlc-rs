@@ -246,8 +246,10 @@ impl<'a> Compiler<'a> {
                 self.pop_scope(base_len);
                 return None;
             };
-            let reg = self.regs.len() as u8;
-            self.regs.push(op_def);
+            let Some(reg) = self.push_reg(op_def) else {
+                self.pop_scope(base_len);
+                return None;
+            };
             bound_regs.push((reg, val_ir));
         }
         let inner = self.compile_bool(body, primed, depth + 1);
@@ -287,8 +289,10 @@ impl<'a> Compiler<'a> {
                 self.pop_scope(base_len);
                 return None;
             };
-            let reg = self.regs.len() as u8;
-            self.regs.push(op_def);
+            let Some(reg) = self.push_reg(op_def) else {
+                self.pop_scope(base_len);
+                return None;
+            };
             bound_regs.push((reg, val_ir));
         }
         let inner = self.compile_val(body, primed, depth + 1);
@@ -422,8 +426,10 @@ impl<'a> Compiler<'a> {
         let base_len = self.regs.len();
         let mut assigned = Vec::with_capacity(params.len());
         for (p, val) in params.into_iter().zip(arg_vals) {
-            let reg = self.regs.len() as u8;
-            self.regs.push(p);
+            let Some(reg) = self.push_reg(p) else {
+                self.pop_scope(base_len);
+                return None;
+            };
             assigned.push((reg, val));
         }
         let inner = self.compile_bool(body, primed, depth + 1);
@@ -450,8 +456,10 @@ impl<'a> Compiler<'a> {
         let base_len = self.regs.len();
         let mut assigned = Vec::with_capacity(params.len());
         for (p, val) in params.into_iter().zip(arg_vals) {
-            let reg = self.regs.len() as u8;
-            self.regs.push(p);
+            let Some(reg) = self.push_reg(p) else {
+                self.pop_scope(base_len);
+                return None;
+            };
             assigned.push((reg, val));
         }
         let inner = self.compile_val(body, primed, depth + 1);

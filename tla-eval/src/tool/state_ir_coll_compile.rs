@@ -70,8 +70,7 @@ impl<'a> Compiler<'a> {
         }
         let dom = self.compile_val(appl.ranges[0], primed, depth + 1)?;
         let base = self.regs.len();
-        let reg = base as u8;
-        self.regs.push(symbols[0][0]);
+        let reg = self.push_reg(symbols[0][0])?;
         let body = appl.operands[0];
         let ir = match opcode {
             OPCODE_FC | OPCODE_NRFS => self
