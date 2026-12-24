@@ -1,6 +1,6 @@
 [package]
 name = "tla-cli"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 publish = false
 description = "O programa de linha de comando tlc-rs: a interface do TLC 2.19 sobre o verificador em Rust"

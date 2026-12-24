@@ -85,7 +85,7 @@ curl -fsSL https://github.com/samuraisatoshi/tlc-rs/releases/latest/download/ins
 Ou baixe um pacote de release e verifique `SHA256SUMS.txt` manualmente em [**GitHub Releases**](https://github.com/samuraisatoshi/tlc-rs/releases/latest) (consulte [`wiki/01-Install-tlc-rs.md`](wiki/01-Install-tlc-rs.md)):
 
 ```sh
-TAG="v0.5.0"
+TAG="v0.6.0"
 TARGET="x86_64-unknown-linux-gnu"   # ou aarch64-apple-darwin, x86_64-apple-darwin, aarch64-unknown-linux-gnu
 curl -fsSLO "https://github.com/samuraisatoshi/tlc-rs/releases/download/${TAG}/tlc-rs-${TAG}-${TARGET}.tar.gz"
 curl -fsSLO "https://github.com/samuraisatoshi/tlc-rs/releases/download/${TAG}/SHA256SUMS.txt"
@@ -241,8 +241,8 @@ cargo run --release -q -p xtask -- robust-check --jar .refs/tla2tools.jar --bina
 
 - **Branches `main` Protegida e Trem `next`**: Pull Requests rotineiros de funcionalidades e correções apontam para `next` (ou `rc/vX.Y.Z` durante a estabilização), exigem aprovação de [`CODEOWNERS`](.github/CODEOWNERS) (`@samuraisatoshi`), passam em todos os gates de CI e de paridade com o Java TLC, e promovem para a `main` protegida sem force-pushes.
 - **Divulgação Responsável de Segurança**: Relate defeitos de segurança de memória ou de corretude de verificação de forma privada conforme [`SECURITY.md`](SECURITY.md).
-- **Contribuidores**: Consulte [`CONTRIBUTORS.md`](CONTRIBUTORS.md). Agradecemos a **Staszek Paśko ([`@p88h`](https://github.com/p88h))** e **`@BeLazy167`** pelas contribuições e relatos da `v0.5.0`.
-- **Notas da Release e Benchmarks (`v0.5.0`)**: Consulte [`obsidian-vault/04-Operations/RELEASE-NOTES-v0.5.0.md`](obsidian-vault/04-Operations/RELEASE-NOTES-v0.5.0.md) e [`obsidian-vault/03-Performance/V050-OFFICIAL-EXAMPLES-BENCHMARK.md`](obsidian-vault/03-Performance/V050-OFFICIAL-EXAMPLES-BENCHMARK.md). As releases incluem `tlc-rs` (zero dependências externas) e `tlc-rs-jit` (Cranelift `flat-jit`).
+- **Contribuidores**: Consulte [`CONTRIBUTORS.md`](CONTRIBUTORS.md). Agradecemos a **Staszek Paśko ([`@p88h`](https://github.com/p88h))** e **`@BeLazy167`** pelas contribuições e relatos da `v0.6.0`.
+- **Notas da Release e Benchmarks (`v0.6.0`)**: Consulte [`obsidian-vault/04-Operations/RELEASE-NOTES-v0.6.0.md`](obsidian-vault/04-Operations/RELEASE-NOTES-v0.6.0.md) e [`obsidian-vault/03-Performance/V050-OFFICIAL-EXAMPLES-BENCHMARK.md`](obsidian-vault/03-Performance/V050-OFFICIAL-EXAMPLES-BENCHMARK.md). As releases incluem `tlc-rs` (zero dependências externas) e `tlc-rs-jit` (Cranelift `flat-jit`).
 
 O `tlc-rs` utiliza a **Licença MIT** — consulte [`LICENSE`](LICENSE) e [`NOTICE`](NOTICE):
 

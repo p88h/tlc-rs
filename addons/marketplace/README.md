@@ -18,7 +18,7 @@
 ## 2. Directory Submission Procedure
 
 1. Install `tlc-rs` on the target host (`brew install samuraisatoshi/tap/tlc-rs`).
-2. Submit `https://github.com/samuraisatoshi/tlc-rs` (`v0.5.0`) to the target community plugin catalog:
+2. Submit `https://github.com/samuraisatoshi/tlc-rs` (`v0.6.0`) to the target community plugin catalog:
    - **Claude Code**: Run `/plugin marketplace add samuraisatoshi/tlc-rs` directly, or list `.claude-plugin/marketplace.json` in community showcases.
    - **Google Antigravity**: Package with `./addons/pack-plugins.sh dist-plugins` and submit `dist-plugins/antigravity/tlc-rs/`.
    - **Cursor Directory**: Submit `https://github.com/samuraisatoshi/tlc-rs` (resolved via `.cursor-plugin/plugin.json`).

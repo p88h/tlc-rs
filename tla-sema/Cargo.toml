@@ -1,6 +1,6 @@
 [package]
 name = "tla-sema"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 publish = false
 description = "Análise semântica de TLA+ para o tla-rs: carga de módulos, símbolos, níveis e grafo semântico"

@@ -1,6 +1,6 @@
 [package]
 name = "tla-msg"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 publish = false
 description = "Mensagens do TLC para o tla-rs: os códigos (EC), o catálogo de textos (MP) e a saída com o histórico de avisos"

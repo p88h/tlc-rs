@@ -1,6 +1,6 @@
 [package]
 name = "tla-check"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 publish = false
 description = "A busca em largura do TLC para o tla-rs: fila, conjunto de impressões digitais, traço, paradas por erro e o resultado da busca"

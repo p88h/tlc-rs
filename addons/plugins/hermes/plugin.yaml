@@ -1,5 +1,5 @@
 name: tlc-rs
-version: 0.5.0
+version: 0.6.0
 description: Standalone zero-JVM TLA+ and PlusCal formal verification suite with progressive-disclosure ASD-STE100 skills.
 skills:
   - skills/tlc-rs

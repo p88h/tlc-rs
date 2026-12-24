@@ -1,7 +1,7 @@
 {
   "name": "tlc-rs",
   "displayName": "tlc-rs Zero-JVM Formal Verification",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "license": "MIT",
   "description": "Verify TLA+ and PlusCal specifications, run SANY preflight, and render native Mermaid statecharts without Java.",
   "author": {

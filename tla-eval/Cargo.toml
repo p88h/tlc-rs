@@ -1,6 +1,6 @@
 [package]
 name = "tla-eval"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 publish = false
 description = "O avaliador do TLC para o tla-rs: o processamento da especificação, a avaliação de expressões e a geração dos estados iniciais e dos sucessores"

@@ -2,7 +2,7 @@
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "tlc-rs",
   "displayName": "tlc-rs Zero-JVM Formal Verification",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Verify TLA+ and PlusCal specifications, run SANY static preflight, and convert counterexamples into tests without Java.",
   "repository": "https://github.com/samuraisatoshi/tlc-rs",
   "license": "MIT",

@@ -1,6 +1,6 @@
 [package]
 name = "jit-check"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 publish = false
 description = "Modo diferencial do JIT contra o interpretador sobre modelos reais"
