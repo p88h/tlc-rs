@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 
+use crate::telemetry_entities::{EntityKind, EntitySnapshot, EntityTable};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     Idle,
@@ -99,6 +101,8 @@ pub struct Snapshot {
     pub workers_busy: u32,
     pub workers_total: u32,
     pub control: Control,
+    pub total_failures: u64,
+    pub total_eval_errors: u64,
 }
 
 pub struct TelemetryState {
@@ -113,6 +117,9 @@ pub struct TelemetryState {
     workers_busy: AtomicU32,
     workers_total: AtomicU32,
     peak_ram_bytes: AtomicU64,
+    total_failures: AtomicU64,
+    total_eval_errors: AtomicU64,
+    entities: Mutex<EntityTable>,
     control: AtomicU8,
     pause_dir: Mutex<Option<PathBuf>>,
     saved_checkpoint: Mutex<Option<PathBuf>>,
@@ -138,6 +145,9 @@ impl TelemetryState {
             workers_busy: AtomicU32::new(0),
             workers_total: AtomicU32::new(1),
             peak_ram_bytes: AtomicU64::new(0),
+            total_failures: AtomicU64::new(0),
+            total_eval_errors: AtomicU64::new(0),
+            entities: Mutex::new(EntityTable::new()),
             control: AtomicU8::new(0),
             pause_dir: Mutex::new(None),
             saved_checkpoint: Mutex::new(None),
@@ -159,6 +169,15 @@ impl TelemetryState {
         self.peak_ram_bytes.store(0, Ordering::Relaxed);
         self.control.store(Control::None.code(), Ordering::SeqCst);
         self.seq.fetch_add(1, Ordering::Release);
+        {
+            let mut guard = self
+                .entities
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.clear();
+            self.total_failures.store(0, Ordering::Release);
+            self.total_eval_errors.store(0, Ordering::Release);
+        }
         *self
             .pause_dir
             .lock()
@@ -288,7 +307,52 @@ impl TelemetryState {
             workers_busy: busy,
             workers_total: total,
             control: Control::from_code(self.control.load(Ordering::Acquire)),
+            total_failures: self.total_failures.load(Ordering::Acquire),
+            total_eval_errors: self.total_eval_errors.load(Ordering::Acquire),
         }
+    }
+
+    pub fn register_entity(&self, kind: EntityKind, name: &str) {
+        self.entities
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .register(kind, name);
+    }
+
+    pub fn record_entity_violation(&self, kind: EntityKind, name: &str, level: Option<u32>) {
+        let mut guard = self
+            .entities
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.record_violation(kind, name, level);
+        self.total_failures.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn record_entity_eval_error(&self, kind: EntityKind, name: &str, level: Option<u32>) {
+        let mut guard = self
+            .entities
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.record_eval_error(kind, name, level);
+        self.total_eval_errors.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn total_failures(&self) -> u64 {
+        self.total_failures.load(Ordering::Acquire)
+    }
+
+    pub fn total_eval_errors(&self) -> u64 {
+        self.total_eval_errors.load(Ordering::Acquire)
+    }
+
+    pub fn entities_snapshot(&self) -> EntitySnapshot {
+        let guard = self
+            .entities
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let failures = self.total_failures.load(Ordering::Acquire);
+        let eval_errors = self.total_eval_errors.load(Ordering::Acquire);
+        guard.snapshot(failures, eval_errors)
     }
 }
 

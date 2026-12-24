@@ -76,6 +76,7 @@ impl Checker {
     /// mensagem, refaz a geração com a pilha de chamadas (que repete a falha e é do card 007) e
     /// termina com o resumo sem profundidade.
     pub(crate) fn init_failed(&mut self, error: Thrown) -> i32 {
+        super::telemetry_reg::record_init_failed();
         let message = thrown::message(&error).unwrap_or_else(|| thrown::to_string(&error));
         match self.init_error_state.take() {
             Some(state) => {
@@ -240,6 +241,7 @@ impl InitFunctor<'_> {
 
     /// Imprime a violação no estado inicial e guarda o código que `doInit` devolverá.
     fn violated(&mut self, code: i32, name: &str, current: &Arc<StateMut>) -> VResult<()> {
+        super::telemetry_reg::record_set_err(code, Some(name), Some(1));
         let text = self
             .checker
             .tool

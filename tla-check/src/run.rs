@@ -247,7 +247,6 @@ fn process_unlimited(request: &ProcessRequest) -> Outcome {
                     Ok(liveness) => liveness,
                     Err(error) => return Outcome::Finished(report::escaped(&error)),
                 };
-                tla_msg::telemetry::state().set_stage(tla_msg::telemetry::Stage::Simulate);
                 let mut settings = crate::simulator::Settings::from_options(
                     *trace_num,
                     request.options.depth,

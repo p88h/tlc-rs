@@ -248,6 +248,7 @@ impl Requested {
             Some(
                 crate::live::progress_json::ProgressTarget::Stderr
                     | crate::live::progress_json::ProgressTarget::File(_)
+                    | crate::live::progress_json::ProgressTarget::Snapshot(_)
             )
         )
     }
@@ -480,5 +481,25 @@ fn print_final_stdout(text: &str) {
         for line in text.lines() {
             sink::println(line);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::live::progress_json::ProgressTarget;
+
+    #[test]
+    fn progress_active_covers_stderr_file_and_snapshot() {
+        let mut req = Requested::default();
+        assert!(!req.progress_active());
+        req.progress_json = Some(ProgressTarget::Off);
+        assert!(!req.progress_active());
+        req.progress_json = Some(ProgressTarget::Stderr);
+        assert!(req.progress_active());
+        req.progress_json = Some(ProgressTarget::File(PathBuf::from("progress.ndjson")));
+        assert!(req.progress_active());
+        req.progress_json = Some(ProgressTarget::Snapshot(PathBuf::from("progress.json")));
+        assert!(req.progress_active());
     }
 }

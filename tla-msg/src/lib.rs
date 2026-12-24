@@ -16,6 +16,7 @@ pub mod reads;
 pub mod sink;
 pub mod slow;
 pub mod telemetry;
+pub mod telemetry_entities;
 pub mod tlc18;
 
 pub use format::{get_message, MessageClass};

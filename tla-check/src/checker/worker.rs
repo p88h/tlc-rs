@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tla_eval::action::Action;
 use tla_eval::state::{State, StateMut};
 use tla_eval::tool::NextStateFunctor;
-use tla_msg::{ec, sink};
+use tla_msg::ec;
 use tla_value::error::{catch_throwable, Thrown, VResult};
 use tla_value::ValueError;
 
@@ -459,11 +459,12 @@ impl NextAdapter<'_> {
                 Ok(true) => {}
                 Ok(false) => {
                     if self.checker.continuation {
-                        sink::print_error(
+                        self.checker.report_continue_violation(
+                            current,
+                            successor,
                             ec::TLC_INVARIANT_VIOLATED_BEHAVIOR,
-                            std::slice::from_ref(name),
-                        );
-                        self.checker.print_trace(current, Some(successor))?;
+                            name,
+                        )?;
                         return Ok(false);
                     }
                     self.checker.do_next_set_err(
@@ -505,11 +506,12 @@ impl NextAdapter<'_> {
                 Ok(true) => {}
                 Ok(false) => {
                     if self.checker.continuation {
-                        sink::print_error(
+                        self.checker.report_continue_violation(
+                            current,
+                            successor,
                             ec::TLC_ACTION_PROPERTY_VIOLATED_BEHAVIOR,
-                            std::slice::from_ref(name),
-                        );
-                        self.checker.print_trace(current, Some(successor))?;
+                            name,
+                        )?;
                         return Ok(false);
                     }
                     self.checker.do_next_set_err(

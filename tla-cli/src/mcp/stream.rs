@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +13,8 @@ use crate::mcp::jsonrpc::{parse_json, write_message, Framing, JVal};
 use crate::mcp::policy::ToolError;
 
 const MAX_CAPTURE_BYTES: usize = 2 * 1024 * 1024;
-const MAX_LINE_BYTES: usize = 64 * 1024;
+const MAX_SNAPSHOT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_FAILED_NAMES: usize = 8;
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 pub type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
@@ -80,47 +81,31 @@ pub enum ExecOutcome {
     Cancelled,
 }
 
-struct ProgressTail {
-    offset: u64,
-    partial: Vec<u8>,
+struct ProgressSnapshotReader {
     last_seq: u64,
 }
 
-impl ProgressTail {
+impl ProgressSnapshotReader {
     fn new() -> Self {
-        Self {
-            offset: 0,
-            partial: Vec::new(),
-            last_seq: 0,
-        }
+        Self { last_seq: 0 }
     }
 
-    fn drain(&mut self, path: &Path, stream: &StreamCtx) {
-        let Ok(mut file) = File::open(path) else {
+    fn poll(&mut self, path: &Path, stream: &StreamCtx) {
+        let Ok(file) = File::open(path) else {
             return;
         };
-        if file.seek(SeekFrom::Start(self.offset)).is_err() {
+        let mut buf = Vec::new();
+        if file
+            .take(MAX_SNAPSHOT_BYTES as u64)
+            .read_to_end(&mut buf)
+            .is_err()
+        {
             return;
         }
-        let mut chunk = Vec::new();
-        if file.read_to_end(&mut chunk).is_err() || chunk.is_empty() {
+        let Ok(text) = String::from_utf8(buf) else {
             return;
-        }
-        self.offset = self.offset.saturating_add(chunk.len() as u64);
-        for byte in chunk {
-            if byte == b'\n' {
-                let raw = std::mem::take(&mut self.partial);
-                if let Ok(line) = String::from_utf8(raw) {
-                    self.forward_line(&line, stream);
-                }
-            } else if self.partial.len() < MAX_LINE_BYTES {
-                self.partial.push(byte);
-            }
-        }
-    }
-
-    fn forward_line(&mut self, line: &str, stream: &StreamCtx) {
-        let trimmed = line.trim();
+        };
+        let trimmed = text.trim();
         if trimmed.is_empty() {
             return;
         }
@@ -146,6 +131,30 @@ impl ProgressTail {
     }
 }
 
+fn collect_failed_summary(counters: &JVal) -> String {
+    let Some(JVal::Obj(kinds)) = counters.get("entities") else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    for (_, group) in kinds {
+        let JVal::Obj(items) = group else {
+            continue;
+        };
+        for (name, stats) in items {
+            let failures = stats.get("failures").and_then(JVal::as_i64).unwrap_or(0);
+            let eval_errors = stats.get("eval_errors").and_then(JVal::as_i64).unwrap_or(0);
+            let total = failures.saturating_add(eval_errors);
+            if total > 0 {
+                parts.push(format!("{name}:{total}"));
+                if parts.len() >= MAX_FAILED_NAMES {
+                    return parts.join(",");
+                }
+            }
+        }
+    }
+    parts.join(",")
+}
+
 fn format_progress_message(doc: &JVal) -> String {
     let stage = doc.get("stage").and_then(JVal::as_str).unwrap_or("idle");
     let signal = doc.get("signal").and_then(JVal::as_str).unwrap_or("INIT");
@@ -155,16 +164,30 @@ fn format_progress_message(doc: &JVal) -> String {
     let queue = doc.get("queue").and_then(JVal::as_i64).unwrap_or(0);
     let rate = doc.get("states_s").and_then(JVal::as_i64).unwrap_or(0);
     let ram = doc.get("ram_mib").and_then(JVal::as_i64).unwrap_or(0);
-    let why = doc.get("why").and_then(JVal::as_str).unwrap_or("");
-    if why.is_empty() {
-        format!(
-            "stage={stage} signal={signal} DECISION={decision} gen={gen} dist={dist} queue={queue} states_s={rate} ram_mib={ram}"
-        )
-    } else {
-        format!(
-            "stage={stage} signal={signal} DECISION={decision} gen={gen} dist={dist} queue={queue} states_s={rate} ram_mib={ram} why={why}"
-        )
+    let (failures, eval_errors, failed) = match doc.get("counters") {
+        Some(c) => (
+            c.get("total_failures").and_then(JVal::as_i64).unwrap_or(0),
+            c.get("total_eval_errors")
+                .and_then(JVal::as_i64)
+                .unwrap_or(0),
+            collect_failed_summary(c),
+        ),
+        None => (0, 0, String::new()),
+    };
+    let mut msg = format!(
+        "stage={stage} signal={signal} DECISION={decision} gen={gen} dist={dist} queue={queue} states_s={rate} ram_mib={ram} failures={failures} eval_errors={eval_errors}"
+    );
+    if !failed.is_empty() {
+        msg.push_str(&format!(" failed=[{failed}]"));
     }
+    if let Some(why) = doc
+        .get("why")
+        .and_then(JVal::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        msg.push_str(&format!(" why={why}"));
+    }
+    msg
 }
 
 pub fn exec_sync_streaming(
@@ -201,7 +224,7 @@ pub fn exec_sync_streaming(
 
     let out_handle = thread::spawn(move || read_capped(&mut out_pipe, MAX_CAPTURE_BYTES));
     let err_handle = thread::spawn(move || read_capped(&mut err_pipe, MAX_CAPTURE_BYTES));
-    let mut tail = ProgressTail::new();
+    let mut reader = ProgressSnapshotReader::new();
 
     let started = Instant::now();
     let status = loop {
@@ -214,7 +237,7 @@ pub fn exec_sync_streaming(
                 return Ok(ExecOutcome::Cancelled);
             }
             if let Some(path) = progress_file {
-                tail.drain(path, ctx);
+                reader.poll(path, ctx);
             }
         }
         match child.try_wait() {
@@ -246,7 +269,7 @@ pub fn exec_sync_streaming(
 
     if let (Some(ctx), Some(path)) = (stream, progress_file) {
         if !ctx.is_cancelled() {
-            tail.drain(path, ctx);
+            reader.poll(path, ctx);
         }
     }
     let stdout_bytes = out_handle.join().unwrap_or_default();

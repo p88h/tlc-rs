@@ -344,21 +344,26 @@ pub fn validate_run_id(raw: &str) -> Result<&str, ToolError> {
     Ok(trimmed)
 }
 
-fn auto_workers() -> i64 {
+pub fn auto_workers_for_load(active_runs: usize) -> i64 {
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as i64;
-    cores.clamp(1, MAX_WORKERS)
+    let share = (cores / active_runs.max(1) as i64).max(1);
+    share.clamp(1, MAX_WORKERS)
 }
 
 pub fn parse_workers(args: &JVal) -> Result<i64, ToolError> {
+    parse_workers_for_load(args, 1)
+}
+
+pub fn parse_workers_for_load(args: &JVal, active_runs: usize) -> Result<i64, ToolError> {
     let Some(val) = args.get("workers") else {
-        return Ok(auto_workers());
+        return Ok(auto_workers_for_load(active_runs));
     };
     if matches!(val, JVal::Null) {
-        return Ok(auto_workers());
+        return Ok(auto_workers_for_load(active_runs));
     }
     if let Some(s) = val.as_str() {
         if s.trim().eq_ignore_ascii_case("auto") {
-            return Ok(auto_workers());
+            return Ok(auto_workers_for_load(active_runs));
         }
         return Err(ToolError::InvalidParams(
             "workers must be an integer between 1 and 64 or 'auto'".to_string(),

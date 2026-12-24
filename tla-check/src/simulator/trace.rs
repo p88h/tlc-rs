@@ -5,12 +5,14 @@
 //! `tlc2/output/StatePrinter.java` do TLA+ Tools, tag v1.7.4 (commit 5a47802b). Licença MIT do
 //! original: veja NOTICE.
 
+use std::fs::File;
+use std::io::Write;
 use std::sync::Arc;
 
 use tla_eval::state::StateMut;
 use tla_eval::tool::Tool;
-use tla_msg::{ec, sink};
-use tla_value::error::VResult;
+use tla_msg::{clock, ec, sink};
+use tla_value::error::{java_class_of_panic, java_message, Thrown, VResult, ValueError};
 
 use crate::liveness::Counterexample;
 use crate::replay;
@@ -151,4 +153,77 @@ pub fn print_behavior(
         last = Some(Arc::clone(current));
     }
     Ok(())
+}
+
+pub(super) enum TraceFileError {
+    Create(std::io::Error),
+    Write(std::io::Error),
+    State(ValueError),
+}
+
+pub(super) fn write_trace(
+    tool: &Tool,
+    use_view: bool,
+    file_name: &str,
+    states: &[Arc<StateMut>],
+) -> Result<(), TraceFileError> {
+    let mut file = File::create(file_name).map_err(TraceFileError::Create)?;
+    writeln!(
+        file,
+        "---------------- MODULE {file_name} -----------------"
+    )
+    .map_err(TraceFileError::Write)?;
+    for (index, state) in states.iter().enumerate() {
+        let text = tool
+            .state_text_using(state, use_view)
+            .map_err(TraceFileError::State)?;
+        writeln!(file, "STATE_{} == ", index + 1).map_err(TraceFileError::Write)?;
+        write!(file, "{text}\n\n").map_err(TraceFileError::Write)?;
+    }
+    writeln!(file, "=================================================")
+        .map_err(TraceFileError::Write)
+}
+
+pub(super) fn final_progress(generated: u64) {
+    let text = if sink::tool() {
+        format!(
+            "Progress(-1) at {}: {generated} states generated, -1 distinct states found, -1 states left on queue.",
+            clock::now()
+        )
+    } else {
+        format!("Progress: {generated} states checked.")
+    };
+    sink::print_message_text_with(ec::TLC_PROGRESS_SIMU, &text, &[generated.to_string()]);
+}
+
+pub(super) fn state_text(tool: &Tool, state: &Arc<StateMut>, use_view: bool) -> String {
+    tool.state_text_using(state, use_view).unwrap_or_default()
+}
+
+pub(super) fn file_error_message(error: &std::io::Error) -> String {
+    let text = error.to_string();
+    match error.raw_os_error() {
+        Some(code) => text
+            .strip_suffix(&format!(" (os error {code})"))
+            .unwrap_or(&text)
+            .to_string(),
+        None => text,
+    }
+}
+
+pub(super) fn message_of(thrown: &Thrown) -> String {
+    match thrown {
+        Thrown::Error(error) => error.message.clone(),
+        Thrown::Panic(payload) => java_message(payload.as_ref()),
+    }
+}
+
+pub(super) fn escaped(thrown: Thrown) -> i32 {
+    match thrown {
+        Thrown::Error(error) => report::escaped(&error),
+        Thrown::Panic(payload) => report::unexpected_exception(
+            &java_class_of_panic(payload.as_ref()),
+            Some(&java_message(payload.as_ref())),
+        ),
+    }
 }

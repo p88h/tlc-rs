@@ -36,6 +36,22 @@ impl Checker {
 
     /// `doNextSetErr(curState, succState, false, ec, param)`: invariante, propriedade de ação ou
     /// deadlock violados.
+    pub(crate) fn report_continue_violation(
+        &mut self,
+        current: &Entry,
+        successor: &Arc<StateMut>,
+        code: i32,
+        name: &String,
+    ) -> VResult<()> {
+        super::telemetry_reg::record_set_err(
+            code,
+            Some(name.as_str()),
+            Some(current.level.saturating_add(1)),
+        );
+        sink::print_error(code, std::slice::from_ref(name));
+        self.print_trace(current, Some(successor))
+    }
+
     pub(crate) fn do_next_set_err(
         &mut self,
         current: &Entry,
@@ -44,6 +60,12 @@ impl Checker {
         parameter: Option<&str>,
     ) -> VResult<()> {
         if self.set_err_state(code, Some(current), false) {
+            let lvl = if successor.is_some() {
+                current.level.saturating_add(1)
+            } else {
+                current.level
+            };
+            super::telemetry_reg::record_set_err(code, parameter, Some(lvl));
             match parameter {
                 Some(text) => sink::print_error(code, &[text.to_string()]),
                 None => sink::print_error(code, &[]),
@@ -95,6 +117,11 @@ impl Checker {
         error: &Thrown,
     ) -> VResult<()> {
         if self.set_err_state(code, Some(current), true) {
+            super::telemetry_reg::record_eval_failed(
+                code,
+                name,
+                Some(current.level.saturating_add(1)),
+            );
             let message = thrown::message(error).unwrap_or_else(|| thrown::to_string(error));
             sink::print_error(code, &[name.to_string(), message]);
             self.print_trace(current, Some(successor))?;
@@ -109,6 +136,7 @@ impl Checker {
         if !self.set_err_state(code, Some(current), true) {
             return Ok(());
         }
+        super::telemetry_reg::record_next_failed(Some(current.level));
         let message = thrown::message(error).unwrap_or_default();
         if code == ec::GENERAL {
             report::unexpected_exception(&thrown::displayed_class(error), Some(&message));
@@ -120,6 +148,19 @@ impl Checker {
 
     /// `DFIDWorker.printTrace`: a mensagem e a pilha do DFS até o estado que falhou. O jar não
     /// mostra `<Initial predicate>` nem a ação: cada estado sai como `State N:` e o texto dele.
+    pub(crate) fn report_dfid_continue_violation(
+        &mut self,
+        path: &[Entry],
+        successor: &Arc<StateMut>,
+        code: i32,
+        name: &String,
+    ) -> VResult<()> {
+        let lvl = path.last().map(|e| e.level.saturating_add(1));
+        super::telemetry_reg::record_set_err(code, Some(name.as_str()), lvl);
+        sink::print_error(code, std::slice::from_ref(name));
+        self.dfid_print_trace(path, Some(successor))
+    }
+
     pub(crate) fn dfid_set_err(
         &mut self,
         path: &[Entry],
@@ -130,6 +171,14 @@ impl Checker {
         if !self.set_err_state(code, path.last(), false) {
             return Ok(());
         }
+        let lvl = path.last().map(|e| {
+            if successor.is_some() {
+                e.level.saturating_add(1)
+            } else {
+                e.level
+            }
+        });
+        super::telemetry_reg::record_set_err(code, parameter, lvl);
         match parameter {
             Some(text) => sink::print_error(code, &[text.to_string()]),
             None => sink::print_error(code, &[]),
@@ -178,6 +227,11 @@ impl Checker {
         if !self.set_err_state(code, path.last(), true) {
             return Ok(());
         }
+        super::telemetry_reg::record_eval_failed(
+            code,
+            name,
+            path.last().map(|e| e.level.saturating_add(1)),
+        );
         let message = thrown::message(error).unwrap_or_else(|| thrown::to_string(error));
         sink::print_error(code, &[name.to_string(), message]);
         self.dfid_print_trace(path, Some(successor))
@@ -190,6 +244,7 @@ impl Checker {
         if !self.set_err_state(code, path.last(), true) {
             return Ok(());
         }
+        super::telemetry_reg::record_next_failed(path.last().map(|e| e.level));
         let message = thrown::message(error).unwrap_or_default();
         if code == ec::GENERAL {
             report::unexpected_exception(&thrown::displayed_class(error), Some(&message));

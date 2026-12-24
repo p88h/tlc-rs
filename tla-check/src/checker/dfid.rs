@@ -462,11 +462,12 @@ impl DfidNext<'_> {
                         // guardado, o sucessor já entrou no conjunto e as propriedades de ação dele
                         // não são checadas (`continue` do laço do `doNext`).
                         if self.checker.continuation {
-                            sink::print_error(
+                            self.checker.report_dfid_continue_violation(
+                                &self.path,
+                                successor,
                                 ec::TLC_INVARIANT_VIOLATED_BEHAVIOR,
-                                std::slice::from_ref(name),
-                            );
-                            self.checker.dfid_print_trace(&self.path, Some(successor))?;
+                                name,
+                            )?;
                             return Ok(());
                         }
                         self.checker.dfid_set_err(
@@ -496,11 +497,12 @@ impl DfidNext<'_> {
                 Ok(true) => {}
                 Ok(false) => {
                     if self.checker.continuation {
-                        sink::print_error(
+                        self.checker.report_dfid_continue_violation(
+                            &self.path,
+                            successor,
                             ec::TLC_ACTION_PROPERTY_VIOLATED_BEHAVIOR,
-                            std::slice::from_ref(name),
-                        );
-                        self.checker.dfid_print_trace(&self.path, Some(successor))?;
+                            name,
+                        )?;
                         return Ok(());
                     }
                     self.checker.dfid_set_err(
@@ -529,46 +531,5 @@ impl DfidNext<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_status_bits_and_the_alternating_level_follow_the_jar() {
-        let mut levels = Levels::new();
-        levels.insert_initial(10);
-        assert_eq!(levels.get(10), 4, "nível 1 no momento da inserção");
-        levels.inc_level();
-        assert_eq!(levels.level, 2);
-        assert_eq!(levels.leveled, 2);
-        let new = levels.set_status(11, NEW);
-        assert_eq!(new, NEW);
-        assert_eq!(
-            levels.get(11),
-            (2 << 2) | 2,
-            "o nível e o bit do nível corrente"
-        );
-        assert!(levels.is_completed(levels.get(11)), "inserido neste nível");
-        assert!(!levels.is_completed(levels.get(10)));
-        assert!(levels.is_leaf(NEW));
-        levels.set_leveled(10);
-        assert!(levels.is_completed(levels.get(10)));
-        levels.set_status(10, DONE);
-        assert!(levels.is_completed(levels.get(10)));
-    }
-
-    #[test]
-    fn check_fps_is_the_minimum_distance_between_the_stored_fingerprints() {
-        let mut levels = Levels::new();
-        for fp in [1u64, 3, 100] {
-            levels.insert_initial(fp);
-        }
-        assert_eq!(levels.check_fps(), 2);
-        let mut one = Levels::new();
-        one.insert_initial(7);
-        assert_eq!(
-            one.check_fps(),
-            i64::MAX,
-            "uma impressão só não tem distância"
-        );
-    }
-}
+#[path = "dfid_tests.rs"]
+mod tests;

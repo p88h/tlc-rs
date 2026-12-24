@@ -10,12 +10,12 @@ use crate::llm::render::render_5w2h;
 use crate::llm::Captured;
 use crate::mcp::exec::{
     exec_sync, make_home_metadir, make_tmp_guard, poll_child_run_id, scrub_child_env, self_exe,
-    snapshot_run_ids, AsyncSlot,
+    snapshot_run_ids, ActiveCheckGuard, AsyncSlot,
 };
 use crate::mcp::jsonrpc::{parse_json, JVal};
 use crate::mcp::policy::{
-    parse_max_memory, parse_max_time, parse_workers, resolve_checked_path, resolve_mcp_home,
-    validate_run_id, verify_regular_spec_inputs, McpMode, McpPolicy, ToolError,
+    parse_max_memory, parse_max_time, parse_workers_for_load, resolve_checked_path,
+    resolve_mcp_home, validate_run_id, verify_regular_spec_inputs, McpMode, McpPolicy, ToolError,
 };
 pub use crate::mcp::schema::tools_list_json;
 use crate::mcp::stream::{exec_sync_streaming, extract_decision, ExecOutcome, StreamCtx};
@@ -171,7 +171,8 @@ fn run_check(
     verify_regular_spec_inputs(&spec_abs, cfg_abs.as_deref(), policy)?;
 
     let coverage = args.get("coverage").and_then(JVal::as_bool).unwrap_or(true);
-    let workers = parse_workers(args)?;
+    let check_guard = ActiveCheckGuard::acquire();
+    let workers = parse_workers_for_load(args, check_guard.load())?;
     let (max_time, max_secs) = parse_max_time(args, async_run)?;
     let max_mem = match opt_str(args, "max_memory") {
         Some(m) => Some(parse_max_memory(m)?),
@@ -190,6 +191,7 @@ fn run_check(
             workers,
             max_time,
             max_mem,
+            check_guard,
         )?;
         return Ok(ToolCallOutcome::Finished(body, is_err));
     }
@@ -233,9 +235,9 @@ fn run_check(
     } else {
         None
     };
-    let prog_path = tmp_prog.as_ref().map(|g| g.0.join("progress.ndjson"));
+    let prog_path = tmp_prog.as_ref().map(|g| g.0.join("progress.json"));
     if let Some(p) = &prog_path {
-        cmd_args.push(format!("--tlcrs-progress-json={}", p.display()));
+        cmd_args.push(format!("--tlcrs-progress-json=snapshot:{}", p.display()));
     }
     if coverage && rec_abs.is_none() {
         cmd_args.push("-coverage".to_string());
@@ -402,6 +404,7 @@ fn spawn_async_check(
     workers: i64,
     max_time: &str,
     max_mem: Option<&str>,
+    check_guard: ActiveCheckGuard,
 ) -> Result<(String, bool), ToolError> {
     let slot = AsyncSlot::acquire()?;
     let exe = self_exe()?;
@@ -458,6 +461,7 @@ fn spawn_async_check(
     let pid = child.id();
     thread::spawn(move || {
         let _keep_slot = slot;
+        let _keep_check = check_guard;
         let _ = child.wait();
     });
 

@@ -33,6 +33,28 @@ const SCRUBBED_ENV: &[&str] = &[
 
 static MCP_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_ASYNC: AtomicUsize = AtomicUsize::new(0);
+static ACTIVE_CHECKS: AtomicUsize = AtomicUsize::new(0);
+
+pub struct ActiveCheckGuard {
+    load: usize,
+}
+
+impl ActiveCheckGuard {
+    pub fn acquire() -> Self {
+        let load = ACTIVE_CHECKS.fetch_add(1, Ordering::AcqRel) + 1;
+        Self { load }
+    }
+
+    pub fn load(&self) -> usize {
+        self.load
+    }
+}
+
+impl Drop for ActiveCheckGuard {
+    fn drop(&mut self) {
+        ACTIVE_CHECKS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 pub struct AsyncSlot;
 

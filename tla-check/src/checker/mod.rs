@@ -22,7 +22,8 @@ mod parallel_expand;
 mod pool;
 mod replay_expansion;
 mod summary;
-mod thrown;
+pub(crate) mod telemetry_reg;
+pub(crate) mod thrown;
 mod worker;
 mod worker_queues;
 
@@ -179,6 +180,12 @@ impl Checker {
             )
         };
         let liveness = Liveness::new_with_machine_closure(tool, options.ext.check_machine_closure)?;
+        telemetry_reg::register_spec_entities(
+            tool,
+            check_deadlock,
+            options.ext.check_machine_closure,
+            true,
+        );
         let checker = Checker {
             tool: Arc::clone(tool),
             check_deadlock,

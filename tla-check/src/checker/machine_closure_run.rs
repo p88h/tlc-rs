@@ -43,6 +43,7 @@ impl Checker {
                 Ok(())
             }
             MachineClosureResult::Violated(violation) => {
+                super::telemetry_reg::record_temporal_violation("machine_closure");
                 let msg = format!(
                     "Machine closure violated: reachable state has no fair continuation (reachable={}, fair_reachable={}).",
                     violation.reachable_count, violation.fair_reachable_count

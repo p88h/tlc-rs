@@ -449,8 +449,10 @@ Exposes five tools: tlcrs_sany_check, tlcrs_pcal_translate, tlcrs_check_run, tlc
 tlcrs_check_run streams live notifications/progress events when _meta.progressToken is set, supports notifications/cancelled, and accepts ext and check_machine_closure flags.
 
 @topic --tlcrs-progress-json
---tlcrs-progress-json[=stderr|off|<file>]   (or TLCRS_PROGRESS_JSON=stderr|0|<file>)
-Off by default. Streams RFC 8259 tlcrs.progress.v1 NDJSON progress records every 250ms plus a final event.
+--tlcrs-progress-json[=stderr|off|<file>|snapshot:<file>]   (or TLCRS_PROGRESS_JSON=stderr|0|<file>|snapshot:<file>)
+Off by default. Streams RFC 8259 tlcrs.progress.v1 JSON with entity-keyed counters (all declared entities retained with no fixed cap).
+Uses adaptive cadence (1s, 5s, 15s, 60s) with immediate emit on stage, signal, DECISION, or error changes plus a final event.
+File mode rotates at 2 MiB to <file>.prev.<pid> (4 MiB cap per process). Snapshot mode overwrites one file atomically with no fsync.
 Refuses stdout to preserve classic TLC output on standard output.
 
 @alias TLCRS_PROGRESS_JSON --tlcrs-progress-json

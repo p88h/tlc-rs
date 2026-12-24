@@ -115,6 +115,7 @@ impl Checker {
         )?;
 
         report::checking_temporal_props_end(elapsed_ms);
+        super::telemetry_reg::record_temporal_property_violation(&self.tool);
         self.live_counterexample = Some(found);
         self.error_code = ec::TLC_TEMPORAL_PROPERTY_VIOLATED;
         Ok(())

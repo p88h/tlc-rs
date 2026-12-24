@@ -87,6 +87,8 @@ pub struct LiveTracker {
     progress_seq: u64,
     sampler: Sampler,
     last_written_ms: Option<u128>,
+    last_progress_ms: Option<u128>,
+    last_progress_sig: Option<(&'static str, &'static str, &'static str, u64, u64)>,
 }
 
 impl LiveTracker {
@@ -107,6 +109,8 @@ impl LiveTracker {
             progress_seq: 0,
             sampler: Sampler::new(spec, run_id, limits),
             last_written_ms: None,
+            last_progress_ms: None,
+            last_progress_sig: None,
         }
     }
 
@@ -139,8 +143,25 @@ impl LiveTracker {
                 let _ = write_atomic(&run_dir.join(LIVE_FILE), &render_live_5w2h(&metrics));
             }
             if let Some(progress) = self.progress.as_mut() {
-                self.progress_seq = self.progress_seq.saturating_add(1);
-                progress.emit(self.progress_seq, &metrics, false);
+                let sig = (
+                    metrics.stage,
+                    metrics.signal,
+                    metrics.decision,
+                    snap.total_failures,
+                    snap.total_eval_errors,
+                );
+                let interval = progress_json::adaptive_interval_ms(elapsed_ms);
+                let emit_due = self.last_progress_sig != Some(sig)
+                    || self
+                        .last_progress_ms
+                        .is_none_or(|prev| elapsed_ms.saturating_sub(prev) >= interval);
+                if emit_due {
+                    let entities = telemetry::state().entities_snapshot();
+                    self.progress_seq = self.progress_seq.saturating_add(1);
+                    progress.emit(self.progress_seq, &metrics, &entities, false);
+                    self.last_progress_ms = Some(elapsed_ms);
+                    self.last_progress_sig = Some(sig);
+                }
             }
             self.last_written_ms = Some(elapsed_ms);
         }
@@ -153,8 +174,9 @@ impl LiveTracker {
         let elapsed_ms = started.elapsed().as_millis();
         let snap = telemetry::state().snapshot();
         let metrics = self.sampler.observe(elapsed_ms, snap, ram_bytes);
+        let entities = telemetry::state().entities_snapshot();
         self.progress_seq = self.progress_seq.saturating_add(1);
-        progress.emit(self.progress_seq, &metrics, true);
+        progress.emit(self.progress_seq, &metrics, &entities, true);
     }
 }
 
@@ -182,6 +204,8 @@ mod tests {
                 workers_busy: 4,
                 workers_total: 4,
                 control: Control::None,
+                total_failures: 0,
+                total_eval_errors: 0,
             },
             16 * 1024 * 1024,
         );
@@ -197,6 +221,8 @@ mod tests {
                 workers_busy: 4,
                 workers_total: 4,
                 control: Control::None,
+                total_failures: 0,
+                total_eval_errors: 0,
             },
             18 * 1024 * 1024,
         );

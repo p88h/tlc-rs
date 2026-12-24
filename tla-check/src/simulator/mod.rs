@@ -7,22 +7,24 @@
 
 mod primes;
 mod rng;
+mod telemetry;
 mod trace;
 
-use std::fs::File;
-use std::io::Write;
 use std::sync::Arc;
 use tla_eval::lock::lock;
 
 use tla_eval::state::{State, StateMut};
 use tla_eval::tool::{StateFunctor, Tool};
 use tla_msg::{clock, ec, sink};
-use tla_value::error::{catch_throwable, java_class_of_panic, java_message, Thrown, ValueError};
+use tla_value::error::{catch_throwable, ErrorClass, ValueError};
 
-use crate::checker::Liveness;
+use crate::checker::{thrown as checker_thrown, Liveness};
 use crate::report;
 use rng::{pick_index, SimulationRandom};
-use trace::{Failure, Occurrence};
+use trace::{
+    escaped, file_error_message, final_progress, message_of, state_text, Failure, Occurrence,
+    TraceFileError,
+};
 
 /// `num=`, `-depth` e `-aril` do `-simulate`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,13 +64,9 @@ struct Simulator<'a> {
     difftrace: bool,
     init: Vec<Arc<StateMut>>,
     generated: u64,
+    max_level: u32,
+    last_published_gen: u64,
     liveness: Option<Liveness>,
-}
-
-enum TraceFileError {
-    Create(std::io::Error),
-    Write(std::io::Error),
-    State(ValueError),
 }
 
 /// `Simulator.simulate()`: o código do resultado (`EC`), com tudo o que o jar escreve.
@@ -116,32 +114,47 @@ pub(crate) fn simulate_with_liveness(
         difftrace,
         init: Vec::new(),
         generated: 0,
+        max_level: 0,
+        last_published_gen: 0,
         liveness,
     };
     simulator.run(settings, seed)
 }
 
 impl Simulator<'_> {
+    fn publish(&mut self, front_level: u32) {
+        self.max_level = self.max_level.max(front_level);
+        self.last_published_gen = self.generated;
+        telemetry::publish_progress(self.generated, front_level, self.max_level);
+    }
+
     fn run(&mut self, settings: Settings, seed: i64) -> i32 {
+        telemetry::set_init_stage();
+        telemetry::register_entities(self.tool, self.check_deadlock);
         let assumptions = self.tool.check_assumptions();
         if assumptions != ec::NO_ERROR {
             return assumptions;
         }
-        // `StateVec initStates = this.tool.getInitStates()`: fora do `try` do jar, então uma falha
-        // aqui sobe para `TLC.process` como qualquer exceção que escapou.
         if let Err(thrown) = catch_throwable(|| self.collect_init()) {
+            if checker_thrown::is_limit(&thrown) {
+                return ec::NO_ERROR;
+            }
+            telemetry::record_init_failed();
             return escaped(thrown);
         }
         self.generated = self.init.len() as u64;
+        self.publish(u32::from(self.generated > 0));
         report::computing_initial_states_progress(self.generated);
         if let Some(code) = self.check_init(seed) {
+            self.publish(1);
             return code;
         }
         if self.generated == 0 {
             return sink::print_error(ec::TLC_NO_STATES_SATISFYING_INIT, &[]);
         }
+        telemetry::set_simulate_stage();
         let code = self.simulate(settings, seed);
-        // `ProgressReport` imprime a última linha quando termina: o total no instante da parada.
+        self.publish(self.max_level);
         final_progress(self.generated);
         code
     }
@@ -166,6 +179,7 @@ impl Simulator<'_> {
             let slot = Arc::clone(&self.init[index]);
             let state = State::Mut(Arc::clone(&slot));
             if !self.tool.is_good_state(&state) {
+                telemetry::record_init_failed();
                 return Some(sink::print_error(
                     ec::TLC_STATE_NOT_COMPLETELY_SPECIFIED_INITIAL,
                     &[state_text(self.tool, &slot, self.use_view)],
@@ -175,14 +189,17 @@ impl Simulator<'_> {
                 match catch_throwable(|| self.tool.is_valid_in(action, &state)) {
                     Ok(true) => {}
                     Ok(false) => {
+                        telemetry::record_init_invariant_violation(name);
                         return Some(sink::print_error(
                             ec::TLC_INVARIANT_VIOLATED_INITIAL,
                             &[name.clone(), state_text(self.tool, &slot, self.use_view)],
-                        ))
+                        ));
                     }
                     Err(thrown) => {
-                        // O `catch` do jar: `TLC_INITIAL_STATE` com a mensagem e o estado, e o
-                        // resumo dos estados iniciais.
+                        if checker_thrown::is_limit(&thrown) {
+                            return Some(ec::NO_ERROR);
+                        }
+                        telemetry::record_init_invariant_eval_error(name);
                         let code = sink::print_error(
                             ec::TLC_INITIAL_STATE,
                             &[
@@ -210,7 +227,7 @@ impl Simulator<'_> {
         let depth = u64::try_from(settings.depth).unwrap_or(u64::MAX);
         let mut code = ec::NO_ERROR;
         let mut traces = 0u64;
-        while traces < settings.trace_num {
+        while traces < settings.trace_num && !tla_msg::limits::stopped() {
             let trace_index = traces;
             traces += 1;
             let Some(failure) = self.trace(
@@ -219,8 +236,17 @@ impl Simulator<'_> {
                 trace_index,
                 settings.trace_file.as_deref(),
             ) else {
+                if self.generated.saturating_sub(self.last_published_gen) >= 4_096 {
+                    self.publish(self.max_level);
+                }
                 continue;
             };
+            if matches!(&failure.failure, Failure::Runtime(error) if error.class == ErrorClass::LimitReached)
+            {
+                break;
+            }
+            let level = telemetry::record_occurrence(self.tool, &failure).unwrap_or(self.max_level);
+            self.publish(level);
             let temporal = matches!(&failure.failure, Failure::Temporal(_));
             let failure_code = trace::print_error(self.tool, self.use_view, &failure.failure);
             let printed = if temporal {
@@ -271,6 +297,8 @@ impl Simulator<'_> {
                 return None;
             }
             states.push(Arc::clone(&current));
+            let level = u32::try_from(states.len()).unwrap_or(u32::MAX);
+            self.max_level = self.max_level.max(level);
             if !in_constraints {
                 break;
             }
@@ -290,6 +318,9 @@ impl Simulator<'_> {
             };
             if let Some(failure) = self.check_successors(&current, &next, &states) {
                 return Some(failure);
+            }
+            if self.generated.saturating_sub(self.last_published_gen) >= 4_096 {
+                self.publish(level);
             }
             let Some(successor) = pick_state(random, &next) else {
                 break;
@@ -324,7 +355,7 @@ impl Simulator<'_> {
         }
         if let Some(prefix) = trace_file {
             let file_name = format!("{prefix}_0_{trace_index}");
-            if let Err(error) = self.write_trace(&file_name, &states) {
+            if let Err(error) = trace::write_trace(self.tool, self.use_view, &file_name, &states) {
                 let failure = match error {
                     TraceFileError::Create(error) => Failure::TraceFile {
                         file_name: file_name.clone(),
@@ -345,25 +376,6 @@ impl Simulator<'_> {
             }
         }
         None
-    }
-
-    fn write_trace(&self, file_name: &str, states: &[Arc<StateMut>]) -> Result<(), TraceFileError> {
-        let mut file = File::create(file_name).map_err(TraceFileError::Create)?;
-        writeln!(
-            file,
-            "---------------- MODULE {file_name} -----------------"
-        )
-        .map_err(TraceFileError::Write)?;
-        for (index, state) in states.iter().enumerate() {
-            let text = self
-                .tool
-                .state_text_using(state, self.use_view)
-                .map_err(TraceFileError::State)?;
-            writeln!(file, "STATE_{} == ", index + 1).map_err(TraceFileError::Write)?;
-            write!(file, "{text}\n\n").map_err(TraceFileError::Write)?;
-        }
-        writeln!(file, "=================================================")
-            .map_err(TraceFileError::Write)
     }
 
     /// `randomNextStates`: a ação sorteada e, se ela não tiver sucessor, as seguintes no passo do
@@ -424,11 +436,14 @@ impl Simulator<'_> {
                         })
                     }
                     Err(thrown) => {
+                        if checker_thrown::is_limit(&thrown) {
+                            return Some(self.thrown(ValueError::limit(), successor, states));
+                        }
                         return Some(Occurrence {
                             failure: Failure::InvariantEval(name.clone(), message_of(&thrown)),
                             state: Arc::clone(successor),
                             trace: states.to_vec(),
-                        })
+                        });
                     }
                 }
             }
@@ -447,11 +462,14 @@ impl Simulator<'_> {
                         })
                     }
                     Err(thrown) => {
+                        if checker_thrown::is_limit(&thrown) {
+                            return Some(self.thrown(ValueError::limit(), successor, states));
+                        }
                         return Some(Occurrence {
                             failure: Failure::ActionPropertyEval(name.clone(), message_of(&thrown)),
                             state: Arc::clone(successor),
                             trace: states.to_vec(),
-                        })
+                        });
                     }
                 }
             }
@@ -504,54 +522,4 @@ fn pick_state(random: &mut SimulationRandom, states: &[Arc<StateMut>]) -> Option
     }
     let index = pick_index(random, states.len());
     Some(Arc::clone(&states[index]))
-}
-
-/// `MP.printMessage(EC.TLC_PROGRESS_SIMU)` no fim: o que a thread de progresso imprime ao ser
-/// encerrada, com o total de estados do instante da parada.
-fn final_progress(generated: u64) {
-    let text = if sink::tool() {
-        format!(
-            "Progress(-1) at {}: {generated} states generated, -1 distinct states found, -1 states left on queue.",
-            clock::now()
-        )
-    } else {
-        format!("Progress: {generated} states checked.")
-    };
-    sink::print_message_text_with(ec::TLC_PROGRESS_SIMU, &text, &[generated.to_string()]);
-}
-
-/// O texto de um estado para as mensagens do simulador (`curState.toString()`), sem que uma falha
-/// dele derrube o que já foi escrito: o jar a deixaria escapar para `TLC.process`.
-fn state_text(tool: &Tool, state: &Arc<StateMut>, use_view: bool) -> String {
-    tool.state_text_using(state, use_view).unwrap_or_default()
-}
-
-fn file_error_message(error: &std::io::Error) -> String {
-    let text = error.to_string();
-    match error.raw_os_error() {
-        Some(code) => text
-            .strip_suffix(&format!(" (os error {code})"))
-            .unwrap_or(&text)
-            .to_string(),
-        None => text,
-    }
-}
-
-/// `e.getMessage()` de uma exceção de Java: a mensagem do erro de valor ou a do pânico.
-fn message_of(thrown: &Thrown) -> String {
-    match thrown {
-        Thrown::Error(error) => error.message.clone(),
-        Thrown::Panic(payload) => java_message(payload.as_ref()),
-    }
-}
-
-/// O que `TLC.process` faz com uma exceção que escapou do simulador.
-fn escaped(thrown: Thrown) -> i32 {
-    match thrown {
-        Thrown::Error(error) => report::escaped(&error),
-        Thrown::Panic(payload) => report::unexpected_exception(
-            &java_class_of_panic(payload.as_ref()),
-            Some(&java_message(payload.as_ref())),
-        ),
-    }
 }
